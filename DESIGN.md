@@ -22,5 +22,5 @@
 | --- | --- | --- | --- |
 | Core Palette & Semantic Tokens (Light/Dark + Traffic-Light Status) | Approved (Wired in tokens.css) | — | Maps directly to src/shared/theme/tokens.css |
 | Typography & RTL Scale (EN + Arabic) | Approved (Wired in tokens.css) | — | Logical spacing, numeric tabular figures for CAD/dimensions |
-| App Shell & Navigation Chrome (No URL Router) | Pending | — | useShellStore.activeView switcher + Sheet/Dialog/Tabs chrome |
+| App Shell & Navigation Chrome (No URL Router) | Approved | [App Shell](https://www.figma.com/design/OqF02Eg5sjADgewZK6sps6/Reviteer?node-id=2-2&m=dev) | useShellStore.activeView switcher + Sheet/Dialog/Tabs chrome |
 | 3D Viewport Material & Selection Colors | Approved (Wired in tokens.css) | — | Shared by R3F canvas and S2-01 geometry worker |
