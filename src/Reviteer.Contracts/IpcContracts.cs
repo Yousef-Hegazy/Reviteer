@@ -38,6 +38,9 @@ public sealed record PongResponse(
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(RawCadGraph))]
+[JsonSerializable(typeof(SemanticBuildingModel))]
+[JsonSerializable(typeof(FirmProfile))]
 [JsonSerializable(typeof(IpcRequestEnvelope))]
 [JsonSerializable(typeof(IpcResponseEnvelope))]
 [JsonSerializable(typeof(PingPayload))]

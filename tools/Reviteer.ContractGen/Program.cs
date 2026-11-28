@@ -54,7 +54,7 @@ foreach (var type in exportedTypes)
 
 var outputDir = Path.GetDirectoryName(outputPath)!;
 Directory.CreateDirectory(outputDir);
-File.WriteAllText(outputPath, sb.ToString().Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
+await File.WriteAllTextAsync(outputPath, sb.ToString().Replace("\r\n", "\n", StringComparison.Ordinal), new UTF8Encoding(false));
 
 Console.WriteLine($"Generated TypeScript contracts at: {outputPath}");
 
@@ -101,11 +101,11 @@ static string MapType(Type type)
     }
     if (underlying.IsArray)
     {
-        return $"{MapType(underlying.GetElementType()!)}[]";
+        return $"ReadonlyArray<{MapType(underlying.GetElementType()!)}>";
     }
     if (underlying.IsGenericType && underlying.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
     {
-        return $"{MapType(underlying.GetGenericArguments()[0])}[]";
+        return $"ReadonlyArray<{MapType(underlying.GetGenericArguments()[0])}>";
     }
     if (underlying.IsEnum || underlying.Namespace == "Reviteer.Contracts")
     {

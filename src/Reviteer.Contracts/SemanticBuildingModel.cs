@@ -1,0 +1,51 @@
+using System.Text.Json.Serialization;
+
+namespace Reviteer.Contracts;
+
+[JsonConverter(typeof(JsonStringEnumConverter<WallRole>))]
+public enum WallRole { Exterior, Interior, Parapet, Boundary, Curtain }
+[JsonConverter(typeof(JsonStringEnumConverter<OpeningUsage>))]
+public enum OpeningUsage { Standard, MainEntrance, WetArea, FloorToCeiling }
+[JsonConverter(typeof(JsonStringEnumConverter<ColumnShape>))]
+public enum ColumnShape { Rectangular, Circular }
+[JsonConverter(typeof(JsonStringEnumConverter<OpeningKind>))]
+public enum OpeningKind { Door, Window }
+
+public sealed record TitleblockMetadata(string? ProjectName = null, string? ProjectNumber = null, string? Client = null, string? DrawingNumber = null);
+public sealed record ProjectInfo
+{
+    public string Name { get; init; } = string.Empty;
+    public double TrueNorthAngleDeg { get; init; }
+    public TitleblockMetadata? TitleblockMetadata { get; init; }
+}
+public sealed record BuildingLevel(string Id, string Name, double ElevationMm);
+public sealed record GridLine(string Id, string Name, Point2 Start, Point2 End);
+public sealed record WallElement(string Id, string LevelId, Point2 Start, Point2 End, double ThicknessMm, double HeightMm, WallRole Role = WallRole.Interior);
+public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, Point2 Position, double WidthMm, double HeightMm, double SillHeightMm = 0, OpeningUsage Usage = OpeningUsage.Standard);
+public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double HeightOffsetMm = 0, bool IsWetArea = false);
+public sealed record RoomElement(string Id, string LevelId, string Name, IReadOnlyList<Point2> Boundary);
+public sealed record ColumnElement(string Id, string LevelId, Point2 Position, ColumnShape Shape, double WidthMm, double DepthMm, double HeightMm, double RotationDeg = 0);
+public sealed record BeamElement(string Id, string LevelId, Point3 Start, Point3 End, double WidthMm, double DepthMm);
+public sealed record StairElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double WidthMm, double RiserHeightMm, double TreadDepthMm, int RiserCount);
+public sealed record RampElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double RiseMm, double ThicknessMm);
+public sealed record CeilingElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double HeightMm, double ThicknessMm);
+public sealed record RoofElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double SlopePercent);
+public sealed record ShaftOpeningElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double HeightMm);
+
+public sealed record SemanticBuildingModel
+{
+    public ProjectInfo ProjectInfo { get; init; } = new();
+    public IReadOnlyList<BuildingLevel> Levels { get; init; } = [];
+    public IReadOnlyList<GridLine> Grids { get; init; } = [];
+    public IReadOnlyList<WallElement> Walls { get; init; } = [];
+    public IReadOnlyList<OpeningElement> Openings { get; init; } = [];
+    public IReadOnlyList<FloorSlab> FloorSlabs { get; init; } = [];
+    public IReadOnlyList<RoomElement> Rooms { get; init; } = [];
+    public IReadOnlyList<ColumnElement> Columns { get; init; } = [];
+    public IReadOnlyList<BeamElement> Beams { get; init; } = [];
+    public IReadOnlyList<StairElement> Stairs { get; init; } = [];
+    public IReadOnlyList<RampElement> Ramps { get; init; } = [];
+    public IReadOnlyList<CeilingElement> Ceilings { get; init; } = [];
+    public IReadOnlyList<RoofElement> Roofs { get; init; } = [];
+    public IReadOnlyList<ShaftOpeningElement> ShaftOpenings { get; init; } = [];
+}
