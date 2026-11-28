@@ -3,6 +3,7 @@ using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.IO;
 using Reviteer.Contracts;
+using Reviteer.Ingestion.Features.Normalization;
 using CadLine = ACadSharp.Entities.Line;
 
 namespace Reviteer.Ingestion.Features.AcadSharpImport;
@@ -31,7 +32,9 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
                 XrefPath = string.IsNullOrEmpty(b.BlockEntity.XRefPath) ? null : b.BlockEntity.XRefPath,
                 BasePoint = Point(b.BlockEntity.BasePoint.X, b.BlockEntity.BasePoint.Y, b.BlockEntity.BasePoint.Z, scale),
             }).OrderBy(b => b.Name, StringComparer.Ordinal).ToArray();
-        return new RawCadGraph { SourceFileName = Path.GetFileName(path), Layers = layers, Entities = entities, Blocks = blocks };
+        var graph = new RawCadGraph { SourceFileName = Path.GetFileName(path), Layers = layers, Entities = entities, Blocks = blocks };
+        token.ThrowIfCancellationRequested();
+        return CadNormalizer.Normalize(graph, 4).Graph;
     }
 
     private static CadEntity[] ConvertEntities(IEnumerable<Entity> entities, double scale, CancellationToken token)
