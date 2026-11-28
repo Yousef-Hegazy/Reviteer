@@ -20,7 +20,7 @@ Every GitHub story and `AGENT_QUEUE.md` entry lists exact `Requirements:` (FR-xx
 
 - Backend slices are self-contained in `Features/<SliceName>/`, owning request/response, handler, validator, tests, and `Add<SliceName>()` DI registration.
 - Frontend slices live in `src/Reviteer.Desktop.UI/src/features/<slice-name>/`, owning `api/` TanStack Query hooks, an isolated `store/` Zustand store, `components/`, `workers/`, and tests.
-- Strict File Ownership: Before editing, check `Owned Paths:` and `Do NOT Run Concurrently With:` in `AGENT_QUEUE.md` / the GitHub issue. Do not edit outside owned paths except one-line additive slice registration when required.
+- Strict File Ownership: `Owned Paths` prevents concurrent merge conflicts, not end-to-end integration. Check `Owned Paths` and `Do NOT Run Concurrently With` in `AGENT_QUEUE.md` / the issue first. Minimal DI/slice registration and surgical integration hooks or decorators into already-closed prerequisites in the same assembly are pre-approved when no locked story is running. Stop and ask only before modifying `src/Reviteer.Contracts/` (unless owned) or refactoring unrelated slices.
 - Contract-First: Change DTOs only in `src/Reviteer.Contracts/`, then run `dotnet run --project tools/Reviteer.ContractGen`. Never hand-edit `generated.ts`.
 
 # Frontend State, Caching, `shadcn/ui` Accessibility, Theming & Stitch -> Figma Design Gate
