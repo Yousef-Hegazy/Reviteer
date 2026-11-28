@@ -19,18 +19,20 @@ Follow the Global Question Protocol above: batch all genuine questions once afte
 Run `gh issue view` for this issue; read Requirements, Owned Paths, Parallel Lock, and Acceptance Criteria. Check AGENT_QUEUE.md for concurrent conflicts.
 Run ONLY this issue's surgical `rg -n` Grep Command against docs/ and inspect narrow matched ranges (-C 5); never read full spec files.
 If `area:ui`: if a Figma link was supplied above, record it in DESIGN.md and swap `needs:figma-link` -> `design:approved` via `gh issue edit`; otherwise look up this issue's link in DESIGN.md. Inspect it via the local Figma Dev MCP Server before coding. STOP only if no link exists in either the prompt or DESIGN.md.
-Create a new branch `story/<issue-num>-<short-auto-slug>` (pick a concise 2-3 word slug yourself; use separate worktrees when running 2 agents in parallel).
+Create a new branch `story/<issue-num>-<short-auto-slug>` (pick a concise 2-3 word slug yourself). When running in parallel with another agent, NEVER run `git checkout -b` inside the shared primary checkout (`D:\personal_projects\.Net\Reviteer`); instead run `git fetch origin && git worktree add ../Reviteer-s<issue-num> -b story/<issue-num>-<slug> origin/main` and perform all edits, builds, and tests inside that sibling worktree.
 Edit primarily inside Owned Paths; minimal DI registration or surgical integration hooks into already-closed prerequisites in the same assembly are pre-approved without asking. Stop and ask ONLY before modifying `Reviteer.Contracts` (unless owned) or unrelated slices. If Reviteer.Contracts changes, run `dotnet run --project tools/Reviteer.ContractGen`; never hand-edit generated.ts.
 Run targeted tests and Gate 1 (`powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1`) until 100% green.
-Commit, push/merge cleanly to main, close this issue via `gh issue close` with a concise Gate 1 summary, run `powershell -ExecutionPolicy Bypass -File scripts/sync-github-state.ps1`, and commit/push the updated AGENT_QUEUE.md.
+Commit, rebase onto `origin/main` if needed, merge cleanly into `main`, push `origin/main`, remove any sibling worktree (`git worktree remove ../Reviteer-s<issue-num>`), close this issue via `gh issue close` with a concise Gate 1 summary, run `powershell -ExecutionPolicy Bypass -File scripts/sync-github-state.ps1`, and commit/push the updated AGENT_QUEUE.md.
 ```
 
 ## Quick Dual-Agent Parallel Execution Checklist
 
 - Pick two READY rows from the active Sprint table in AGENT_QUEUE.md whose Lock (Do Not Pair) and Owned Slice columns do not overlap.
-- Start Agent A and Agent B on their auto-named `story/<issue-num>-<short-auto-slug>` branches in separate worktrees.
-- Merge Agent A first and run Gate 1.
-- Rebase or merge Agent B, run Gate 1, then run `scripts/sync-github-state.ps1` once both land.
+- NEVER run `git checkout -b` inside the shared primary checkout (`D:\personal_projects\.Net\Reviteer`) when running in parallel. Each agent MUST start by creating its own isolated sibling worktree from `origin/main`: `git fetch origin && git worktree add ../Reviteer-s<issue-num> -b story/<issue-num>-<slug> origin/main`.
+- Do ALL edits, builds, and tests exclusively inside each agent's own sibling worktree (`../Reviteer-s<issue-num>`).
+- Merge Agent A into `main` first, run Gate 1, push `origin/main`, and remove Agent A's worktree (`git worktree remove ../Reviteer-s<A-num>`).
+- Rebase Agent B onto `origin/main`, run Gate 1 inside Agent B's worktree, merge cleanly into `main`, push `origin/main`, and remove Agent B's worktree (`git worktree remove ../Reviteer-s<B-num>`).
+- Run `scripts/sync-github-state.ps1` and commit/push `AGENT_QUEUE.md`.
 
 ## Prompt Template B — Sprint Verification & Epic Closeout (Gate 2)
 
