@@ -1,0 +1,45 @@
+# .NET / Visual Studio
+bin/
+obj/
+out/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+*.nupkg
+*.snupkg
+
+# Reviteer Desktop Embedded UI Build Output
+src/Reviteer.Desktop/wwwroot/
+
+# Node / Vite / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vite/
+coverage/
+
+# Autodesk Revit / CAD Artifacts
+*.rvt
+*.rfa
+*.rte
+*.rft
+*.dwg
+*.dxf
+*.ifc
+*.bak
+backup/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+*.swp

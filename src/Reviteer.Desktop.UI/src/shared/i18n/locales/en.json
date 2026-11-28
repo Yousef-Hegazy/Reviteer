@@ -1,0 +1,15 @@
+{
+  "app": {
+    "title": "Reviteer",
+    "subtitle": "Local-First BIM & CAD Engineering Shell",
+    "pingHost": "Ping Host",
+    "status": "Host Status",
+    "checking": "Checking...",
+    "version": "Version",
+    "theme": "Theme",
+    "language": "Language",
+    "camera": "Viewport",
+    "mode2d": "2D Plan",
+    "mode3d": "3D Orbit"
+  }
+}

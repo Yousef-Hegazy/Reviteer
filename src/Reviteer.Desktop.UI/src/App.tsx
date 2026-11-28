@@ -1,0 +1,31 @@
+import { DirectionProvider } from '@radix-ui/react-direction';
+import { HealthShell } from '@/features/health-shell/components/HealthShell';
+import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
+import { useShellStore } from '@/shared/stores/useShellStore';
+import { Toaster } from '@/shared/ui/sonner';
+import { TooltipProvider } from '@/shared/ui/tooltip';
+
+export function App() {
+  const locale = useShellStore((s) => s.locale);
+  const theme = useShellStore((s) => s.theme);
+  const dir = locale === 'ar' ? 'rtl' : 'ltr';
+
+  return (
+    <DirectionProvider dir={dir}>
+      <TooltipProvider>
+        <div
+          dir={dir}
+          className="flex h-screen w-screen flex-col overflow-hidden bg-surface text-ink"
+        >
+          <HealthShell />
+          <main className="flex flex-1 overflow-hidden">
+            <ViewportCanvas />
+          </main>
+        </div>
+        <Toaster theme={theme} dir={dir} />
+      </TooltipProvider>
+    </DirectionProvider>
+  );
+}
+
+export default App;

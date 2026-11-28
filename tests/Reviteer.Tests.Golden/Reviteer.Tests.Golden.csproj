@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Reviteer.Contracts\Reviteer.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Reviteer.Ingestion\Reviteer.Ingestion.csproj" />
+    <ProjectReference Include="..\..\src\Reviteer.Standards\Reviteer.Standards.csproj" />
+    <ProjectReference Include="..\..\src\Reviteer.Enrichment\Reviteer.Enrichment.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Reviteer.Contracts\Reviteer.Contracts.csproj" />
+    <ProjectReference Include="..\Reviteer.Ingestion\Reviteer.Ingestion.csproj" />
+    <ProjectReference Include="..\Reviteer.GeometryEngine\Reviteer.GeometryEngine.csproj" />
+    <ProjectReference Include="..\Reviteer.Standards\Reviteer.Standards.csproj" />
+    <ProjectReference Include="..\Reviteer.Enrichment\Reviteer.Enrichment.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Photino.NET" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('wwwroot')">
+    <Content Include="wwwroot\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>
