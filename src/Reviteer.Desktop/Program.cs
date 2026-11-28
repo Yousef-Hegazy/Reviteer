@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Photino.NET;
 using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.RevitIpc;
 
 namespace Reviteer.Desktop;
 
@@ -167,6 +168,7 @@ internal static partial class Program
         services.AddLogging(builder => { builder.AddConsole(); });
 
         services.AddSingleton<IIpcRequestHandler, PingHandler>();
+        services.AddRevitIpc();
         services.AddSingleton<IpcDispatcher>();
     }
 
