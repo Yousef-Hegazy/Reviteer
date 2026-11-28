@@ -1,14 +1,14 @@
 # Agent Queue
-Updated UTC: 2026-11-28 21:43:43 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 5 | Figma Gate: 6 | Blocked: 23 | Done: 1/35
+Updated UTC: 2026-11-28 21:55:10 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 6 | Figma Gate: 6 | Blocked: 21 | Done: 2/35
 
-## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (1/10 Done)
+## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (2/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#8](https://github.com/Yousef-Hegazy/Reviteer/issues/8) | S0-01 / Canonical DTOs (RawCadGraph, SemanticBuildingModel, FirmProfile) + Automated C#-to-TS Generation | DONE | Codex · Med | NFR-07, NFR-08 | ALL Sprint 0 | Reviteer.Contracts/, tools/Reviteer.ContractGen/, UI/shared/contracts/generated.ts |
-| [#9](https://github.com/Yousef-Hegazy/Reviteer/issues/9) | S0-02 / Spike A1 — Async ACadSharp Ingestion Slice (Layers, Entities, Blocks, Attributes, Texts) | READY | Codex · Med | FR-01, FR-02, NFR-01, NFR-02 | #10, #11 | Reviteer.Ingestion/Features/AcadSharpImport/, tests/Reviteer.Tests.Golden/ |
-| [#10](https://github.com/Yousef-Hegazy/Reviteer/issues/10) | S0-03 / Spike A2 — Unit/$INSUNITS Auto-Detection, UTM Origin Rebasing & Day-1 Arabic SHX/BiDi Normalizer | BLOCKED (#9) | Codex · Med | FR-04, FR-05, NFR-07 | #9, #11 | Reviteer.Ingestion/Features/Normalization/, tests/Reviteer.Tests.Geometry/ |
-| [#11](https://github.com/Yousef-Hegazy/Reviteer/issues/11) | S0-04 / Spike A3 — Local Fallback Detector (accoreconsole.exe & User ODA via Safe ArgumentList) | BLOCKED (#9) | Codex · Med | FR-03, SEC-05, NFR-01 | #9, #10 | Reviteer.Ingestion/Features/FallbackChain/ |
+| [#9](https://github.com/Yousef-Hegazy/Reviteer/issues/9) | S0-02 / Spike A1 — Async ACadSharp Ingestion Slice (Layers, Entities, Blocks, Attributes, Texts) | DONE | Codex · Med | FR-01, FR-02, NFR-01, NFR-02 | #10, #11 | Reviteer.Ingestion/Features/AcadSharpImport/, tests/Reviteer.Tests.Golden/ |
+| [#10](https://github.com/Yousef-Hegazy/Reviteer/issues/10) | S0-03 / Spike A2 — Unit/$INSUNITS Auto-Detection, UTM Origin Rebasing & Day-1 Arabic SHX/BiDi Normalizer | READY | Codex · Med | FR-04, FR-05, NFR-07 | #9, #11 | Reviteer.Ingestion/Features/Normalization/, tests/Reviteer.Tests.Geometry/ |
+| [#11](https://github.com/Yousef-Hegazy/Reviteer/issues/11) | S0-04 / Spike A3 — Local Fallback Detector (accoreconsole.exe & User ODA via Safe ArgumentList) | READY | Codex · Med | FR-03, SEC-05, NFR-01 | #9, #10 | Reviteer.Ingestion/Features/FallbackChain/ |
 | [#12](https://github.com/Yousef-Hegazy/Reviteer/issues/12) | S0-05 / Spike B1 — Async Double-Line Wall Pairing & Centerline Solver (NetTopologySuite + Clipper2) | READY | Codex · Med | FR-06, NFR-01, NFR-02, NFR-07 | #13 | Reviteer.GeometryEngine/Features/WallCenterlines/, tests/Reviteer.Tests.Geometry/ |
 | [#13](https://github.com/Yousef-Hegazy/Reviteer/issues/13) | S0-06 / Spike B2 — Gap Healing, L/T/X Corner Noding & Door/Window Host Snapping + Golden Tests | BLOCKED (#12) | Codex · Med | FR-06, NFR-02, NFR-07 | #12 | Reviteer.GeometryEngine/Features/OpeningsAndJoins/, tests/Reviteer.Tests.Geometry/, tests/Reviteer.Tests.Golden/ |
 | [#14](https://github.com/Yousef-Hegazy/Reviteer/issues/14) | S0-07 / Spike C1 — ACL-Restricted Named Pipe IPC (Current-User SID) & Photino Async Client | READY | Codex · Med | FR-13, SEC-02, NFR-01 | #15 | Reviteer.Desktop/Features/RevitIpc/, Reviteer.RevitBridge/Features/NamedPipeServer/ |
