@@ -18,7 +18,7 @@ Commit, push/merge cleanly to main, close this issue via `gh issue close` with a
 
 ## Quick Dual-Agent Parallel Execution Checklist
 
-- Check Parallel Launch Slots in `AGENT_QUEUE.md`; use Slot A and Slot B only when both are assigned and non-conflicting.
+- Pick two READY rows from the active Sprint table in AGENT_QUEUE.md whose Lock (Do Not Pair) and Owned Slice columns do not overlap.
 - Start Agent A and Agent B on their auto-named `story/<issue-num>-<short-auto-slug>` branches in separate worktrees.
 - Merge Agent A first and run Gate 1.
 - Rebase or merge Agent B, run Gate 1, then run `scripts/sync-github-state.ps1` once both land.
@@ -41,6 +41,7 @@ Run `powershell -ExecutionPolicy Bypass -File scripts/sync-github-state.ps1` and
 Design issue #<NUM> in Stitch MCP.
 
 Run `gh issue view` for this issue to pull the screen/slice name, Requirements, and surgical `rg -n` Grep Command; run ONLY that `rg -n` command against docs/ for exact FR/NFR UX requirements.
+Inspect the "Shared Design System & Tokens" section in DESIGN.md first so every screen inherits the locked palette, typography, and shell chrome.
 Inspect `src/Reviteer.Desktop.UI/src/shared/theme/tokens.css` for Light/Dark semantic tokens and list the shadcn/ui primitives in `src/Reviteer.Desktop.UI/src/shared/ui/`.
 Design for non-technical architects: clean zero-touch happy path, calm visual hierarchy, and clear Green/Amber/Red traffic-light states. Provide Light and Dark variants mapped to semantic tokens, plus English LTR and Arabic RTL layouts using logical spacing without clipped Arabic strings.
 Compose strictly from Day-1 shadcn/ui primitives (Sheet, Dialog, Tabs, Card, Badge, Table, Button, Select, Slider, Progress, Alert, Tooltip) and the unified R3F viewport shell—no URL router chrome or breadcrumbs.

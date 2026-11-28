@@ -9,7 +9,7 @@
 | Issue | Screen / Component | Owned Slice | Status | Figma Dev MCP Link | Notes |
 | --- | --- | --- | --- | --- | --- |
 | #22 | S1-05 / Minimal Photino React UX Slice — Drag-and-Drop DWG, Profile Picker, TanStack Query Pipeline & Live Progress | `UI/features/project-import/` | Pending | — | — |
-| #24 | S2-01 / Web Worker Batched Float32Array Geometry Builder for CAD & Extruded 3D Walls/Openings | `UI/features/viewport-3d/workers/` | Pending | — | — |
+| #24 | S2-01 / Web Worker Batched Float32Array Geometry Builder for CAD & Extruded 3D Walls/Openings | `UI/features/viewport-3d/workers/` | N/A (Worker) | — | Consumes 3D Viewport Material Tokens only |
 | #25 | S2-02 / Unified R3F 2D Orthographic + 3D Perspective Viewport (frameloop=demand, 60 FPS, Layer Toggles) | `UI/features/viewport-3d/` | Pending | — | — |
 | #27 | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | `UI/features/preflight-exceptions/` | Pending | — | — |
 | #28 | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | `UI/shared/i18n/`, `UI/shared/theme/` | Pending | — | — |
@@ -20,3 +20,7 @@
 
 | Token / Shell Scope | Status | Figma Dev MCP Link | Notes |
 | --- | --- | --- | --- |
+| Core Palette & Semantic Tokens (Light/Dark + Traffic-Light Status) | Pending | — | Maps directly to src/shared/theme/tokens.css |
+| Typography & RTL Scale (EN + Arabic) | Pending | — | Logical spacing, numeric tabular figures for CAD/dimensions |
+| App Shell & Navigation Chrome (No URL Router) | Pending | — | useShellStore.activeView switcher + Sheet/Dialog/Tabs chrome |
+| 3D Viewport Material & Selection Colors | Pending | — | Shared by R3F canvas and S2-01 geometry worker |

@@ -30,19 +30,7 @@ function LockText($value) {
     if (!$text) { return 'Unknown' }
     return (Cell $text)
 }
-function Paths($value) { return @(([string]$value -split ',') | ForEach-Object { ($_ -replace '[`\\]','/' -replace '^\s*\./','').Trim().TrimEnd('/').ToLowerInvariant() } | Where-Object { $_ }) }
-function Conflicts($a, $b) {
-    foreach ($pair in @(@{ First=$a; Second=$b }, @{ First=$b; Second=$a })) {
-        $lock = LockText $pair.First.Conflict
-        if ($lock -eq 'Unknown') { return $true }
-        if ($lock -match '(?i)^ALL Sprint (\d+)' -and $pair.Second.Sprint -match "(?i)^Sprint $($Matches[1])(?:\D|$)") { return $true }
-        if (@([regex]::Matches($lock, '#(\d+)') | Where-Object { [int]$_.Groups[1].Value -eq [int]$pair.Second.Issue.number }).Count) { return $true }
-    }
-    $left = @(Paths $a.Owned); $right = @(Paths $b.Owned)
-    if (!$left.Count -or !$right.Count) { return $true }
-    foreach ($x in $left) { foreach ($y in $right) { if ($x -eq $y -or $x.StartsWith("$y/") -or $y.StartsWith("$x/")) { return $true } } }
-    return $false
-}
+function IssueLink($issue) { return ('[#{0}]({1})' -f $issue.number, $issue.html_url) }
 function ShortPaths($value) { return (Cell ((@(([string]$value -split ',') | ForEach-Object { $_.Trim().Trim('`') -replace '^src/Reviteer\.Desktop\.UI/src/','UI/' -replace '^src/','' })) -join ', ')) }
 try {
     if (!(Get-Command gh -ErrorAction SilentlyContinue)) { if ($DryRun) { Write-Host 'Dry run: gh unavailable; no remote data or files changed.'; exit 0 }; throw 'gh CLI is required.' }
@@ -73,34 +61,19 @@ try {
     $closed = @($rows | Where-Object { $_.Issue.state -eq 'closed' })
     $active = @($sprintNames | Where-Object { $name = $_; @($milestones | Where-Object { $_.title -eq $name -and $_.state -eq 'open' }).Count } | Select-Object -First 1)
     $activeName = if ($active.Count) { $active[0] } else { 'None' }
-    $slotA = @($ready | Where-Object Sprint -eq $activeName | Select-Object -First 1)
-    $slotB = @()
-    if ($slotA.Count) {
-        $activeIndex = [array]::IndexOf($sprintNames, $activeName)
-        $slotB = @($ready | Where-Object { $_.Issue.number -ne $slotA[0].Issue.number -and [array]::IndexOf($sprintNames, $_.Sprint) -ge $activeIndex -and !(Conflicts $slotA[0] $_) } | Select-Object -First 1)
-    }
     $q = New-Object System.Collections.Generic.List[string]
     $q.Add('# Agent Queue')
     $q.Add("Updated UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')) | Active: $(Cell $activeName) | Ready: $($ready.Count) | Figma Gate: $(@($open | Where-Object Status -eq 'NEEDS FIGMA').Count) | Blocked: $(@($open | Where-Object { $_.Status -like 'BLOCKED*' }).Count) | Done: $($closed.Count)/$($stories.Count)")
-    $q.Add(''); $q.Add('## Parallel Launch Slots (2 Agents)'); $q.Add('')
-    $q.Add('| Slot | Issue | Story | Model | Parallel-Safe Check | Owned Slice |'); $q.Add('| --- | --- | --- | --- | --- | --- |')
-    foreach ($slot in @('A','B')) {
-        $selected = @(if ($slot -eq 'A') { $slotA } else { $slotB })
-        if ($selected.Count) { $r = $selected[0]; $check = if ($slot -eq 'A') { 'Primary' } else { 'No lock or path overlap' }; $q.Add("| $slot | [#$($r.Issue.number)]($($r.Issue.html_url)) | $(Cell $r.Issue.title) | $(Cell $r.Model) | $check | $(ShortPaths $r.Owned) |") }
-        else { $message = if ($slot -eq 'B' -and $slotA.Count) { "Wait for #$($slotA[0].Issue.number) (unlocks parallel slices)" } else { 'No ready story in active sprint' }; $q.Add("| $slot | — | $message | — | — | — |") }
-    }
-    $q.Add(''); $q.Add('Ready Grep Commands:')
-    foreach ($selected in @($slotA + $slotB)) { $q.Add(('- #{0}: `{1}`' -f $selected.Issue.number, $selected.Grep)) }
     foreach ($sprint in $sprintNames) {
         $sprintStories = @($rows | Where-Object Sprint -eq $sprint | Sort-Object { $_.Issue.number })
         $done = @($sprintStories | Where-Object { $_.Issue.state -eq 'closed' }).Count
         $sprintEpics = @($epics | Where-Object { (Sprint $_) -eq $sprint })
-        $epicLinks = if ($sprintEpics.Count) { (@($sprintEpics | ForEach-Object { "[#$($_.number)]($($_.html_url))" }) -join ', ') } else { 'None' }
+        $epicLinks = if ($sprintEpics.Count) { (@($sprintEpics | ForEach-Object { (IssueLink $_) }) -join ', ') } else { 'None' }
         $q.Add(''); $q.Add("## $(Cell $sprint) — Epic $epicLinks ($done/$($sprintStories.Count) Done)"); $q.Add('')
         $q.Add('| Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |'); $q.Add('| --- | --- | --- | --- | --- | --- | --- |')
         foreach ($r in $sprintStories) {
             $req = @([regex]::Matches($r.Requirements, '(?i)\b(?:FR|NFR|SEC)-\d+\b') | ForEach-Object { $_.Value }) -join ', '
-            $q.Add("| [#$($r.Issue.number)]($($r.Issue.html_url)) | $(Cell $r.Issue.title) | $(Cell $r.Status) | $(Cell $r.Model) | $req | $(Cell (LockText $r.Conflict)) | $(ShortPaths $r.Owned) |")
+            $q.Add("| $(IssueLink $r.Issue) | $(Cell $r.Issue.title) | $(Cell $r.Status) | $(Cell $r.Model) | $req | $(Cell (LockText $r.Conflict)) | $(ShortPaths $r.Owned) |")
         }
     }
     $q.Add(''); $q.Add('Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`')
@@ -114,12 +87,12 @@ try {
         $sprintStories = @($rows | Where-Object Sprint -eq $sprint); $done = @($sprintStories | Where-Object { $_.Issue.state -eq 'closed' }).Count
         $sprintEpics = @($epics | Where-Object { (Sprint $_) -eq $sprint })
         if (!$sprintEpics.Count) { $m.Add("| $(Cell $sprint) | None | $done / $($sprintStories.Count) | Not recorded | No epic |") }
-        foreach ($epic in $sprintEpics) { $gate = Field $epic.body 'Gate 2 Status'; if (!$gate) { $gate = 'Not recorded' }; $m.Add("| $(Cell $sprint) | [#$($epic.number)]($($epic.html_url)) | $done / $($sprintStories.Count) | $(Cell $gate) | $($epic.state) |") }
+        foreach ($epic in $sprintEpics) { $gate = Field $epic.body 'Gate 2 Status'; if (!$gate) { $gate = 'Not recorded' }; $m.Add("| $(Cell $sprint) | $(IssueLink $epic) | $done / $($sprintStories.Count) | $(Cell $gate) | $($epic.state) |") }
     }
     $m.Add(''); $m.Add('## Last 5 completed stories')
-    foreach ($r in @($closed | Sort-Object { $_.Issue.closed_at } -Descending | Select-Object -First 5)) { $m.Add("- [#$($r.Issue.number)]($($r.Issue.html_url)) $(Cell $r.Issue.title) — $($r.Model); Requirements: $($r.Requirements); Parallel conflict: $($r.Conflict)") }
+    foreach ($r in @($closed | Sort-Object { $_.Issue.closed_at } -Descending | Select-Object -First 5)) { $m.Add("- $(IssueLink $r.Issue) $(Cell $r.Issue.title) — $($r.Model); Requirements: $($r.Requirements); Parallel conflict: $($r.Conflict)") }
     $m.Add(''); $m.Add('## Next 5 queued stories')
-    foreach ($r in @($open | Select-Object -First 5)) { $m.Add("- [#$($r.Issue.number)]($($r.Issue.html_url)) $(Cell $r.Issue.title) — $($r.Status); $($r.Model); Requirements: $($r.Requirements); Parallel conflict: $($r.Conflict)") }
+    foreach ($r in @($open | Select-Object -First 5)) { $m.Add("- $(IssueLink $r.Issue) $(Cell $r.Issue.title) — $($r.Status); $($r.Model); Requirements: $($r.Requirements); Parallel conflict: $($r.Conflict)") }
     if ($DryRun) { Write-Host "Dry run for ${repo}: no files or issues changed."; Write-Host ($q -join "`n"); Write-Host ($m -join "`n"); exit 0 }
     # Update the remote first; never overwrite the local queue on a failed remote update.
     $temp = [IO.Path]::GetTempFileName()

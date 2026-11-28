@@ -1,15 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-28 20:09:24 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 1 | Figma Gate: 7 | Blocked: 27 | Done: 0/35
-
-## Parallel Launch Slots (2 Agents)
-
-| Slot | Issue | Story | Model | Parallel-Safe Check | Owned Slice |
-| --- | --- | --- | --- | --- | --- |
-| A | [#8](https://github.com/Yousef-Hegazy/Reviteer/issues/8) | S0-01 / Canonical DTOs (RawCadGraph, SemanticBuildingModel, FirmProfile) + Automated C#-to-TS Generation | Codex · Med | Primary | Reviteer.Contracts/, tools/Reviteer.ContractGen/, UI/shared/contracts/generated.ts |
-| B | — | Wait for #8 (unlocks parallel slices) | — | — | — |
-
-Ready Grep Commands:
-- #8: `rg -n "2\.1 RawCadGraph|2\.2 SemanticBuildingModel|2\.3 FirmProfile|NFR-07|NFR-08" docs/`
+Updated UTC: 2026-11-28 20:28:24 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 1 | Figma Gate: 6 | Blocked: 28 | Done: 0/35
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (0/10 Done)
 
@@ -41,7 +31,7 @@ Ready Grep Commands:
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
-| [#24](https://github.com/Yousef-Hegazy/Reviteer/issues/24) | S2-01 / Web Worker Batched Float32Array Geometry Builder for CAD & Extruded 3D Walls/Openings | NEEDS FIGMA | Gemini · Med | FR-11, NFR-01, NFR-03 | #25 | UI/features/viewport-3d/workers/ |
+| [#24](https://github.com/Yousef-Hegazy/Reviteer/issues/24) | S2-01 / Web Worker Batched Float32Array Geometry Builder for CAD & Extruded 3D Walls/Openings | BLOCKED (#19) | Gemini · Med | FR-11, NFR-01, NFR-03 | #25 | UI/features/viewport-3d/workers/ |
 | [#25](https://github.com/Yousef-Hegazy/Reviteer/issues/25) | S2-02 / Unified R3F 2D Orthographic + 3D Perspective Viewport (frameloop=demand, 60 FPS, Layer Toggles) | NEEDS FIGMA | Gemini · Med | FR-11, NFR-01, NFR-03 | #24 | UI/features/viewport-3d/ |
 | [#26](https://github.com/Yousef-Hegazy/Reviteer/issues/26) | S2-03 / Traffic-Light Pre-Flight Diagnostics Engine (Green Auto-Build vs Amber Deviations) | BLOCKED (#21) | Codex · Med | FR-12, NFR-01, NFR-07 | None | Reviteer.Enrichment/Features/PreflightDiagnostics/ |
 | [#27](https://github.com/Yousef-Hegazy/Reviteer/issues/27) | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | NEEDS FIGMA | Gemini · Med | FR-12, NFR-01, NFR-09 | #28 | UI/features/preflight-exceptions/ |
