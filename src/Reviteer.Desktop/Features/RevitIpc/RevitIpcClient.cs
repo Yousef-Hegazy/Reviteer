@@ -1,0 +1,251 @@
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Microsoft.Extensions.Logging;
+using Reviteer.Contracts;
+
+namespace Reviteer.Desktop.Features.RevitIpc;
+
+/// <summary>
+/// Non-blocking Named Pipe client connecting to RevitBridge with CurrentUserOnly security, timeouts, and source-generated JSON framing.
+/// </summary>
+public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
+{
+    private readonly RevitIpcOptions _options;
+    private readonly ILogger<RevitIpcClient> _logger;
+    private readonly SemaphoreSlim _ioLock = new(1, 1);
+
+    private NamedPipeClientStream? _stream;
+    private bool _disposed;
+
+    public RevitIpcClient(RevitIpcOptions options, ILogger<RevitIpcClient> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        options.Validate();
+        _options = options;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async Task<IpcResponseEnvelope> SendAsync(
+        IpcRequestEnvelope request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Method);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            var wasReused = _stream is { IsConnected: true };
+            var stream = await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                return await SendOnStreamAsync(stream, request, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (wasReused && ex is IOException or EndOfStreamException)
+            {
+                LogReconnectingStalePipe(_logger, ex, _options.PipeName);
+                await ResetConnectionAsync().ConfigureAwait(false);
+
+                stream = await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+                return await SendOnStreamAsync(stream, request, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<PongResponse> PingAsync(
+        string? clientTimestamp = null,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = new PingPayload(clientTimestamp ?? DateTimeOffset.UtcNow.ToString("O"));
+        var pong = await SendCommandAsync(
+            method: "ping",
+            payload: payload,
+            requestTypeInfo: ReviteerJsonContext.Default.PingPayload,
+            responseTypeInfo: ReviteerJsonContext.Default.PongResponse,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return pong ?? throw new RevitIpcException("RevitBridge returned an empty pong payload.");
+    }
+
+    /// <inheritdoc />
+    public async Task<TResponse?> SendCommandAsync<TRequest, TResponse>(
+        string method,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ArgumentNullException.ThrowIfNull(requestTypeInfo);
+        ArgumentNullException.ThrowIfNull(responseTypeInfo);
+
+        var payloadJson = payload is null
+            ? null
+            : JsonSerializer.Serialize(payload, requestTypeInfo);
+
+        var request = new IpcRequestEnvelope(
+            Id: Guid.NewGuid().ToString("N"),
+            Method: method,
+            PayloadJson: payloadJson);
+
+        var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!response.Ok)
+        {
+            throw new RevitIpcException(response.Error ?? $"RevitBridge rejected IPC method '{method}'.");
+        }
+
+        if (string.IsNullOrWhiteSpace(response.PayloadJson))
+        {
+            return default;
+        }
+
+        return JsonSerializer.Deserialize(response.PayloadJson, responseTypeInfo);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        await _ioLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            await ResetConnectionAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _ioLock.Release();
+            _ioLock.Dispose();
+        }
+    }
+
+    private async Task<NamedPipeClientStream> EnsureConnectedAsync(CancellationToken cancellationToken)
+    {
+        if (_stream is { IsConnected: true })
+        {
+            return _stream;
+        }
+
+        await ResetConnectionAsync().ConfigureAwait(false);
+
+        var clientStream = new NamedPipeClientStream(
+            serverName: ".",
+            pipeName: _options.PipeName,
+            direction: PipeDirection.InOut,
+            options: PipeOptions.Asynchronous);
+
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        connectCts.CancelAfter(_options.ConnectTimeout);
+
+        try
+        {
+            await clientStream.ConnectAsync(connectCts.Token).ConfigureAwait(false);
+            ValidateServerPipeOwnership(clientStream);
+            _stream = clientStream;
+            LogConnected(_logger, _options.PipeName);
+            return clientStream;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            await clientStream.DisposeAsync().ConfigureAwait(false);
+            throw new TimeoutException(
+                $"Timed out after {_options.ConnectTimeout.TotalSeconds:F1}s connecting to RevitBridge pipe '{_options.PipeName}'.");
+        }
+        catch
+        {
+            await clientStream.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<IpcResponseEnvelope> SendOnStreamAsync(
+        NamedPipeClientStream stream,
+        IpcRequestEnvelope request,
+        CancellationToken cancellationToken)
+    {
+        using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestCts.CancelAfter(_options.RequestTimeout);
+
+        try
+        {
+            await PipeClientFrameCodec.WriteRequestAsync(
+                stream,
+                request,
+                _options.MaxPayloadBytes,
+                requestCts.Token).ConfigureAwait(false);
+
+            var response = await PipeClientFrameCodec.ReadResponseAsync(
+                stream,
+                _options.MaxPayloadBytes,
+                requestCts.Token).ConfigureAwait(false);
+
+            if (!string.Equals(response.Id, request.Id, StringComparison.Ordinal))
+            {
+                throw new RevitIpcException(
+                    $"Mismatched IPC response id '{response.Id}' for request '{request.Id}'.");
+            }
+
+            return response;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            await ResetConnectionAsync().ConfigureAwait(false);
+            throw new TimeoutException(
+                $"IPC request '{request.Method}' timed out after {_options.RequestTimeout.TotalSeconds:F1}s.");
+        }
+        catch (Exception)
+        {
+            await ResetConnectionAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static void ValidateServerPipeOwnership(NamedPipeClientStream clientStream)
+    {
+        var currentUserSid = WindowsIdentity.GetCurrent().User
+            ?? throw new InvalidOperationException("Unable to resolve the current Windows user SID.");
+
+        var pipeSecurity = clientStream.GetAccessControl();
+        var ownerSid = pipeSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+
+        if (ownerSid is null || !currentUserSid.Equals(ownerSid))
+        {
+            throw new UnauthorizedAccessException(
+                "Could not connect to the RevitBridge pipe because it is not owned by the current Windows user SID.");
+        }
+    }
+
+    private async Task ResetConnectionAsync()
+    {
+        if (_stream is not null)
+        {
+            await _stream.DisposeAsync().ConfigureAwait(false);
+            _stream = null;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Connected to RevitBridge Named Pipe '{PipeName}'.")]
+    private static partial void LogConnected(ILogger logger, string pipeName);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Reconnecting stale RevitBridge Named Pipe '{PipeName}'.")]
+    private static partial void LogReconnectingStalePipe(ILogger logger, Exception ex, string pipeName);
+}

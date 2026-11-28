@@ -7,10 +7,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Reviteer.Contracts\Reviteer.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Reviteer.Desktop\Reviteer.Desktop.csproj" />
     <ProjectReference Include="..\..\src\Reviteer.RevitBridge\Reviteer.RevitBridge.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
