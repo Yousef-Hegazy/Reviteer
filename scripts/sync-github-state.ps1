@@ -11,15 +11,39 @@ function Field($body, $name) {
     if ($match.Success) { return $match.Groups[1].Value.Trim().Trim('`') }
     return ''
 }
-function Cell($value) { return (([string]$value -replace '\|','\|' -replace '[\r\n]+',' ').Trim()) }
+function Cell($value) { return (([string]$value -replace '(?i)<br\s*/?>',' ' -replace '[\r\n]+',' ' -replace '\|','/' -replace '\s+',' ').Trim()) }
 function Sprint($issue) { if ($null -ne $issue.milestone) { return $issue.milestone.title }; return 'No milestone' }
 function Labels($issue) { return @($issue.labels | ForEach-Object { $_.name }) }
 function Meta($issue) {
     $labels = @(Labels $issue)
-    $model = @($labels | Where-Object { $_ -like 'model:*' }) -join ', '
-    $reason = @($labels | Where-Object { $_ -like 'reasoning:*' }) -join ', '
-    return "$model $reason".Trim()
+    $model = if ($labels -match '^model:gemini') { 'Gemini' } elseif ($labels -match '^model:codex') { 'Codex' } else { '—' }
+    $reason = @($labels | Where-Object { $_ -like 'reasoning:*' } | Select-Object -First 1)
+    $level = if ($reason.Count) { switch ($reason[0]) { 'reasoning:medium' { 'Med' } 'reasoning:high' { 'High' } 'reasoning:low' { 'Low' } default { ($reason[0] -replace '^reasoning:','') } } } else { '' }
+    return "$model · $level".Trim(' ', '·')
 }
+function LockText($value) {
+    $text = ([string]$value -replace '\s*\(.*$', '').Trim()
+    if ($text -match '(?i)^all.*sprint\s*(\d+)') { return "ALL Sprint $($Matches[1])" }
+    $numbers = @([regex]::Matches($text, '#\d+') | ForEach-Object { $_.Value })
+    if ($numbers.Count) { return ($numbers -join ', ') }
+    if ($text -match '^(?i:none)$') { return 'None' }
+    if (!$text) { return 'Unknown' }
+    return (Cell $text)
+}
+function Paths($value) { return @(([string]$value -split ',') | ForEach-Object { ($_ -replace '[`\\]','/' -replace '^\s*\./','').Trim().TrimEnd('/').ToLowerInvariant() } | Where-Object { $_ }) }
+function Conflicts($a, $b) {
+    foreach ($pair in @(@{ First=$a; Second=$b }, @{ First=$b; Second=$a })) {
+        $lock = LockText $pair.First.Conflict
+        if ($lock -eq 'Unknown') { return $true }
+        if ($lock -match '(?i)^ALL Sprint (\d+)' -and $pair.Second.Sprint -match "(?i)^Sprint $($Matches[1])(?:\D|$)") { return $true }
+        if (@([regex]::Matches($lock, '#(\d+)') | Where-Object { [int]$_.Groups[1].Value -eq [int]$pair.Second.Issue.number }).Count) { return $true }
+    }
+    $left = @(Paths $a.Owned); $right = @(Paths $b.Owned)
+    if (!$left.Count -or !$right.Count) { return $true }
+    foreach ($x in $left) { foreach ($y in $right) { if ($x -eq $y -or $x.StartsWith("$y/") -or $y.StartsWith("$x/")) { return $true } } }
+    return $false
+}
+function ShortPaths($value) { return (Cell ((@(([string]$value -split ',') | ForEach-Object { $_.Trim().Trim('`') -replace '^src/Reviteer\.Desktop\.UI/src/','UI/' -replace '^src/','' })) -join ', ')) }
 try {
     if (!(Get-Command gh -ErrorAction SilentlyContinue)) { if ($DryRun) { Write-Host 'Dry run: gh unavailable; no remote data or files changed.'; exit 0 }; throw 'gh CLI is required.' }
     $ErrorActionPreference = 'Continue'
@@ -40,24 +64,47 @@ try {
         $labels = @(Labels $story)
         $deps = Field $story.body 'Depends on'
         $blocked = @([regex]::Matches($deps, '#(\d+)') | ForEach-Object { [int]$_.Groups[1].Value } | Where-Object { !$byNumber.ContainsKey($_) -or $byNumber[$_].state -ne 'closed' })
-        $status = if ($story.state -eq 'closed') { 'CLOSED' } elseif ($labels -contains 'needs:figma-link' -and $labels -notcontains 'design:approved') { 'NEEDS FIGMA LINK' } elseif (!$deps) { 'BLOCKED (missing Depends on)' } elseif ($blocked.Count) { 'BLOCKED (' + (($blocked | ForEach-Object { "#$_" }) -join ', ') + ')' } else { 'READY' }
+        $status = if ($story.state -eq 'closed') { 'DONE' } elseif ($labels -contains 'needs:figma-link' -and $labels -notcontains 'design:approved') { 'NEEDS FIGMA' } elseif (!$deps) { 'BLOCKED (missing Depends on)' } elseif ($blocked.Count) { 'BLOCKED (' + (($blocked | ForEach-Object { "#$_" }) -join ', ') + ')' } else { 'READY' }
         [pscustomobject]@{ Issue=$story; Sprint=(Sprint $story); Status=$status; Model=(Meta $story); Requirements=(Field $story.body 'Requirements'); Owned=(Field $story.body 'Owned Paths'); Conflict=(Field $story.body 'Do NOT Run Concurrently With'); Grep=(Field $story.body 'Grep Command') }
     }
+    $sprintNames = @(@($milestones | ForEach-Object title) + @($rows | ForEach-Object Sprint) + @($epics | ForEach-Object { Sprint $_ }) | Sort-Object -Unique)
     $open = @($rows | Where-Object { $_.Issue.state -eq 'open' } | Sort-Object Sprint, @{Expression={$_.Issue.number}})
     $ready = @($open | Where-Object Status -eq 'READY')
     $closed = @($rows | Where-Object { $_.Issue.state -eq 'closed' })
-    $active = @($milestones | Where-Object state -eq 'open' | Sort-Object @{Expression={if ($_.due_on) {$_.due_on} else {'9999'}}}, title | Select-Object -First 1)
-    $activeName = if ($active.Count) { $active[0].title } else { 'None' }
+    $active = @($sprintNames | Where-Object { $name = $_; @($milestones | Where-Object { $_.title -eq $name -and $_.state -eq 'open' }).Count } | Select-Object -First 1)
+    $activeName = if ($active.Count) { $active[0] } else { 'None' }
+    $slotA = @($ready | Where-Object Sprint -eq $activeName | Select-Object -First 1)
+    $slotB = @()
+    if ($slotA.Count) {
+        $activeIndex = [array]::IndexOf($sprintNames, $activeName)
+        $slotB = @($ready | Where-Object { $_.Issue.number -ne $slotA[0].Issue.number -and [array]::IndexOf($sprintNames, $_.Sprint) -ge $activeIndex -and !(Conflicts $slotA[0] $_) } | Select-Object -First 1)
+    }
     $q = New-Object System.Collections.Generic.List[string]
-    $q.Add('# Agent Queue'); $q.Add(''); $q.Add("Updated UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss'))")
-    $q.Add("Open Stories: $($open.Count) | Ready Stories: $($ready.Count) | Needs Figma Link: $(@($open | Where-Object Status -eq 'NEEDS FIGMA LINK').Count) | Closed Stories: $($closed.Count) | Active Sprint: $activeName")
-    $q.Add(''); $q.Add('## Next Up (Ready to Execute — Parallel-Safe View)'); $q.Add(''); $q.Add('| Issue | Sprint | Title | Model & Reasoning | Requirements (FR/NFR/SEC) | Owned Paths | Do NOT Run With | Status |'); $q.Add('| --- | --- | --- | --- | --- | --- | --- | --- |')
-    foreach ($r in $ready) { $q.Add("| [#$($r.Issue.number)]($($r.Issue.html_url)) | $(Cell $r.Sprint) | $(Cell $r.Issue.title) | $(Cell $r.Model) | $(Cell $r.Requirements) | $(Cell $r.Owned) | $(Cell $r.Conflict) | $($r.Status) |") }
-    $q.Add(''); $q.Add('## Surgical Grep Commands for Ready Stories'); $q.Add('')
-    foreach ($r in $ready) { $q.Add(('- #{0}: `{1}`' -f $r.Issue.number, $r.Grep)) }
-    $q.Add(''); $q.Add('## Full Open Backlog by Sprint')
-    foreach ($group in ($open | Group-Object Sprint)) { $q.Add(''); $q.Add("### $($group.Name)"); foreach ($r in $group.Group) { $q.Add(('- [#{0}]({1}) {2} — {3}; {4}; Requirements: {5}; Owned Paths: {6}; Do NOT Run With: {7}; Grep Command: `{8}`' -f $r.Issue.number,$r.Issue.html_url,$r.Issue.title,$r.Status,$r.Model,$r.Requirements,$r.Owned,$r.Conflict,$r.Grep)) } }
-    $q.Add(''); $q.Add('## Verification'); $q.Add(''); $q.Add('- Gate 1: `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1`'); $q.Add('- Gate 2: `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`')
+    $q.Add('# Agent Queue')
+    $q.Add("Updated UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')) | Active: $(Cell $activeName) | Ready: $($ready.Count) | Figma Gate: $(@($open | Where-Object Status -eq 'NEEDS FIGMA').Count) | Blocked: $(@($open | Where-Object { $_.Status -like 'BLOCKED*' }).Count) | Done: $($closed.Count)/$($stories.Count)")
+    $q.Add(''); $q.Add('## Parallel Launch Slots (2 Agents)'); $q.Add('')
+    $q.Add('| Slot | Issue | Story | Model | Parallel-Safe Check | Owned Slice |'); $q.Add('| --- | --- | --- | --- | --- | --- |')
+    foreach ($slot in @('A','B')) {
+        $selected = @(if ($slot -eq 'A') { $slotA } else { $slotB })
+        if ($selected.Count) { $r = $selected[0]; $check = if ($slot -eq 'A') { 'Primary' } else { 'No lock or path overlap' }; $q.Add("| $slot | [#$($r.Issue.number)]($($r.Issue.html_url)) | $(Cell $r.Issue.title) | $(Cell $r.Model) | $check | $(ShortPaths $r.Owned) |") }
+        else { $message = if ($slot -eq 'B' -and $slotA.Count) { "Wait for #$($slotA[0].Issue.number) (unlocks parallel slices)" } else { 'No ready story in active sprint' }; $q.Add("| $slot | — | $message | — | — | — |") }
+    }
+    $q.Add(''); $q.Add('Ready Grep Commands:')
+    foreach ($selected in @($slotA + $slotB)) { $q.Add(('- #{0}: `{1}`' -f $selected.Issue.number, $selected.Grep)) }
+    foreach ($sprint in $sprintNames) {
+        $sprintStories = @($rows | Where-Object Sprint -eq $sprint | Sort-Object { $_.Issue.number })
+        $done = @($sprintStories | Where-Object { $_.Issue.state -eq 'closed' }).Count
+        $sprintEpics = @($epics | Where-Object { (Sprint $_) -eq $sprint })
+        $epicLinks = if ($sprintEpics.Count) { (@($sprintEpics | ForEach-Object { "[#$($_.number)]($($_.html_url))" }) -join ', ') } else { 'None' }
+        $q.Add(''); $q.Add("## $(Cell $sprint) — Epic $epicLinks ($done/$($sprintStories.Count) Done)"); $q.Add('')
+        $q.Add('| Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |'); $q.Add('| --- | --- | --- | --- | --- | --- | --- |')
+        foreach ($r in $sprintStories) {
+            $req = @([regex]::Matches($r.Requirements, '(?i)\b(?:FR|NFR|SEC)-\d+\b') | ForEach-Object { $_.Value }) -join ', '
+            $q.Add("| [#$($r.Issue.number)]($($r.Issue.html_url)) | $(Cell $r.Issue.title) | $(Cell $r.Status) | $(Cell $r.Model) | $req | $(Cell (LockText $r.Conflict)) | $(ShortPaths $r.Owned) |")
+        }
+    }
+    $q.Add(''); $q.Add('Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`')
+    $q.Add('Playbook Prompts: See AGENT_PLAYBOOK.md')
     $percent = if ($stories.Count) { [math]::Round(100 * $closed.Count / $stories.Count) } else { 0 }
     $filled = [int][math]::Floor($percent / 10)
     $m = New-Object System.Collections.Generic.List[string]
