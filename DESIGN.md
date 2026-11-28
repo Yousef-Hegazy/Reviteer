@@ -1,0 +1,22 @@
+# Design Registry (Stitch -> Figma Dev MCP)
+
+> **Rules:**
+> 1. Whenever the developer provides a Figma Dev MCP link to ANY agent (during implementation, design, or chat), the agent MUST add or update its row in the table below, swap the GitHub issue label from `needs:figma-link` to `design:approved` (if applicable via `gh issue edit`), and commit `DESIGN.md`.
+> 2. Coding agents working on `area:ui` stories MUST look up the Figma link in `DESIGN.md` first—never ask the developer to re-paste a link that is already recorded.
+
+## Screens & Components
+
+| Issue | Screen / Component | Owned Slice | Status | Figma Dev MCP Link | Notes |
+| --- | --- | --- | --- | --- | --- |
+| #22 | S1-05 / Minimal Photino React UX Slice — Drag-and-Drop DWG, Profile Picker, TanStack Query Pipeline & Live Progress | `UI/features/project-import/` | Pending | — | — |
+| #24 | S2-01 / Web Worker Batched Float32Array Geometry Builder for CAD & Extruded 3D Walls/Openings | `UI/features/viewport-3d/workers/` | Pending | — | — |
+| #25 | S2-02 / Unified R3F 2D Orthographic + 3D Perspective Viewport (frameloop=demand, 60 FPS, Layer Toggles) | `UI/features/viewport-3d/` | Pending | — | — |
+| #27 | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | `UI/features/preflight-exceptions/` | Pending | — | — |
+| #28 | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | `UI/shared/i18n/`, `UI/shared/theme/` | Pending | — | — |
+| #33 | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | `UI/features/standards-profiles/` | Pending | — | — |
+| #38 | S4-05 / Interactive Round-Trip QA & Compliance Report Viewer + PDF/HTML/JSON Export Slice | `UI/features/qa-reports/` | Pending | — | — |
+
+## Shared Design System & Tokens
+
+| Token / Shell Scope | Status | Figma Dev MCP Link | Notes |
+| --- | --- | --- | --- |

@@ -32,6 +32,7 @@ Every GitHub story and `AGENT_QUEUE.md` entry lists exact `Requirements:` (FR-xx
 - Compose all interactive controls (buttons, dialogs, drawers/sheets, selects, dropdowns, tabs, tooltips, inputs, sliders, tables, alerts, toasts) from `@/shared/ui/*`. Never hand-roll inaccessible interactive divs, modals, selects or tabs. Keep primitives free of domain logic.
 - Use semantic shadcn and Reviteer tokens from `src/shared/theme/tokens.css` (e.g. `bg-background`, `bg-card`, `text-foreground`, `border-border`, `dark:*`) and Tailwind logical properties (`ms-`, `me-`, `ps-`, `pe-`, `text-start`) for LTR/RTL. Never hardcode raw hex colors in components.
 - Mandatory design pipeline for every `area:ui` story: (1) design via Stitch MCP; (2) developer reviews, approves and exports to Figma; (3) developer supplies the local Figma Dev MCP Server link and moves `needs:figma-link` to `design:approved`; (4) agent inspects the approved node using the local Figma Dev MCP Server and implements it faithfully with primitives and tokens. Never invent layouts or freestyle styling. If `needs:figma-link` remains and no link is supplied, stop and ask for it before coding.
+- Every approved Figma Dev MCP link is stored in root `DESIGN.md`. Whenever the developer gives a Figma link to any agent, that agent MUST record/update it in `DESIGN.md` and swap `needs:figma-link` -> `design:approved` on the matching GitHub issue.
 
 # Clean Code & Idiomatic GoF Design Patterns (C#/.NET 10 & React/TS)
 
