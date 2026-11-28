@@ -1,5 +1,6 @@
 #if DEBUG
-using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
 #endif
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -57,11 +58,7 @@ internal static partial class Program
 #if DEBUG
         if (TryGetAllowedDevUri(out var devUri))
         {
-            window.LoadRawString(
-                "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;padding:2rem;\"><h2>Starting Vite dev server...</h2><p>Waiting for <code>http://localhost:5173</code></p></body></html>");
-            _ = Task.Run(
-                () => WaitForDevServerAndLoadAsync(window, devUri, logger, cts.Token),
-                cts.Token);
+            window.LoadRawString(BuildDevSplashHtml(devUri));
         }
         else
         {
@@ -109,66 +106,59 @@ internal static partial class Program
         return false;
     }
 
-    private static async Task WaitForDevServerAndLoadAsync(
-        PhotinoWindow window,
-        Uri devUri,
-        ILogger logger,
-        CancellationToken cancellationToken)
+    private static string BuildDevSplashHtml(Uri devUri)
     {
-        using var httpClient = new HttpClient
-        {
-            Timeout = TimeSpan.FromSeconds(2),
-        };
+        var devUrlText = WebUtility.HtmlEncode(devUri.ToString());
+        var devUrlJs = JsonSerializer.Serialize(devUri.ToString());
 
-        var deadline = Stopwatch.StartNew();
-        var maxWait = TimeSpan.FromSeconds(20);
+        return $$"""
+            <!doctype html>
+            <html>
+            <body style="font-family:system-ui,sans-serif;padding:2rem;color:#111;background:#f8fafc;">
+              <h2 id="title">Starting Vite dev server...</h2>
+              <p id="status">Waiting for <code>{{devUrlText}}</code></p>
+              <button id="retry" type="button" hidden style="padding:0.5rem 1rem;cursor:pointer;">Retry</button>
+              <script>
+                (function () {
+                  const devUrl = {{devUrlJs}};
+                  const titleEl = document.getElementById('title');
+                  const statusEl = document.getElementById('status');
+                  const retryBtn = document.getElementById('retry');
+                  const timeoutMs = 20000;
+                  const pollIntervalMs = 150;
 
-        while (deadline.Elapsed < maxWait && !cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                using var response = await httpClient
-                    .GetAsync(devUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
+                  function startPolling() {
+                    const deadline = Date.now() + timeoutMs;
+                    titleEl.textContent = 'Starting Vite dev server...';
+                    statusEl.textContent = 'Waiting for ' + devUrl;
+                    retryBtn.hidden = true;
 
-                if (response.IsSuccessStatusCode)
-                {
-                    if (!cancellationToken.IsCancellationRequested)
-                    {
-                        window.Invoke(() => window.Load(devUri));
+                    function poll() {
+                      fetch(devUrl, { mode: 'no-cors', cache: 'no-store' })
+                        .then(function () {
+                          window.location.replace(devUrl);
+                        })
+                        .catch(function () {
+                          if (Date.now() >= deadline) {
+                            titleEl.textContent = 'Vite dev server not responding';
+                            statusEl.textContent = 'Vite dev server not responding at ' + devUrl;
+                            retryBtn.hidden = false;
+                            return;
+                          }
+                          setTimeout(poll, pollIntervalMs);
+                        });
                     }
 
-                    return;
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (HttpRequestException)
-            {
-                // Vite dev server is not listening yet.
-            }
-            catch (TaskCanceledException)
-            {
-                // Per-request timeout while Vite dev server is starting.
-            }
+                    poll();
+                  }
 
-            try
-            {
-                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
-
-        if (!cancellationToken.IsCancellationRequested)
-        {
-            LogDevServerTimeout(logger, devUri.ToString());
-            window.Invoke(() => LoadProductionIndex(window));
-        }
+                  retryBtn.addEventListener('click', startPolling);
+                  startPolling();
+                })();
+              </script>
+            </body>
+            </html>
+            """;
     }
 #endif
 
@@ -182,9 +172,4 @@ internal static partial class Program
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled exception in IPC dispatch loop.")]
     private static partial void LogUnhandledDispatchError(ILogger logger, Exception ex);
-
-#if DEBUG
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Timed out waiting for Vite dev server at {DevUrl}; falling back to wwwroot/index.html.")]
-    private static partial void LogDevServerTimeout(ILogger logger, string devUrl);
-#endif
 }
