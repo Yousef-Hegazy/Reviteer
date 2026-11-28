@@ -51,6 +51,7 @@ Use modular SOLID code, a soft ~350-line file cap, composition over inheritance,
 # Story Workflow & Dual Verification Gates
 
 - Start: Check `AGENT_QUEUE.md`, verify no active concurrent conflict, check the Figma Dev MCP link for `area:ui`, inspect `gh issue view <num>`, grep only listed FR/NFR/SEC lines, and work on `story/<num>-<slug>` (or a clean commit on `main` when solo).
+- **Batched Questions Only:** Never stop for one question at a time. Complete full initial investigation, batch all genuine blockers into one numbered list, and include a clearly marked **Recommended Answer (Default)** for every question.
 - Gate 1: Before closing every story run `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1`; changed-file hygiene and targeted tests must pass 100%.
 - Close: Commit and push; close the GitHub issue with the Gate 1 summary; immediately run `powershell -ExecutionPolicy Bypass -File scripts/sync-github-state.ps1` to regenerate `AGENT_QUEUE.md` and update pinned MASTER #1; commit the updated queue.
 - Gate 2: When all stories in a Sprint Epic are closed, run `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1` for a full clean build, hygiene scan, xunit.v3 and Vitest suites. Close the Sprint Epic and Milestone only after it passes, then run `scripts/sync-github-state.ps1`.

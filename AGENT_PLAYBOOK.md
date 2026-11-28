@@ -1,5 +1,13 @@
 # Agent Playbook
 
+## Global Question & Clarification Protocol (Applies to All Templates)
+
+- Never halt mid-investigation to ask a single isolated question.
+- Finish your complete initial investigation first (`gh issue view`, surgical `rg -n`, and inspecting owned paths + direct prerequisites) and collect EVERY genuine ambiguity, contract gap, or scope conflict.
+- Do NOT ask about routine implementation choices already covered by `AGENTS.md` or pre-approved integration hooks.
+- If questions remain, pause ONCE and present them all together in a single numbered list.
+- For every question, include: (a) brief context/trade-off, and (b) your clearly marked **Recommended Answer (Default)** so the developer can approve everything in one reply (e.g., "Approve all defaults" or "Approve all except #2: ...").
+
 ## Prompt Template A — Implement a User Story
 
 ```text
@@ -7,6 +15,7 @@ Implement issue #<NUM>.
 Figma link: <URL> (optional — include ONLY if registering a brand-new Figma Dev MCP link)
 
 Read AGENTS.md rules first (VSA, zero rework, no new packages, idiomatic GoF, TanStack Query + Zustand, no custom createContext, shadcn/ui primitives, no URL router).
+Follow the Global Question Protocol above: batch all genuine questions once after full investigation with a Recommended Answer for each.
 Run `gh issue view` for this issue; read Requirements, Owned Paths, Parallel Lock, and Acceptance Criteria. Check AGENT_QUEUE.md for concurrent conflicts.
 Run ONLY this issue's surgical `rg -n` Grep Command against docs/ and inspect narrow matched ranges (-C 5); never read full spec files.
 If `area:ui`: if a Figma link was supplied above, record it in DESIGN.md and swap `needs:figma-link` -> `design:approved` via `gh issue edit`; otherwise look up this issue's link in DESIGN.md. Inspect it via the local Figma Dev MCP Server before coding. STOP only if no link exists in either the prompt or DESIGN.md.
