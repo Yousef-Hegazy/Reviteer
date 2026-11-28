@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-11-28 22:51:08 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 4 | Figma Gate: 6 | Blocked: 22 | Done: 4/36
+Updated UTC: 2026-11-28 22:55:29 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 4 | Figma Gate: 6 | Blocked: 21 | Done: 5/36
 
-## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (4/10 Done)
+## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (5/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -9,8 +9,8 @@ Updated UTC: 2026-11-28 22:51:08 | Active: Sprint 0: Foundation & De-Risking Spi
 | [#9](https://github.com/Yousef-Hegazy/Reviteer/issues/9) | S0-02 / Spike A1 — Async ACadSharp Ingestion Slice (Layers, Entities, Blocks, Attributes, Texts) | DONE | Codex · Med | FR-01, FR-02, NFR-01, NFR-02 | #10, #11 | Reviteer.Ingestion/Features/AcadSharpImport/, tests/Reviteer.Tests.Golden/ |
 | [#10](https://github.com/Yousef-Hegazy/Reviteer/issues/10) | S0-03 / Spike A2 — Unit/$INSUNITS Auto-Detection, UTM Origin Rebasing & Day-1 Arabic SHX/BiDi Normalizer | DONE | Codex · Med | FR-04, FR-05, NFR-07 | #9, #11 | Reviteer.Ingestion/Features/Normalization/, tests/Reviteer.Tests.Geometry/ |
 | [#11](https://github.com/Yousef-Hegazy/Reviteer/issues/11) | S0-04 / Spike A3 — Local Fallback Detector (accoreconsole.exe & User ODA via Safe ArgumentList) | DONE | Codex · Med | FR-03, SEC-05, NFR-01 | #9, #10 | Reviteer.Ingestion/Features/FallbackChain/ |
-| [#12](https://github.com/Yousef-Hegazy/Reviteer/issues/12) | S0-05 / Spike B1 — Async Double-Line Wall Pairing & Centerline Solver (NetTopologySuite + Clipper2) | READY | Codex · Med | FR-06, NFR-01, NFR-02, NFR-07 | #13 | Reviteer.GeometryEngine/Features/WallCenterlines/, tests/Reviteer.Tests.Geometry/ |
-| [#13](https://github.com/Yousef-Hegazy/Reviteer/issues/13) | S0-06 / Spike B2 — Gap Healing, L/T/X Corner Noding & Door/Window Host Snapping + Golden Tests | BLOCKED (#12) | Codex · Med | FR-06, NFR-02, NFR-07 | #12 | Reviteer.GeometryEngine/Features/OpeningsAndJoins/, tests/Reviteer.Tests.Geometry/, tests/Reviteer.Tests.Golden/ |
+| [#12](https://github.com/Yousef-Hegazy/Reviteer/issues/12) | S0-05 / Spike B1 — Async Double-Line Wall Pairing & Centerline Solver (NetTopologySuite + Clipper2) | DONE | Codex · Med | FR-06, NFR-01, NFR-02, NFR-07 | #13 | Reviteer.GeometryEngine/Features/WallCenterlines/, tests/Reviteer.Tests.Geometry/ |
+| [#13](https://github.com/Yousef-Hegazy/Reviteer/issues/13) | S0-06 / Spike B2 — Gap Healing, L/T/X Corner Noding & Door/Window Host Snapping + Golden Tests | READY | Codex · Med | FR-06, NFR-02, NFR-07 | #12 | Reviteer.GeometryEngine/Features/OpeningsAndJoins/, tests/Reviteer.Tests.Geometry/, tests/Reviteer.Tests.Golden/ |
 | [#14](https://github.com/Yousef-Hegazy/Reviteer/issues/14) | S0-07 / Spike C1 — ACL-Restricted Named Pipe IPC (Current-User SID) & Photino Async Client | READY | Codex · Med | FR-13, SEC-02, NFR-01 | #15 | Reviteer.Desktop/Features/RevitIpc/, Reviteer.RevitBridge/Features/NamedPipeServer/ |
 | [#15](https://github.com/Yousef-Hegazy/Reviteer/issues/15) | S0-08 / Spike C2 — Multi-Targeted RevitBridge (net8.0-windows;net10.0-windows), ExternalEvent & IFailuresPreprocessor | BLOCKED (#14) | Codex · Med | FR-13, FR-14, NFR-05 | #14, #17 | Reviteer.RevitBridge/Features/ExecutionHost/, tests/Reviteer.Tests.Revit/ |
 | [#16](https://github.com/Yousef-Hegazy/Reviteer/issues/16) | S0-09 / Spike D1 — Local PdfPig + RapidOcrNet Benchmark Harness on KSA Office PDFs | READY | Codex · Med | FR-10, NFR-01 | None | Reviteer.Standards/Features/PdfOcrBenchmark/, tests/Reviteer.Tests.Golden/ |
