@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { photinoBridge } from '../../../shared/bridge/photinoBridge';
-import type { PongResponse } from '../../../shared/contracts/generated';
+import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import type { PongResponse } from '@/shared/contracts/generated';
 
 describe('photinoBridge', () => {
   it('falls back to browser mock for ping when window.external is absent', async () => {

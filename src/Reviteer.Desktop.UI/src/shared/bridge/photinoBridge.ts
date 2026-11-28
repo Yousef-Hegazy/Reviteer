@@ -2,7 +2,7 @@ import type {
   IpcRequestEnvelope,
   IpcResponseEnvelope,
   PongResponse,
-} from '../contracts/generated';
+} from '@/shared/contracts/generated';
 
 declare global {
   interface External {

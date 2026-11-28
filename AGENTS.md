@@ -26,6 +26,7 @@ Every GitHub story and `AGENT_QUEUE.md` entry lists exact `Requirements:` (FR-xx
 # Frontend State, Caching, `shadcn/ui` Accessibility, Theming & Stitch -> Figma Design Gate
 
 - Route all asynchronous host/Photino IPC queries and mutations through TanStack Query hooks; no manual `useEffect` fetch-and-`setState`.
+- **Path Aliases:** Use `@/*` for cross-folder imports in `src/Reviteer.Desktop.UI/src/` (no `../` imports; same-folder `./` is fine).
 - No Frontend URL Router: Do NOT install `react-router` or `@tanstack/react-router`. Navigation uses `useShellStore.activeView` (`'workspace' | 'standards' | 'reports' | 'settings'`) plus `shadcn/ui` `Sheet`/`Dialog`/`Tabs` so the R3F WebGL `<Canvas>` stays mounted without losing GPU buffers and Photino local-origin routing never breaks.
 - Put shared UI/feature client state in granular Zustand stores with selector subscriptions (`useStore((s) => s.field)`).
 - Ban custom `createContext` / `useContext` in `src/features/**`, `src/shared/stores/**`, and `src/shared/bridge/**`. Only library root providers in `App.tsx`/`main.tsx` (`QueryClientProvider`, `DirectionProvider`, `TooltipProvider`) and generated primitives strictly in `src/shared/ui/**` are permitted.

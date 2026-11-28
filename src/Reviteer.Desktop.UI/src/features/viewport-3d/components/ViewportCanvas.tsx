@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
+import {useEffect, useMemo, useState} from 'react';
+import {Canvas} from '@react-three/fiber';
+import {OrbitControls, OrthographicCamera, PerspectiveCamera} from '@react-three/drei';
 import * as THREE from 'three';
-import { useShellStore } from '../../../shared/stores/useShellStore';
-import type { GridWorkerResponse } from '../workers/gridGeometryWorker';
+import {useShellStore} from '@/shared/stores/useShellStore';
+import type {GridWorkerResponse} from '@/features/viewport-3d/workers/gridGeometryWorker';
 
 function WorkerGrid() {
   const [positions, setPositions] = useState<Float32Array | null>(null);
@@ -11,14 +11,14 @@ function WorkerGrid() {
   useEffect(() => {
     const worker = new Worker(
       new URL('../workers/gridGeometryWorker.ts', import.meta.url),
-      { type: 'module' },
+      {type: 'module'},
     );
 
     worker.onmessage = (event: MessageEvent<GridWorkerResponse>) => {
       setPositions(event.data.positions);
     };
 
-    worker.postMessage({ size: 20, divisions: 20 });
+    worker.postMessage({size: 20, divisions: 20});
 
     return () => {
       worker.terminate();
@@ -39,7 +39,7 @@ function WorkerGrid() {
 
   return (
     <lineSegments geometry={geometry}>
-      <lineBasicMaterial color="#64748b" />
+      <lineBasicMaterial color="#64748b"/>
     </lineSegments>
   );
 }
@@ -51,13 +51,13 @@ export function ViewportCanvas() {
     <div className="relative h-full w-full flex-1 bg-surface">
       <Canvas frameloop="demand" dpr={[1, 2]}>
         {cameraMode === '3d' ? (
-          <PerspectiveCamera makeDefault position={[10, 10, 10]} fov={45} />
+          <PerspectiveCamera makeDefault position={[10, 10, 10]} fov={45}/>
         ) : (
-          <OrthographicCamera makeDefault position={[0, 20, 0]} zoom={25} />
+          <OrthographicCamera makeDefault position={[0, 20, 0]} zoom={25}/>
         )}
-        <ambientLight intensity={0.75} />
-        <WorkerGrid />
-        <OrbitControls makeDefault enableRotate={cameraMode === '3d'} />
+        <ambientLight intensity={0.75}/>
+        <WorkerGrid/>
+        <OrbitControls makeDefault enableRotate={cameraMode === '3d'}/>
       </Canvas>
     </div>
   );

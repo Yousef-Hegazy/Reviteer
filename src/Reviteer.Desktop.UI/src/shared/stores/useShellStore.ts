@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { applyTheme, type ThemeMode } from '../theme/applyTheme';
+import { applyTheme, type ThemeMode } from '@/shared/theme/applyTheme';
 
 export type LocaleCode = 'en' | 'ar';
 export type CameraMode = '2d' | '3d';

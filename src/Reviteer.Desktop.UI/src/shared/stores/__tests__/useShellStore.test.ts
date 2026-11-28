@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useShellStore } from '../useShellStore';
+import { useShellStore } from '@/shared/stores/useShellStore';
 
 describe('useShellStore', () => {
   beforeEach(() => {

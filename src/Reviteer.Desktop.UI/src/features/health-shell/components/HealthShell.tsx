@@ -4,7 +4,7 @@ import { useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Card } from '@/shared/ui/card';
-import { usePingQuery } from '../api/usePingQuery';
+import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
 
 export function HealthShell() {
   const { t, i18n } = useTranslation();
