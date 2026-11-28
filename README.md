@@ -33,6 +33,10 @@ See also: [AGENTS.md](AGENTS.md) and [AGENT_QUEUE.md](AGENT_QUEUE.md) (when pres
 
 ## Local Development Commands
 
+### Full-Stack Live HMR (Photino + Vite)
+- **JetBrains Rider (1-Click Run / Debug):** Select `Reviteer Full Stack (HMR)` in the top toolbar and click Run or Debug.
+- **Terminal (1-Command):** `powershell -ExecutionPolicy Bypass -File scripts/dev.ps1`
+
 ### Generate TypeScript Contracts
 ```powershell
 dotnet run --project tools\Reviteer.ContractGen

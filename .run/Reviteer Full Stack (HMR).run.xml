@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Reviteer Full Stack (HMR)" type="CompoundRunConfigurationType">
+    <toRun name="UI - Vite Dev" type="js.build_tools.npm" />
+    <toRun name="Backend - Reviteer.Desktop (HMR)" type="LaunchSettings" />
+    <method v="2" />
+  </configuration>
+</component>

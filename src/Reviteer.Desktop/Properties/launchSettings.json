@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "Reviteer.Desktop (HMR Dev)": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "REVITEER_DEV_URL": "http://localhost:5173"
+      }
+    },
+    "Reviteer.Desktop (Static wwwroot)": {
+      "commandName": "Project"
+    }
+  }
+}
