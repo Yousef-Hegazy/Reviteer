@@ -4,57 +4,84 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: oklch(0.985 0.004 247.858);
-  --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.546 0.245 262.881);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.452 0.016 264.052);
-  --accent: oklch(0.967 0.001 286.375);
-  --accent-foreground: oklch(0.21 0.006 285.885);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.546 0.245 262.881);
+  --background: #faf9f5;
+  --foreground: #1a1c1a;
+  --card: #ffffff;
+  --card-foreground: #1a1c1a;
+  --popover: #ffffff;
+  --popover-foreground: #1a1c1a;
+  --primary: #00454a;
+  --primary-foreground: #ffffff;
+  --secondary: #eeeeea;
+  --secondary-foreground: #1a1c1a;
+  --muted: #f4f4f0;
+  --muted-foreground: #3f4849;
+  --accent: #dce1dd;
+  --accent-foreground: #00454a;
+  --destructive: #a62f31;
+  --destructive-foreground: #ffffff;
+  --border: #bfc8c9;
+  --input: #798485;
+  --ring: #00454a;
+  --status-green: #286a48;
+  --status-green-bg: #e7f3ec;
+  --status-green-border: #9bcbb1;
+  --status-amber: #875206;
+  --status-amber-bg: #fbf1e1;
+  --status-amber-border: #e3c189;
+  --status-red: #a62f31;
+  --status-red-bg: #fceaea;
+  --status-red-border: #e3a7a8;
+  --viewport-bg: #e8ede9;
+  --viewport-cad: #566d68;
+  --viewport-grid-major: #c9d3ce;
+  --viewport-grid-minor: #dce3df;
+  --viewport-wall: #182527;
+  --viewport-opening: #286a48;
+  --viewport-selection: #155e63;
+  --viewport-exception: #875206;
   --radius: 0.5rem;
-
-  /* Reviteer semantic status & legacy surface aliases */
-  --status-green: #16a34a;
-  --status-amber: #d97706;
-  --status-red: #dc2626;
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 }
 
 .dark {
-  --background: oklch(0.145 0.017 256.848);
-  --foreground: oklch(0.968 0.007 247.896);
-  --card: oklch(0.193 0.02 256.848);
-  --card-foreground: oklch(0.968 0.007 247.896);
-  --popover: oklch(0.193 0.02 256.848);
-  --popover-foreground: oklch(0.968 0.007 247.896);
-  --primary: oklch(0.623 0.214 259.815);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.269 0.015 257.417);
-  --secondary-foreground: oklch(0.968 0.007 247.896);
-  --muted: oklch(0.269 0.015 257.417);
-  --muted-foreground: oklch(0.704 0.022 261.325);
-  --accent: oklch(0.269 0.015 257.417);
-  --accent-foreground: oklch(0.968 0.007 247.896);
-  --destructive: oklch(0.637 0.237 25.331);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.279 0.02 256.848);
-  --input: oklch(0.279 0.02 256.848);
-  --ring: oklch(0.623 0.214 259.815);
-
-  --status-green: #22c55e;
-  --status-amber: #f59e0b;
-  --status-red: #ef4444;
+  --background: #151c1e;
+  --foreground: #f1f1ed;
+  --card: #1b2427;
+  --card-foreground: #f1f1ed;
+  --popover: #202b2e;
+  --popover-foreground: #f1f1ed;
+  --primary: #8ccac4;
+  --primary-foreground: #0c2426;
+  --secondary: #2b393a;
+  --secondary-foreground: #f1f1ed;
+  --muted: #212c2e;
+  --muted-foreground: #a4b0b0;
+  --accent: #243b3d;
+  --accent-foreground: #adeef3;
+  --destructive: #f07a7c;
+  --destructive-foreground: #1a0b0b;
+  --border: #334143;
+  --input: #64787b;
+  --ring: #8ccac4;
+  --status-green: #5ec28d;
+  --status-green-bg: #162c22;
+  --status-green-border: #2a5b44;
+  --status-amber: #f0b354;
+  --status-amber-bg: #2f2414;
+  --status-amber-border: #634a20;
+  --status-red: #f28486;
+  --status-red-bg: #331819;
+  --status-red-border: #6b2d2f;
+  --viewport-bg: #101618;
+  --viewport-cad: #8ca6a0;
+  --viewport-grid-major: #263336;
+  --viewport-grid-minor: #1b2427;
+  --viewport-wall: #d8e0dd;
+  --viewport-opening: #5ec28d;
+  --viewport-selection: #8ccac4;
+  --viewport-exception: #f0b354;
 }
 
 @theme inline {
@@ -77,16 +104,29 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-
+  --color-status-green: var(--status-green);
+  --color-status-green-bg: var(--status-green-bg);
+  --color-status-green-border: var(--status-green-border);
+  --color-status-amber: var(--status-amber);
+  --color-status-amber-bg: var(--status-amber-bg);
+  --color-status-amber-border: var(--status-amber-border);
+  --color-status-red: var(--status-red);
+  --color-status-red-bg: var(--status-red-bg);
+  --color-status-red-border: var(--status-red-border);
+  --color-viewport-bg: var(--viewport-bg);
+  --color-viewport-cad: var(--viewport-cad);
+  --color-viewport-grid-major: var(--viewport-grid-major);
+  --color-viewport-grid-minor: var(--viewport-grid-minor);
+  --color-viewport-wall: var(--viewport-wall);
+  --color-viewport-opening: var(--viewport-opening);
+  --color-viewport-selection: var(--viewport-selection);
+  --color-viewport-exception: var(--viewport-exception);
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-
-  /* Reviteer semantic status & shell tokens */
-  --color-status-green: var(--status-green);
-  --color-status-amber: var(--status-amber);
-  --color-status-red: var(--status-red);
   --color-surface: var(--background);
   --color-surface-elevated: var(--card);
   --color-ink: var(--foreground);
@@ -98,6 +138,12 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+  }
+  html[dir="rtl"] body {
+    line-height: 1.6;
+  }
+  .tabular-nums, .numeric, .metric {
+    font-variant-numeric: tabular-nums;
   }
 }

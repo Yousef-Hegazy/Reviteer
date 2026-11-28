@@ -20,7 +20,7 @@
 
 | Token / Shell Scope | Status | Figma Dev MCP Link | Notes |
 | --- | --- | --- | --- |
-| Core Palette & Semantic Tokens (Light/Dark + Traffic-Light Status) | Pending | — | Maps directly to src/shared/theme/tokens.css |
-| Typography & RTL Scale (EN + Arabic) | Pending | — | Logical spacing, numeric tabular figures for CAD/dimensions |
+| Core Palette & Semantic Tokens (Light/Dark + Traffic-Light Status) | Approved (Wired in tokens.css) | — | Maps directly to src/shared/theme/tokens.css |
+| Typography & RTL Scale (EN + Arabic) | Approved (Wired in tokens.css) | — | Logical spacing, numeric tabular figures for CAD/dimensions |
 | App Shell & Navigation Chrome (No URL Router) | Pending | — | useShellStore.activeView switcher + Sheet/Dialog/Tabs chrome |
-| 3D Viewport Material & Selection Colors | Pending | — | Shared by R3F canvas and S2-01 geometry worker |
+| 3D Viewport Material & Selection Colors | Approved (Wired in tokens.css) | — | Shared by R3F canvas and S2-01 geometry worker |
