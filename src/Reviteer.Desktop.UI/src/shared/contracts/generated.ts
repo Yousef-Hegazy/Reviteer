@@ -20,6 +20,8 @@ export interface CadBlock {
   readonly name: string;
   readonly entities: ReadonlyArray<CadEntity>;
   readonly attributes: ReadonlyArray<CadBlockTag>;
+  readonly xrefPath?: string | null;
+  readonly basePoint?: Point3 | null;
 }
 
 export interface CadBlockTag {
@@ -34,6 +36,16 @@ export interface CadEntity {
   readonly points: ReadonlyArray<Point3>;
   readonly text?: string | null;
   readonly blockName?: string | null;
+  readonly isClosed?: boolean | null;
+  readonly vertexBulges?: ReadonlyArray<number> | null;
+  readonly radiusMm?: number | null;
+  readonly startAngleDeg?: number | null;
+  readonly endAngleDeg?: number | null;
+  readonly normal?: Point3 | null;
+  readonly rotationDeg?: number | null;
+  readonly scale?: Point3 | null;
+  readonly attributes?: ReadonlyArray<CadBlockTag> | null;
+  readonly xrefPath?: string | null;
 }
 
 export interface CadLayer {
