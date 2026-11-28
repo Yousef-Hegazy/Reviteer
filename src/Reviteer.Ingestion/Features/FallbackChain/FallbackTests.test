@@ -1,0 +1,42 @@
+using System.Diagnostics;
+using Reviteer.Ingestion.Features.FallbackChain;
+using Xunit;
+
+namespace Reviteer.Tests.Fallback;
+
+public class ConverterBehaviorTests
+{
+    [Fact]
+    public void ArgumentsAreSeparateAndShellIsDisabled()
+    {
+        var converter = new LocalConverter(ConverterKind.Oda, @"C:\Program Files\ODA\converter.exe");
+        var info = ConverterCommand.Create(converter, @"C:\input & more", @"C:\output space", "script");
+        Assert.False(info.UseShellExecute);
+        Assert.Equal(@"C:\input & more", info.ArgumentList[0]);
+        Assert.Equal(@"C:\output space", info.ArgumentList[1]);
+        Assert.Equal("input.dwg", info.ArgumentList[6]);
+        var auto = ConverterCommand.Create(new(ConverterKind.AutoCad, "accoreconsole.exe"), @"C:\input space", "out", @"C:\script space\run.scr");
+        Assert.Equal(new[] { "/i", Path.Combine(@"C:\input space", "input.dwg"), "/s", @"C:\script space\run.scr" }, auto.ArgumentList);
+    }
+
+    [Fact]
+    public async Task MissingToolsReturnNoResult()
+    {
+        var detector = new LocalFallbackDetector([new(ConverterKind.Oda, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()))]);
+        var chain = new LocalFallbackChain(detector, TimeSpan.FromSeconds(1));
+        Assert.Null(await chain.TryConvertAsync<string>("missing.dwg", (_, _, _) => Task.FromResult<string?>("unexpected"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task TimeoutStopsProcessAndCleansWorkspace()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
+        info.ArgumentList.Add("-NoProfile");
+        info.ArgumentList.Add("-Command");
+        info.ArgumentList.Add("Start-Sleep -Seconds 30");
+        var start = DateTime.UtcNow;
+        Assert.False(await ConverterProcess.RunAsync(info, TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken));
+        Assert.True(DateTime.UtcNow - start < TimeSpan.FromSeconds(10));
+    }
+}

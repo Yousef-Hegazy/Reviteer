@@ -1,0 +1,112 @@
+using ACadSharp;
+using ACadSharp.IO;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
+using Reviteer.Contracts;
+using Reviteer.Ingestion.Features.AcadSharpImport;
+using Reviteer.Ingestion.Features.FallbackChain;
+using Xunit;
+
+namespace Reviteer.Tests.Fallback;
+
+public sealed class IngestionFallbackTests
+{
+    private static readonly CancellationToken Token = TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void RegistrationUsesDecorator()
+    {
+        using var services = new ServiceCollection().AddAcadSharpImport().BuildServiceProvider();
+        Assert.IsType<FallbackIngestionProvider>(services.GetRequiredService<ICadIngestionProvider>());
+    }
+
+    [Fact]
+    public async Task PrimarySuccessDoesNotRunConverter()
+    {
+        var primary = new StubProvider((_, _) => Task.FromResult(new RawCadGraph { SourceFileName = "original.dwg" }));
+        var detector = new LocalFallbackDetector([new(ConverterKind.Oda, Environment.ProcessPath!)]);
+        var chain = new LocalFallbackChain(detector, TimeSpan.FromSeconds(1), (_, _, _) => throw new InvalidOperationException("Converter should not run"));
+        var result = await Provider(primary, chain).ImportAsync("original.dwg", cancellationToken: Token);
+        Assert.Equal("original.dwg", result.SourceFileName);
+        Assert.Single(primary.Paths);
+    }
+
+    [Fact]
+    public async Task DwgFailureConvertsReparsesAndCleansWorkspace()
+    {
+        var input = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dwg");
+        await File.WriteAllTextAsync(input, "input", Token);
+        string? workspace = null;
+        try
+        {
+            var primary = new StubProvider((path, _) => path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase)
+                ? Task.FromException<RawCadGraph>(new NotSupportedException("Unsupported DWG version"))
+                : Task.FromResult(new RawCadGraph { SourceFileName = Path.GetFileName(path) }));
+            var detector = new LocalFallbackDetector([new(ConverterKind.Oda, Environment.ProcessPath!)]);
+            var chain = new LocalFallbackChain(detector, TimeSpan.FromSeconds(1), async (info, _, token) =>
+            {
+                workspace = Directory.GetParent(info.ArgumentList[1])!.FullName;
+                await File.WriteAllTextAsync(Path.Combine(info.ArgumentList[1], "input.dxf"), "converted", token);
+                return true;
+            });
+            var graph = await Provider(primary, chain).ImportAsync(input, cancellationToken: Token);
+            Assert.Equal(Path.GetFileName(input), graph.SourceFileName);
+            Assert.Equal(2, primary.Paths.Count);
+            Assert.EndsWith(".dxf", primary.Paths[1]);
+            Assert.NotNull(workspace);
+            Assert.False(Directory.Exists(workspace));
+        }
+        finally { File.Delete(input); }
+    }
+
+    [Fact]
+    public async Task MissingConverterGivesActionableError()
+    {
+        var primary = new StubProvider((_, _) => Task.FromException<RawCadGraph>(new NotSupportedException("unsupported")));
+        var chain = new LocalFallbackChain(new LocalFallbackDetector([]), TimeSpan.FromSeconds(1));
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => Provider(primary, chain).ImportAsync("input.dwg", cancellationToken: Token));
+        Assert.Contains("re-export", error.Message);
+    }
+
+    [Fact]
+    public async Task InstalledConverterRoundTripsDwgAndCleansWorkspace()
+    {
+        var converters = await new LocalFallbackDetector().DetectAsync(Token);
+        // ODA runs without an AutoCAD license or first-run prompts; otherwise try AutoCAD.
+        var converter = converters.FirstOrDefault(c => c.Kind == ConverterKind.Oda) ?? (converters.Count > 0 ? converters[0] : null);
+        if (converter is null) { Assert.Skip("No local CAD converter installed."); return; }
+        var input = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dwg");
+        try
+        {
+            var doc = new CadDocument();
+            doc.Entities.Add(new ACadSharp.Entities.Line { StartPoint = new CSMath.XYZ(1, 2, 0), EndPoint = new CSMath.XYZ(100, 200, 0) });
+            using (var writer = new DwgWriter(input, doc)) writer.Write();
+            string? workspace = null;
+            var chain = new LocalFallbackChain(new LocalFallbackDetector([converter]), TimeSpan.FromMinutes(2));
+            var graph = await chain.TryConvertAsync(input, async (dxf, _, token) =>
+            {
+                workspace = Directory.GetParent(Directory.GetParent(dxf)!.FullName)!.FullName;
+                return await new AcadSharpIngestionProvider().ImportAsync(dxf, 1, token);
+            }, Token);
+            Assert.NotNull(graph);
+            var line = Assert.Single(graph.Entities, e => e.Type == "LINE");
+            Assert.Equal(1, line.Points[0].X, 5);
+            Assert.Equal(200, line.Points[1].Y, 5);
+            Assert.NotNull(workspace);
+            Assert.False(Directory.Exists(workspace));
+        }
+        finally { File.Delete(input); }
+    }
+
+    private static FallbackIngestionProvider Provider(ICadIngestionProvider primary, LocalFallbackChain chain) => new(primary, chain, NullLogger<FallbackIngestionProvider>.Instance);
+
+    private sealed class StubProvider(Func<string, CancellationToken, Task<RawCadGraph>> import) : ICadIngestionProvider
+    {
+        public List<string> Paths { get; } = [];
+        public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default)
+        {
+            Paths.Add(path);
+            return import(path, cancellationToken);
+        }
+    }
+}
