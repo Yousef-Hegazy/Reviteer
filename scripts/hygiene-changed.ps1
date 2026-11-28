@@ -63,7 +63,7 @@ try {
             $uiRelated = @($ui | ForEach-Object { $_.Substring('src/Reviteer.Desktop.UI/'.Length) })
             if ($uiTs.Count) { Run npx (@('eslint') + $uiTs) }
             Run npx @('tsc','--noEmit')
-            Run npx (@('vitest','run','--related') + $uiRelated + @('--passWithNoTests'))
+            Run npx (@('vitest','related') + $uiRelated + @('--run','--passWithNoTests'))
         } finally { Pop-Location }
     }
     Write-Host 'Gate 1 PASS: changed-file hygiene and applicable targeted checks passed.' -ForegroundColor Green
