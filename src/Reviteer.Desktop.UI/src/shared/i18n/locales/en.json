@@ -1,16 +1,38 @@
 {
   "app": {
     "title": "Reviteer",
-    "subtitle": "Local-First BIM & CAD Engineering Shell",
+    "subtitle": "CAD to Revit Automation",
+    "navLabel": "Primary navigation",
     "pingHost": "Ping Host",
     "status": "Host Status",
+    "hostReady": "Host Ready",
+    "hostOffline": "Offline",
     "checking": "Checking...",
     "version": "Version",
     "theme": "Theme",
     "language": "Language",
+    "accountSettings": "Account & Settings",
     "camera": "Viewport",
     "mode2d": "2D Plan",
     "mode3d": "3D Orbit"
+  },
+  "nav": {
+    "workspace": "Workspace",
+    "standards": "Standards",
+    "reports": "Reports",
+    "settings": "Settings"
+  },
+  "placeholders": {
+    "standards": {
+      "title": "Standards Profile Manager",
+      "description": "Firm CAD-to-Revit rule profiles, layer mappings, and PDF rule confirmation arrive in #33.",
+      "tag": "Arriving in #33"
+    },
+    "reports": {
+      "title": "QA & Compliance Reports",
+      "description": "Interactive round-trip QA reports and PDF, HTML, and JSON exports arrive in #38.",
+      "tag": "Arriving in #38"
+    }
   },
   "projectImport": {
     "sidebarLabel": "Project import",

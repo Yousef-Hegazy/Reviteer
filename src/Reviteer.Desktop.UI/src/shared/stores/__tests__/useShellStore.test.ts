@@ -7,7 +7,12 @@ describe('useShellStore', () => {
     document.documentElement.classList.remove('dark');
     document.documentElement.dir = 'ltr';
     document.documentElement.lang = 'en';
-    useShellStore.setState({ theme: 'system', locale: 'en', cameraMode: '3d' });
+    useShellStore.setState({
+      theme: 'system',
+      locale: 'en',
+      cameraMode: '3d',
+      activeView: 'workspace',
+    });
   });
 
   it('syncs dark class on documentElement when theme changes', () => {
@@ -28,5 +33,15 @@ describe('useShellStore', () => {
     useShellStore.getState().setLocale('en');
     expect(document.documentElement.dir).toBe('ltr');
     expect(document.documentElement.lang).toBe('en');
+  });
+
+  it('switches activeView between workspace, standards, reports, and settings', () => {
+    expect(useShellStore.getState().activeView).toBe('workspace');
+    useShellStore.getState().setActiveView('standards');
+    expect(useShellStore.getState().activeView).toBe('standards');
+    useShellStore.getState().setActiveView('reports');
+    expect(useShellStore.getState().activeView).toBe('reports');
+    useShellStore.getState().setActiveView('settings');
+    expect(useShellStore.getState().activeView).toBe('settings');
   });
 });

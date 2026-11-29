@@ -4,14 +4,17 @@ import { applyTheme, type ThemeMode } from '@/shared/theme/applyTheme';
 
 export type LocaleCode = 'en' | 'ar';
 export type CameraMode = '2d' | '3d';
+export type ShellView = 'workspace' | 'standards' | 'reports' | 'settings';
 
 export interface ShellState {
   theme: ThemeMode;
   locale: LocaleCode;
   cameraMode: CameraMode;
+  activeView: ShellView;
   setTheme: (theme: ThemeMode) => void;
   setLocale: (locale: LocaleCode) => void;
   setCameraMode: (mode: CameraMode) => void;
+  setActiveView: (view: ShellView) => void;
 }
 
 export function applyLocaleToDocument(locale: LocaleCode): void {
@@ -27,6 +30,7 @@ export const useShellStore = create<ShellState>()(
       theme: 'system',
       locale: 'en',
       cameraMode: '3d',
+      activeView: 'workspace',
       setTheme: (theme) => {
         applyTheme(theme);
         set({ theme });
@@ -38,9 +42,17 @@ export const useShellStore = create<ShellState>()(
       setCameraMode: (cameraMode) => {
         set({ cameraMode });
       },
+      setActiveView: (activeView) => {
+        set({ activeView });
+      },
     }),
     {
       name: 'reviteer-shell-preferences',
+      partialize: (state) => ({
+        theme: state.theme,
+        locale: state.locale,
+        cameraMode: state.cameraMode,
+      }),
       onRehydrateStorage: () => (state) => {
         if (state) {
           applyTheme(state.theme);

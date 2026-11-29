@@ -64,14 +64,14 @@ export function FirmProfileSection() {
       )}
 
       {selected && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant="outline" className="rounded-sm bg-muted font-mono font-normal">
+        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto">
+          <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal">
             {t('projectImport.unitsLabel', { units: selected.units })}
           </Badge>
-          <Badge variant="outline" className="rounded-sm bg-muted font-mono font-normal">
+          <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal">
             {selected.templateName}
           </Badge>
-          <Badge variant="secondary" className="rounded-sm font-mono text-primary">
+          <Badge variant="secondary" className="whitespace-nowrap rounded-sm px-1.5 py-0.5 font-mono text-[11px] text-primary">
             {selected.revitTarget}
           </Badge>
         </div>

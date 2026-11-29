@@ -1,94 +1,192 @@
-import { Activity, Box, Globe, Moon, Square, Sun } from 'lucide-react';
+import { Moon, RefreshCw, Sun, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useShellStore } from '@/shared/stores/useShellStore';
+import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
+import { type LocaleCode, type ShellView, useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
-import { Card } from '@/shared/ui/card';
-import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
+import { cn } from '@/shared/ui/cn';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+
+const NAV_VIEWS: readonly ShellView[] = ['workspace', 'standards', 'reports', 'settings'];
+const LOCALES: readonly LocaleCode[] = ['en', 'ar'];
 
 export function HealthShell() {
   const { t, i18n } = useTranslation();
   const theme = useShellStore((s) => s.theme);
   const locale = useShellStore((s) => s.locale);
-  const cameraMode = useShellStore((s) => s.cameraMode);
+  const activeView = useShellStore((s) => s.activeView);
   const setTheme = useShellStore((s) => s.setTheme);
   const setLocale = useShellStore((s) => s.setLocale);
-  const setCameraMode = useShellStore((s) => s.setCameraMode);
+  const setActiveView = useShellStore((s) => s.setActiveView);
 
-  const { data, isFetching, refetch } = usePingQuery();
+  const { data, isFetching, isError, refetch } = usePingQuery();
+
+  const isDark =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  const isConnected = !isError && data?.status === 'ok';
 
   const toggleTheme = () => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(nextTheme);
+    setTheme(isDark ? 'light' : 'dark');
   };
 
-  const toggleLocale = () => {
-    const nextLocale = locale === 'en' ? 'ar' : 'en';
+  const handleLocaleChange = (nextLocale: LocaleCode) => {
+    if (nextLocale === locale) return;
     setLocale(nextLocale);
     void i18n.changeLanguage(nextLocale);
   };
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-surface-elevated px-6 py-3">
-      <div className="flex items-center gap-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary font-semibold text-primary-foreground">
-          R
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-6">
+      <div className="flex items-center gap-6">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">
+            R
+          </div>
+          <div className="flex flex-col">
+            <h1 className="text-sm font-semibold leading-tight tracking-tight text-foreground">
+              {t('app.title')}
+            </h1>
+            <p className="hidden text-[11px] leading-tight text-muted-foreground sm:block">
+              {t('app.subtitle')}
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-base font-semibold text-ink">{t('app.title')}</h1>
-          <p className="text-xs text-ink-muted">{t('app.subtitle')}</p>
-        </div>
+
+        <nav aria-label={t('app.navLabel')} className="flex items-center gap-1">
+          {NAV_VIEWS.map((view) => {
+            const isActive = activeView === view;
+            return (
+              <Button
+                key={view}
+                type="button"
+                variant={isActive ? 'default' : 'ghost'}
+                size="sm"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => setActiveView(view)}
+                className={cn(
+                  'h-7 rounded-sm px-3.5 text-xs font-medium',
+                  !isActive && 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t(`nav.${view}`)}
+              </Button>
+            );
+          })}
+        </nav>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Card className="flex flex-row items-center gap-2 px-3 py-1.5 shadow-none">
-          <Activity className="h-4 w-4 text-status-green" />
-          <span className="text-xs text-ink-muted">{t('app.status')}:</span>
-          <Badge variant="secondary" className="text-xs font-medium">
-            {isFetching ? t('app.checking') : (data?.status ?? 'offline')}
-          </Badge>
-          {data?.version && (
-            <span className="text-xs text-ink-muted">({data.version})</span>
-          )}
-        </Card>
+      <div className="flex items-center gap-2">
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-2 px-2.5 text-xs font-medium"
+              aria-label={t('app.status')}
+            >
+              <span
+                className={cn(
+                  'h-2 w-2 shrink-0 rounded-full',
+                  isFetching
+                    ? 'animate-pulse bg-status-amber'
+                    : isConnected
+                      ? 'bg-status-green'
+                      : 'bg-status-red',
+                )}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">
+                {isFetching
+                  ? t('app.checking')
+                  : isConnected
+                    ? t('app.hostReady')
+                    : t('app.hostOffline')}
+              </span>
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-60 space-y-2.5 p-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">{t('app.status')}</span>
+              <Badge variant="secondary" className="font-mono text-[11px]">
+                {isFetching ? t('app.checking') : (data?.status ?? 'offline')}
+              </Badge>
+            </div>
+            {data?.version && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{t('app.version')}</span>
+                <span className="font-mono text-foreground">{data.version}</span>
+              </div>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full gap-1.5"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', isFetching && 'animate-spin')} aria-hidden="true" />
+              <span>{t('app.pingHost')}</span>
+            </Button>
+          </PopoverContent>
+        </Popover>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void refetch()}
-          disabled={isFetching}
+        <div
+          role="group"
+          aria-label={t('app.language')}
+          className="flex items-center gap-0.5 rounded-sm border border-border bg-muted p-0.5"
         >
-          {t('app.pingHost')}
-        </Button>
+          {LOCALES.map((code) => {
+            const isSelected = locale === code;
+            return (
+              <Button
+                key={code}
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-pressed={isSelected}
+                onClick={() => handleLocaleChange(code)}
+                className={cn(
+                  'h-6 rounded-[2px] px-2 text-xs font-medium uppercase',
+                  isSelected
+                    ? 'bg-card text-foreground shadow-2xs hover:bg-card'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {code}
+              </Button>
+            );
+          })}
+        </div>
 
         <Button
+          type="button"
           variant="outline"
-          size="sm"
-          onClick={() => setCameraMode(cameraMode === '3d' ? '2d' : '3d')}
-          aria-label={t('app.camera')}
-        >
-          {cameraMode === '3d' ? <Box className="h-4 w-4" /> : <Square className="h-4 w-4" />}
-          <span>{cameraMode === '3d' ? t('app.mode3d') : t('app.mode2d')}</span>
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
+          size="icon-sm"
           onClick={toggleTheme}
           aria-label={t('app.theme')}
         >
-          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          <span className="capitalize">{theme}</span>
+          {isDark ? (
+            <Sun className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Moon className="h-4 w-4" aria-hidden="true" />
+          )}
         </Button>
 
         <Button
-          variant="outline"
-          size="sm"
-          onClick={toggleLocale}
-          aria-label={t('app.language')}
+          type="button"
+          variant="default"
+          size="icon-sm"
+          className="rounded-xl"
+          onClick={() => setActiveView('settings')}
+          aria-label={t('app.accountSettings')}
         >
-          <Globe className="h-4 w-4" />
-          <span>{locale.toUpperCase()}</span>
+          <User className="h-3.5 w-3.5" aria-hidden="true" />
         </Button>
       </div>
     </header>

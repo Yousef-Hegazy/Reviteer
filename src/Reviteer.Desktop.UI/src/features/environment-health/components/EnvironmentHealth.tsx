@@ -1,56 +1,102 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Settings } from 'lucide-react';
-import { photinoBridge } from '@/shared/bridge/photinoBridge';
-import type { EnvironmentHealthStatus, EnvironmentInstallSnapshot } from '@/shared/contracts/generated';
-import { useShellStore } from '@/shared/stores/useShellStore';
+import { useEnvironmentHealth } from '@/features/environment-health/api/useEnvironmentHealth';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
+import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/shared/ui/sheet';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
 
-export function EnvironmentHealth() {
+export function EnvironmentHealthAlert() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const locale = useShellStore((s) => s.locale);
   const [dismissed, setDismissed] = useState(false);
-  const [started, setStarted] = useState(false);
-  const health = useQuery({ queryKey: ['environment-health'], queryFn: () => photinoBridge.invoke<EnvironmentHealthStatus>('environment.status'), retry: false });
-  const install = useMutation({ mutationFn: () => photinoBridge.invoke('environment.install'), onSuccess: () => { queryClient.removeQueries({ queryKey: ['environment-install'] }); setStarted(true); } });
-  const progress = useQuery({
-    queryKey: ['environment-install', started],
-    queryFn: () => photinoBridge.invoke<EnvironmentInstallSnapshot>('environment.poll'),
-    enabled: started,
-    refetchInterval: (query) => query.state.data?.status === 'running' ? 1000 : false,
-    retry: false,
-  });
-  const current = progress.data?.health ?? health.data;
-  const running = install.isPending || (started && (!progress.data || progress.data.status === 'running'));
-  const failed = install.isError || progress.isError || progress.data?.status === 'failed';
-  const tr = (key: string) => t(`environmentHealth.${key}`);
+  const { current } = useEnvironmentHealth();
+
+  if (!current || current.autoCad || current.oda || dismissed) {
+    return null;
+  }
+
   return (
-    <div className="border-b border-border px-4 py-2">
-      <div className="flex justify-end">
-        <Sheet>
-          <SheetTrigger asChild><Button variant="outline" size="sm"><Settings aria-hidden="true" />{tr('settings')}</Button></SheetTrigger>
-          <SheetContent side={locale === 'ar' ? 'left' : 'right'}>
-            <SheetHeader><SheetTitle>{tr('settings')}</SheetTitle></SheetHeader>
-            <div className="space-y-4 px-4 text-start">
-              <h2 className="font-semibold">{tr('tools')}</h2>
-              {health.isLoading && <p>{tr('checking')}</p>}
-              {health.isError && <p>{tr('error')} <Button variant="outline" size="sm" onClick={() => void health.refetch()}>{tr('retry')}</Button></p>}
-              {current && <div className="space-y-2">
-                {([['AutoCAD', current.autoCad], ['ODA File Converter', current.oda], ['Windows Package Manager', current.winget]] as const).map(([name, available]) => <div key={name} className="flex justify-between gap-3"><span dir="auto">{name}</span><span>{tr(available ? 'installed' : 'notInstalled')}</span></div>)}
-              </div>}
-              <p className="text-sm text-muted-foreground">{tr('uac')}</p>
-              <Button disabled={running || current?.oda} onClick={() => { setStarted(false); install.mutate(); }}>{tr('install')}</Button>
-              {running && <p role="status">{tr(progress.data?.progress.includes('bootstrap') ? 'bootstrap' : 'installing')}</p>}
-              {failed && <Alert><AlertDescription>{tr('failed')} <a className="underline" href="https://www.opendesign.com/guestfiles/oda_file_converter" target="_blank" rel="noreferrer">{tr('download')}</a></AlertDescription></Alert>}
+    <div className="shrink-0 border-b border-border bg-card px-4 py-2">
+      <Alert>
+        <AlertDescription className="flex items-center justify-between gap-2">
+          <span>{t('environmentHealth.missing')}</span>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setDismissed(true)}>
+            {t('environmentHealth.dismiss')}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    </div>
+  );
+}
+
+export function EnvironmentHealthSettings() {
+  const { t } = useTranslation();
+  const { health, progress, current, running, failed, startInstall } = useEnvironmentHealth();
+  const tr = (key: string) => t(`environmentHealth.${key}`);
+
+  return (
+    <div className="mx-auto w-full max-w-2xl space-y-6 text-start">
+      <Card>
+        <CardHeader>
+          <CardTitle>{tr('settings')}</CardTitle>
+          <CardDescription>{tr('tools')}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {health.isLoading && <p className="text-sm text-muted-foreground">{tr('checking')}</p>}
+          {health.isError && (
+            <div className="flex items-center justify-between gap-3 text-sm text-destructive">
+              <span>{tr('error')}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void health.refetch()}>
+                {tr('retry')}
+              </Button>
             </div>
-          </SheetContent>
-        </Sheet>
-      </div>
-      {current && !current.autoCad && !current.oda && !dismissed && <Alert className="mt-2"><AlertDescription className="flex items-center justify-between gap-2"><span>{tr('missing')}</span><Button variant="ghost" size="sm" onClick={() => setDismissed(true)}>{tr('dismiss')}</Button></AlertDescription></Alert>}
+          )}
+          {current && (
+            <div className="divide-y divide-border rounded-md border border-border">
+              {(
+                [
+                  ['AutoCAD', current.autoCad],
+                  ['ODA File Converter', current.oda],
+                  ['Windows Package Manager', current.winget],
+                ] as const
+              ).map(([name, available]) => (
+                <div key={name} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                  <span dir="auto" className="font-medium text-foreground">
+                    {name}
+                  </span>
+                  <Badge variant={available ? 'secondary' : 'outline'}>
+                    {tr(available ? 'installed' : 'notInstalled')}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-sm text-muted-foreground">{tr('uac')}</p>
+          <Button type="button" disabled={running || current?.oda} onClick={startInstall}>
+            {tr('install')}
+          </Button>
+          {running && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {tr(progress.data?.progress.includes('bootstrap') ? 'bootstrap' : 'installing')}
+            </p>
+          )}
+          {failed && (
+            <Alert>
+              <AlertDescription>
+                {tr('failed')}{' '}
+                <a
+                  className="underline"
+                  href="https://www.opendesign.com/guestfiles/oda_file_converter"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {tr('download')}
+                </a>
+              </AlertDescription>
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

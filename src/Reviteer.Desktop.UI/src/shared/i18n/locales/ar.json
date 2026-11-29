@@ -1,16 +1,38 @@
 {
   "app": {
     "title": "ريفيتير",
-    "subtitle": "بيئة الهندسة المحلية للـ BIM والـ CAD",
+    "subtitle": "أتمتة CAD إلى Revit",
+    "navLabel": "التنقل الرئيسي",
     "pingHost": "فحص المضيف",
     "status": "حالة المضيف",
+    "hostReady": "المضيف جاهز",
+    "hostOffline": "غير متصل",
     "checking": "جارٍ الفحص...",
     "version": "الإصدار",
     "theme": "المظهر",
     "language": "اللغة",
+    "accountSettings": "الحساب والإعدادات",
     "camera": "منفذ العرض",
     "mode2d": "مخطط ثنائي الأبعاد",
     "mode3d": "عرض ثلاثي الأبعاد"
+  },
+  "nav": {
+    "workspace": "مساحة العمل",
+    "standards": "المعايير",
+    "reports": "التقارير",
+    "settings": "الإعدادات"
+  },
+  "placeholders": {
+    "standards": {
+      "title": "مدير ملفات المعايير",
+      "description": "تصل ملفات قواعد التحويل من CAD إلى Revit، وربط الطبقات، وتأكيد قواعد PDF في #33.",
+      "tag": "قادم في #33"
+    },
+    "reports": {
+      "title": "تقارير ضمان الجودة والامتثال",
+      "description": "تصل تقارير ضمان الجودة التفاعلية وتصدير PDF وHTML وJSON في #38.",
+      "tag": "قادم في #38"
+    }
   },
   "projectImport": {
     "sidebarLabel": "استيراد المشروع",
