@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 05:53:16 | Active: Sprint 1: Single-Floor Vertical Slice | Ready: 5 | Figma Gate: 6 | Blocked: 14 | Done: 11/36
+Updated UTC: 2026-11-29 05:56:30 | Active: Sprint 1: Single-Floor Vertical Slice | Ready: 7 | Figma Gate: 6 | Blocked: 11 | Done: 12/36
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -16,14 +16,14 @@ Updated UTC: 2026-11-29 05:53:16 | Active: Sprint 1: Single-Floor Vertical Slice
 | [#16](https://github.com/Yousef-Hegazy/Reviteer/issues/16) | S0-09 / Spike D1 — Local PdfPig + RapidOcrNet Benchmark Harness on KSA Office PDFs | DONE | Codex · Med | FR-10, NFR-01 | None | Reviteer.Standards/Features/PdfOcrBenchmark/, tests/Reviteer.Tests.Golden/ |
 | [#17](https://github.com/Yousef-Hegazy/Reviteer/issues/17) | S0-10 / Spike D2 — Revit Chained ReferenceArray Dimensions & Collision-Checked Tag Prototype | DONE | Codex · Med | FR-15, NFR-04 | #15 | Reviteer.RevitBridge/Features/AnnotationPrototype/, tests/Reviteer.Tests.Revit/ |
 
-## Sprint 1: Single-Floor Vertical Slice — Epic [#3](https://github.com/Yousef-Hegazy/Reviteer/issues/3) (1/7 Done)
+## Sprint 1: Single-Floor Vertical Slice — Epic [#3](https://github.com/Yousef-Hegazy/Reviteer/issues/3) (2/7 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
-| [#18](https://github.com/Yousef-Hegazy/Reviteer/issues/18) | S1-01 / Deterministic Rule Mapper & FirmProfile Loader (Reviteer.Standards + Reviteer.Enrichment) | READY | Codex · Med | FR-08, FR-09, NFR-07 | None | Reviteer.Standards/Features/ProfileLoader/, Reviteer.Enrichment/Features/DeterministicMapping/ |
+| [#18](https://github.com/Yousef-Hegazy/Reviteer/issues/18) | S1-01 / Deterministic Rule Mapper & FirmProfile Loader (Reviteer.Standards + Reviteer.Enrichment) | DONE | Codex · Med | FR-08, FR-09, NFR-07 | None | Reviteer.Standards/Features/ProfileLoader/, Reviteer.Enrichment/Features/DeterministicMapping/ |
 | [#19](https://github.com/Yousef-Hegazy/Reviteer/issues/19) | S1-02 / Single-Floor Slab/Column/Room Polygonization & SemanticBuildingModel Builder | DONE | Codex · Med | FR-06, NFR-01, NFR-02, NFR-07 | None | Reviteer.GeometryEngine/Features/SingleFloorModel/ |
 | [#20](https://github.com/Yousef-Hegazy/Reviteer/issues/20) | S1-03 / Multi-Pass Revit Builder Commands (Levels, Grids, Walls, Columns, Floors, Openings, Rooms) | READY | Codex · Med | FR-14, NFR-04, NFR-05 | #23 | Reviteer.RevitBridge/Features/ModelBuilder/ |
-| [#21](https://github.com/Yousef-Hegazy/Reviteer/issues/21) | S1-04 / Photino Async Pipeline Facade + Channel<T> Progress Streaming & Allowlisted Path Guard | BLOCKED (#18) | Codex · Med | FR-01, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/ |
+| [#21](https://github.com/Yousef-Hegazy/Reviteer/issues/21) | S1-04 / Photino Async Pipeline Facade + Channel<T> Progress Streaming & Allowlisted Path Guard | READY | Codex · Med | FR-01, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/ |
 | [#22](https://github.com/Yousef-Hegazy/Reviteer/issues/22) | S1-05 / Minimal Photino React UX Slice — Drag-and-Drop DWG, Profile Picker, TanStack Query Pipeline & Live Progress | NEEDS FIGMA | Gemini · Med | FR-01, FR-13, NFR-01, NFR-09 | None | UI/features/project-import/ |
 | [#23](https://github.com/Yousef-Hegazy/Reviteer/issues/23) | S1-06 / Bundled Starter .rte Template Verification & Single-Floor End-to-End Smoke Test | BLOCKED (#20, #21) | Codex · Med | FR-14, NFR-04, NFR-07 | #20 | templates/, tests/Reviteer.Tests.Revit/Features/SingleFloorSmoke/ |
 | [#43](https://github.com/Yousef-Hegazy/Reviteer/issues/43) | S1-07: Environment Health Check — Startup ODA Alert & Async winget Bootstrap/Installer | BLOCKED (#22) | Codex · Med | FR-03, NFR-01, NFR-09, SEC-05 | None | Reviteer.Desktop/Features/EnvironmentHealth/, UI/features/environment-health/ |
@@ -43,8 +43,8 @@ Updated UTC: 2026-11-29 05:53:16 | Active: Sprint 1: Single-Floor Vertical Slice
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#29](https://github.com/Yousef-Hegazy/Reviteer/issues/29) | S3-01 / Multi-Floor Stacking, Basepoint Alignment, Shafts, Roofs & Najdi Parapet Solver | READY | Codex · Med | FR-06, FR-09, NFR-02 | None | Reviteer.GeometryEngine/Features/MultiStoryStacking/ |
-| [#30](https://github.com/Yousef-Hegazy/Reviteer/issues/30) | S3-02 / 3-Tier Height Resolution Cascade (Elevation/Schedule Extract -> Profile Defaults -> Level Binding) | BLOCKED (#18) | Codex · Med | FR-07, NFR-07 | #31 | Reviteer.Enrichment/Features/HeightCascade/ |
-| [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | BLOCKED (#18) | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
+| [#30](https://github.com/Yousef-Hegazy/Reviteer/issues/30) | S3-02 / 3-Tier Height Resolution Cascade (Elevation/Schedule Extract -> Profile Defaults -> Level Binding) | READY | Codex · Med | FR-07, NFR-07 | #31 | Reviteer.Enrichment/Features/HeightCascade/ |
+| [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | READY | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
 | [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | READY | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
 | [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
 
