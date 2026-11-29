@@ -26,6 +26,7 @@ coverage/
 *.rvt
 *.rfa
 *.rte
+!templates/*.rte
 *.rft
 *.dwg
 *.dxf
