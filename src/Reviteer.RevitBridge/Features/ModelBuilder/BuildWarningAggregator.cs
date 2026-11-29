@@ -10,6 +10,9 @@ public static partial class BuildWarningAggregator
 {
     public const int DefaultMaxIndividualPerGroup = 5;
 
+    public static IReadOnlyList<string> AggregateErrors(IEnumerable<string> errors)
+        => Aggregate(errors, maxIndividualPerGroup: 1);
+
     public static IReadOnlyList<string> Aggregate(
         IEnumerable<string> warnings,
         int maxIndividualPerGroup = DefaultMaxIndividualPerGroup)

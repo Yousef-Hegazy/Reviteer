@@ -115,6 +115,9 @@ public sealed class RevitFailuresPreprocessor : IFailuresPreprocessor
                 var elementIds = native.GetFailingElementIds()
                     .Select(id => id.Value)
                     .ToArray();
+                var permittedTypes = hasResolutions
+                    ? CollectPermittedResolutionTypes(native)
+                    : [];
 
                 var descriptor = new FailureMessageDescriptor(
                     DefinitionId: native.GetFailureDefinitionId()?.Guid ?? Guid.Empty,
@@ -122,7 +125,8 @@ public sealed class RevitFailuresPreprocessor : IFailuresPreprocessor
                     Description: native.GetDescriptionText() ?? string.Empty,
                     FailingElementIds: elementIds,
                     HasResolutions: hasResolutions,
-                    DefaultResolutionCaption: hasResolutions ? native.GetDefaultResolutionCaption() : null);
+                    DefaultResolutionCaption: hasResolutions ? native.GetDefaultResolutionCaption() : null,
+                    PermittedResolutionTypes: permittedTypes);
 
                 _nativeByDescriptor[descriptor] = native;
                 descriptors.Add(descriptor);
@@ -140,12 +144,125 @@ public sealed class RevitFailuresPreprocessor : IFailuresPreprocessor
         }
 
         public void ResolveFailure(FailureMessageDescriptor failure)
+            => TryResolveFailure(failure, null);
+
+        public bool TryResolveFailure(FailureMessageDescriptor failure, RevitFailureResolutionType? resolutionType = null)
         {
-            if (_nativeByDescriptor.TryGetValue(failure, out var native))
+            if (!_nativeByDescriptor.TryGetValue(failure, out var native))
             {
+                return false;
+            }
+
+            try
+            {
+                if (resolutionType is { } requestedType)
+                {
+                    var nativeType = MapToNativeResolutionType(requestedType, native);
+                    if (nativeType != FailureResolutionType.Invalid && native.HasResolutionOfType(nativeType))
+                    {
+                        native.SetCurrentResolutionType(nativeType);
+                    }
+                }
+
                 _accessor.ResolveFailure(native);
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
+
+        public bool DeleteElements(IReadOnlyList<long> elementIds)
+        {
+            var nativeIds = elementIds
+                .Select(id => new ElementId(id))
+                .Where(id => id != ElementId.InvalidElementId)
+                .Distinct()
+                .ToList();
+            if (nativeIds.Count == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                _accessor.DeleteElements(nativeIds);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static IReadOnlyList<RevitFailureResolutionType> CollectPermittedResolutionTypes(FailureMessageAccessor native)
+        {
+            var result = new List<RevitFailureResolutionType>();
+            foreach (var nativeType in Enum.GetValues<FailureResolutionType>())
+            {
+                if (nativeType == FailureResolutionType.Invalid)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (native.HasResolutionOfType(nativeType))
+                    {
+                        var mapped = MapResolutionType(nativeType);
+                        if (!result.Contains(mapped))
+                        {
+                            result.Add(mapped);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore unsupported enum values in current Revit build.
+                }
+            }
+
+            if (result.Count == 0)
+            {
+                result.Add(RevitFailureResolutionType.Default);
+            }
+
+            return result;
+        }
+
+        private static FailureResolutionType MapToNativeResolutionType(
+            RevitFailureResolutionType resolutionType,
+            FailureMessageAccessor native) => resolutionType switch
+            {
+                RevitFailureResolutionType.DetachElements => FailureResolutionType.DetachElements,
+                RevitFailureResolutionType.UnlockConstraints => FailureResolutionType.UnlockConstraints,
+                RevitFailureResolutionType.FixElements => FailureResolutionType.FixElements,
+                RevitFailureResolutionType.MoveElements => FailureResolutionType.MoveElements,
+                RevitFailureResolutionType.SetValue => FailureResolutionType.SetValue,
+                RevitFailureResolutionType.SkipElements => FailureResolutionType.SkipElements,
+                RevitFailureResolutionType.CreateElements => FailureResolutionType.CreateElements,
+                RevitFailureResolutionType.QuitEditMode => FailureResolutionType.QuitEditMode,
+                RevitFailureResolutionType.DeleteElements => FailureResolutionType.DeleteElements,
+                RevitFailureResolutionType.Others => FailureResolutionType.Others,
+                RevitFailureResolutionType.Default => native.GetCurrentResolutionType(),
+                _ => FailureResolutionType.Invalid
+            };
+
+        private static RevitFailureResolutionType MapResolutionType(FailureResolutionType nativeType) => nativeType switch
+        {
+            FailureResolutionType.DetachElements => RevitFailureResolutionType.DetachElements,
+            FailureResolutionType.UnlockConstraints => RevitFailureResolutionType.UnlockConstraints,
+            FailureResolutionType.FixElements => RevitFailureResolutionType.FixElements,
+            FailureResolutionType.MoveElements => RevitFailureResolutionType.MoveElements,
+            FailureResolutionType.SetValue => RevitFailureResolutionType.SetValue,
+            FailureResolutionType.SkipElements => RevitFailureResolutionType.SkipElements,
+            FailureResolutionType.CreateElements => RevitFailureResolutionType.CreateElements,
+            FailureResolutionType.QuitEditMode => RevitFailureResolutionType.QuitEditMode,
+            FailureResolutionType.DeleteElements => RevitFailureResolutionType.DeleteElements,
+            FailureResolutionType.Others => RevitFailureResolutionType.Others,
+            _ => RevitFailureResolutionType.Default
+        };
 
         private static RevitFailureSeverity MapSeverity(FailureSeverity severity)
             => severity switch

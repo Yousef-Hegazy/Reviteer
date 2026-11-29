@@ -192,6 +192,59 @@ public sealed class RevitApiHardeningTests
         var outcome = processor.ProcessFailures(ops);
         Assert.Equal(RevitFailureOutcome.ProceedWithCommit, outcome);
         Assert.Contains(sink.GetRecords(), r => r.Disposition == FailureDisposition.ResolvedError);
+        Assert.DoesNotContain(sink.GetRecords(), r => r.Disposition == FailureDisposition.RolledBack);
+    }
+
+    [Fact]
+    public async Task RepeatedIdenticalErrorsAggregateIntoSingleTotalEntry()
+    {
+        var repeated = Enumerable.Repeat("Can't keep elements joined.", 537)
+            .Append("Distinct error")
+            .ToArray();
+
+        var aggregated = BuildWarningAggregator.AggregateErrors(repeated);
+        Assert.Equal(2, aggregated.Count);
+        Assert.Equal("Can't keep elements joined (537 total).", aggregated[0]);
+        Assert.Equal("Distinct error", aggregated[1]);
+
+        var model = new SemanticBuildingModel();
+        var builder = new Reviteer.RevitBridge.Features.ModelBuilder.ModelBuilder(
+            new InlineDispatcher(),
+            new RepeatedErrorAdapter());
+        var response = await builder.BuildAsync(
+            new BuildRevitModelRequest(model, null, Path.GetFullPath("out.rvt")),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(response.Succeeded);
+        var singleError = Assert.Single(response.Errors);
+        Assert.Equal("Can't keep elements joined (537 total).", singleError);
+    }
+
+    private sealed class RepeatedErrorAdapter : IRevitModelBuildAdapter
+    {
+        public IModelBuildDocument Open(IRevitExecutionContext context, BuildRevitModelRequest request)
+            => new RepeatedErrorDoc();
+    }
+
+    private sealed class RepeatedErrorDoc : IModelBuildDocument
+    {
+        public RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken)
+            => new(pass.Pass.ToString(), 0, 0, [], pass.Pass == ModelBuildPass.Walls ? Enumerable.Repeat("Can't keep elements joined.", 537).ToArray() : []);
+
+        public void Save(string outputPath) { }
+        public void Dispose() { }
+    }
+
+    private sealed class InlineDispatcher : IRevitCommandDispatcher
+    {
+        public int PendingCount => 0;
+        public long TotalExecutedCount => 0;
+        public long TotalFailedCount => 0;
+        public int ExecutePending(IRevitExecutionContext context) => 0;
+        public Task<T> EnqueueAsync<T>(string commandName, Func<IRevitExecutionContext, T> execute, CancellationToken cancellationToken = default)
+            => Task.FromResult(execute(new RevitExecutionContext(null, new InMemoryFailureCaptureSink(), new InMemoryDialogCaptureSink(), cancellationToken)));
+        public Task EnqueueAsync(string name, Action<IRevitExecutionContext> execute, CancellationToken cancellationToken = default)
+            => EnqueueAsync(name, context => { execute(context); return true; }, cancellationToken);
     }
 
     private sealed class FakeFailureOps(params FailureMessageDescriptor[] messages) : IFailureOperations
