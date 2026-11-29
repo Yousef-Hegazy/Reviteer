@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 18:34:47 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 6 | Figma Gate: 2 | Blocked: 5 | Done: 25/38
+Updated UTC: 2026-11-29 18:36:42 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 6 | Figma Gate: 2 | Blocked: 5 | Done: 25/38
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
