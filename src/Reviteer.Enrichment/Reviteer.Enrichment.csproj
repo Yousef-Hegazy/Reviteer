@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Remove="Features/DeterministicMapping/Tests/**/*.cs" />
     <Compile Remove="Features/PreflightDiagnostics/Tests/**/*.cs" />
+    <Compile Remove="Features/HeightCascade/Tests/**/*.cs" />
   </ItemGroup>
 
   <ItemGroup>

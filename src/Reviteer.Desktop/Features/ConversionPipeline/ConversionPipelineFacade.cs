@@ -1,16 +1,22 @@
 using System.Threading.Channels;
 using Reviteer.Contracts;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
 public sealed record ConversionRequest(IReadOnlyList<string> CadPaths, string ProfilePath, string? TemplatePath, string OutputPath);
 public sealed record ConversionProgress(string Stage, int Percent);
-public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyList<string> Warnings);
+public sealed record HeightDiagnostic(string ElementId, HeightSourceTier Source, double HeightMm);
+public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyList<string> Warnings)
+{
+    public IReadOnlyList<HeightDiagnostic> Heights { get; init; } = [];
+    public IReadOnlyList<PreflightDiagnostic> Preflight { get; init; } = [];
+}
 
 public interface IConversionStages
 {
     Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token);
-    Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token);
+    Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, CancellationToken token);
 }
 
@@ -37,7 +43,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 await channel.Writer.WriteAsync(new("Ingestion", 0), cancellationToken).ConfigureAwait(false);
                 var graphs = await stages.IngestAsync(cad, cancellationToken).ConfigureAwait(false);
                 await channel.Writer.WriteAsync(new("Geometry", 25), cancellationToken).ConfigureAwait(false);
-                var (model, warnings) = await stages.BuildModelAsync(graphs, profile, cancellationToken).ConfigureAwait(false);
+                var (model, warnings, preflight) = await stages.BuildModelAsync(graphs, profile, cancellationToken).ConfigureAwait(false);
                 await channel.Writer.WriteAsync(new("Enrichment", 50), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 // Recheck immediately before passing file names to the separate Revit process.
@@ -49,7 +55,14 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 // Keep waiting for its actual outcome rather than reporting a false cancellation.
                 var result = await stages.BuildRevitAsync(model, template, output, CancellationToken.None).ConfigureAwait(false);
                 if (result.Succeeded) await channel.Writer.WriteAsync(new("Complete", 100), CancellationToken.None).ConfigureAwait(false);
-                return new ConversionResult(result, warnings);
+                return new ConversionResult(result, warnings)
+                {
+                    Preflight = preflight,
+                    Heights = model.Walls.Select(x => new HeightDiagnostic(x.Id, x.HeightSource, x.HeightMm))
+                        .Concat(model.Columns.Select(x => new HeightDiagnostic(x.Id, x.HeightSource, x.HeightMm)))
+                        .Concat(model.Openings.Select(x => new HeightDiagnostic(x.Id, x.HeightSource, x.HeightMm)))
+                        .OrderBy(x => x.ElementId, StringComparer.Ordinal).ToArray()
+                };
             }, cancellationToken).ConfigureAwait(false);
         }
         finally

@@ -10,6 +10,8 @@ public enum OpeningUsage { Standard, MainEntrance, WetArea, FloorToCeiling }
 public enum ColumnShape { Rectangular, Circular }
 [JsonConverter(typeof(JsonStringEnumConverter<OpeningKind>))]
 public enum OpeningKind { Door, Window }
+[JsonConverter(typeof(JsonStringEnumConverter<HeightSourceTier>))]
+public enum HeightSourceTier { Extracted, ProfileDefault, LevelBinding }
 
 public sealed record TitleblockMetadata(string? ProjectName = null, string? ProjectNumber = null, string? Client = null, string? DrawingNumber = null);
 public sealed record ProjectInfo
@@ -20,11 +22,22 @@ public sealed record ProjectInfo
 }
 public sealed record BuildingLevel(string Id, string Name, double ElevationMm);
 public sealed record GridLine(string Id, string Name, Point2 Start, Point2 End);
-public sealed record WallElement(string Id, string LevelId, Point2 Start, Point2 End, double ThicknessMm, double HeightMm, WallRole Role = WallRole.Interior);
-public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, Point2 Position, double WidthMm, double HeightMm, double SillHeightMm = 0, OpeningUsage Usage = OpeningUsage.Standard);
+public sealed record WallElement(string Id, string LevelId, Point2 Start, Point2 End, double ThicknessMm, double HeightMm, WallRole Role = WallRole.Interior)
+{
+    public string? TopLevelId { get; init; }
+    public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
+}
+public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, Point2 Position, double WidthMm, double HeightMm, double SillHeightMm = 0, OpeningUsage Usage = OpeningUsage.Standard)
+{
+    public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
+}
 public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double HeightOffsetMm = 0, bool IsWetArea = false);
 public sealed record RoomElement(string Id, string LevelId, string Name, IReadOnlyList<Point2> Boundary);
-public sealed record ColumnElement(string Id, string LevelId, Point2 Position, ColumnShape Shape, double WidthMm, double DepthMm, double HeightMm, double RotationDeg = 0);
+public sealed record ColumnElement(string Id, string LevelId, Point2 Position, ColumnShape Shape, double WidthMm, double DepthMm, double HeightMm, double RotationDeg = 0)
+{
+    public string? TopLevelId { get; init; }
+    public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
+}
 public sealed record BeamElement(string Id, string LevelId, Point3 Start, Point3 End, double WidthMm, double DepthMm);
 public sealed record StairElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double WidthMm, double RiserHeightMm, double TreadDepthMm, int RiserCount);
 public sealed record RampElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double RiseMm, double ThicknessMm);

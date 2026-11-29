@@ -18,9 +18,9 @@ public static class PreflightReasonCodes
 public sealed record SuggestedRemapping(string Category, string Family);
 public sealed record PreflightElement(CadEntity Entity, LayerMappingResult Mapping,
     IReadOnlyList<SuggestedRemapping>? SuggestedRemappings = null,
-    bool IsAmbiguous = false, bool HasDeviation = false);
+    bool IsAmbiguous = false, bool HasDeviation = false, HeightSourceTier? HeightSource = null);
 public sealed record PreflightDiagnostic(string ElementId, PreflightSeverity Severity, string ReasonCode,
-    IReadOnlyList<SuggestedRemapping> SuggestedRemappings);
+    IReadOnlyList<SuggestedRemapping> SuggestedRemappings, HeightSourceTier? HeightSource = null);
 
 public interface IPreflightDiagnosticsEngine
 {
@@ -52,14 +52,14 @@ public sealed class PreflightDiagnosticsEngine : IPreflightDiagnosticsEngine
                 throw new ArgumentException("The mapping must belong to the element's layer.", nameof(elements));
 
             var suggestions = element.SuggestedRemappings?.ToArray() ?? [];
-            void Add(string code) => results.Add(new(element.Entity.Id, PreflightSeverity.Amber, code, suggestions));
+            void Add(string code) => results.Add(new(element.Entity.Id, PreflightSeverity.Amber, code, suggestions, element.HeightSource));
             var start = results.Count;
             if (element.Mapping.IsUnmapped) Add(PreflightReasonCodes.UnmappedLayer);
             else if (element.Mapping.UsesFallbackFamily) Add(PreflightReasonCodes.FallbackFamily);
             if (element.IsAmbiguous) Add(PreflightReasonCodes.AmbiguousMapping);
             if (element.HasDeviation) Add(PreflightReasonCodes.Deviation);
             if (results.Count == start)
-                results.Add(new(element.Entity.Id, PreflightSeverity.Green, PreflightReasonCodes.Ready, []));
+                results.Add(new(element.Entity.Id, PreflightSeverity.Green, PreflightReasonCodes.Ready, [], element.HeightSource));
         }
         return results;
     }

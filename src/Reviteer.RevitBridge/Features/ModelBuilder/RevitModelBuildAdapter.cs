@@ -28,6 +28,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
     private readonly TransactionGroup _group;
     private bool _finished;
     private readonly List<string> _warnings = [];
+    private readonly Dictionary<string, BuildingLevel> _levels = new(StringComparer.Ordinal);
 
     public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures)
     {
@@ -84,7 +85,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         switch (item)
         {
             case BuildingLevel x:
-                var level = Level.Create(_doc, Feet(x.ElevationMm)); level.Name = x.Name; return (x.Id, level);
+                var level = Level.Create(_doc, Feet(x.ElevationMm)); level.Name = x.Name; _levels.Add(x.Id, x); return (x.Id, level);
             case GridLine x:
                 var grid = Grid.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End))); grid.Name = x.Name; return (x.Id, grid);
             case WallElement x:
@@ -93,6 +94,11 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
                 var wallType = wallTypes.FirstOrDefault(t => Math.Abs(t.Width - Feet(x.ThicknessMm)) < 0.001);
                 if (wallType is null) { wallType = wallTypes.FirstOrDefault() ?? throw new InvalidOperationException("No compatible wall type in template."); _warnings.Add($"Wall {x.Id}: using fallback type {wallType.Name}; thickness may differ."); }
                 var wall = Wall.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End)), wallType.Id, Id(ids, x.LevelId), Feet(x.HeightMm), 0, false, false);
+                var wallPlan = LevelConstraintPlanner.Create(_levels, x.LevelId, x.TopLevelId, x.HeightMm);
+                SetLevel(wall, BuiltInParameter.WALL_BASE_CONSTRAINT, wallPlan.BaseLevelId, ids);
+                SetLevel(wall, BuiltInParameter.WALL_HEIGHT_TYPE, wallPlan.TopLevelId, ids);
+                SetRequiredLength(wall, BuiltInParameter.WALL_BASE_OFFSET, wallPlan.BaseOffsetMm);
+                SetRequiredLength(wall, BuiltInParameter.WALL_TOP_OFFSET, wallPlan.TopOffsetMm);
                 return (x.Id, wall);
             case FloorSlab x:
                 var floorTypes = new FilteredElementCollector(_doc).OfClass(typeof(FloorType)).Cast<FloorType>()
@@ -104,10 +110,11 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             case ColumnElement x:
                 var column = Symbol(BuiltInCategory.OST_Columns, x.WidthMm, x.DepthMm, x.Id);
                 var instance = _doc.Create.NewFamilyInstance(Point(x.Position), column, (Level)_doc.GetElement(Id(ids, x.LevelId)), StructuralType.NonStructural);
-                var topLevel = Parameter(instance, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, "Top Level");
-                if (topLevel is not null && !topLevel.IsReadOnly) topLevel.Set(Id(ids, x.LevelId));
-                else _warnings.Add($"Column {x.Id}: top level parameter unavailable.");
-                SetLength(instance, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, "Top Offset", x.HeightMm, x.Id);
+                var columnPlan = LevelConstraintPlanner.Create(_levels, x.LevelId, x.TopLevelId, x.HeightMm);
+                SetLevel(instance, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, columnPlan.BaseLevelId, ids);
+                SetLevel(instance, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, columnPlan.TopLevelId, ids);
+                SetRequiredLength(instance, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, columnPlan.BaseOffsetMm);
+                SetRequiredLength(instance, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, columnPlan.TopOffsetMm);
                 ElementTransformUtils.RotateElement(_doc, instance.Id, Line.CreateBound(Point(x.Position), Point(x.Position) + XYZ.BasisZ), x.RotationDeg * Math.PI / 180);
                 return (x.Id, instance);
             case OpeningElement x:
@@ -145,6 +152,19 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
                 return (x.Id, room);
             default: throw new InvalidOperationException("Unsupported model element.");
         }
+    }
+
+    private static void SetLevel(Element element, BuiltInParameter parameter, string levelId, IDictionary<string, long> ids)
+    {
+        var value = element.get_Parameter(parameter);
+        if (value is null || value.IsReadOnly || !value.Set(Id(ids, levelId)))
+            throw new InvalidOperationException($"Element {element.Id}: could not set level constraint {parameter}.");
+    }
+    private static void SetRequiredLength(Element element, BuiltInParameter parameter, double millimetres)
+    {
+        var value = element.get_Parameter(parameter);
+        if (value is null || value.IsReadOnly || !value.Set(Feet(millimetres)))
+            throw new InvalidOperationException($"Element {element.Id}: could not set offset {parameter}.");
     }
 
     private FamilySymbol Symbol(BuiltInCategory category, double width, double height, string id)

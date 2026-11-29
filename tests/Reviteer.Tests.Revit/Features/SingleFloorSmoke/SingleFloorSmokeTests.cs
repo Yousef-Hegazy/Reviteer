@@ -54,6 +54,40 @@ public sealed class SingleFloorSmokeTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task ConversionAppliesExtractedAndProfileHeightsAndReportsProvenance()
+    {
+        var profilePath = Path.GetTempFileName();
+        try
+        {
+            var stages = new ConversionStages(new FixtureIngestion(), new FixtureProfile(), new DeterministicRuleMapper(),
+                new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), null!);
+            var plan = new RawCadGraph
+            {
+                Layers = [new("wall", 1), new("door", 1)],
+                Entities = [
+                    new("wall-a", "wall", "LINE", [new(0, 0, 0), new(5000, 0, 0)]),
+                    new("wall-b", "wall", "LINE", [new(0, 200, 0), new(5000, 200, 0)]),
+                    new CadEntity("door-a", "door", "INSERT", [new(1000, 100, 0)]) { Attributes = [new("SIZE", "90x210")] },
+                    new("door-b", "door", "INSERT", [new(3000, 100, 0)])
+                ]
+            };
+            var elevation = new RawCadGraph { Entities = [new("datum-a", "datum", "TEXT", [], "+0.00"), new("datum-b", "datum", "TEXT", [], "+3.80")] };
+            var (model, _, diagnostics) = await stages.BuildModelAsync([plan, elevation], profilePath, TestContext.Current.CancellationToken);
+            Assert.NotEmpty(model.Walls);
+            Assert.All(model.Walls, wall => { Assert.Equal(3800, wall.HeightMm); Assert.Equal("level-2", wall.TopLevelId); Assert.Equal(HeightSourceTier.Extracted, wall.HeightSource); });
+            Assert.Equal(2100, model.Openings[0].HeightMm);
+            Assert.Equal(HeightSourceTier.Extracted, model.Openings[0].HeightSource);
+            Assert.Equal(2200, model.Openings[1].HeightMm);
+            Assert.Equal(HeightSourceTier.ProfileDefault, model.Openings[1].HeightSource);
+            Assert.Equal(HeightSourceTier.Extracted, diagnostics.Single(x => x.ElementId == "door-a").HeightSource);
+            Assert.Equal(HeightSourceTier.ProfileDefault, diagnostics.Single(x => x.ElementId == "door-b").HeightSource);
+            var fallback = await stages.BuildModelAsync([plan], profilePath, TestContext.Current.CancellationToken);
+            Assert.All(fallback.Model.Walls, wall => { Assert.Equal(3600, wall.HeightMm); Assert.Equal(HeightSourceTier.ProfileDefault, wall.HeightSource); });
+        }
+        finally { File.Delete(profilePath); }
+    }
+
     private sealed class FixtureIngestion : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>
@@ -67,7 +101,7 @@ public sealed class SingleFloorSmokeTests
     private sealed class FixtureProfile : IFirmProfileLoader
     {
         public Task<FirmProfile> LoadAsync(Stream json, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new FirmProfile { Name = "Smoke", LayerMappings = new FirmProfileLayerMappings { Slabs = ["slab"] } });
+            Task.FromResult(new FirmProfile { Name = "Smoke", LayerMappings = new FirmProfileLayerMappings { Slabs = ["slab"], WallsInterior = ["wall"], Doors = ["door"] } });
     }
     private sealed class LoopbackBridge(PipeBuildModelCommandHandler handler) : IRevitIpcClient
     {

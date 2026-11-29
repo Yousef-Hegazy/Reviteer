@@ -81,6 +81,9 @@ public static class ModelBuildPlan
         var rooms = Validate(model.Rooms, x => x.Id, allIds);
         var levelIds = levels.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var wallIds = walls.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        var levelsById = levels.ToDictionary(x => x.Id, StringComparer.Ordinal);
+        foreach (var wall in walls) LevelConstraintPlanner.Create(levelsById, wall.LevelId, wall.TopLevelId, wall.HeightMm);
+        foreach (var column in columns) LevelConstraintPlanner.Create(levelsById, column.LevelId, column.TopLevelId, column.HeightMm);
         foreach (var id in walls.Select(x => x.LevelId).Concat(columns.Select(x => x.LevelId))
                      .Concat(floors.Select(x => x.LevelId)).Concat(rooms.Select(x => x.LevelId)))
             if (!levelIds.Contains(id)) throw new ArgumentException($"Unknown level '{id}'.", nameof(model));

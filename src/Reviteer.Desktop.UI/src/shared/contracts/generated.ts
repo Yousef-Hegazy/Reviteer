@@ -87,6 +87,8 @@ export interface ColumnElement {
   readonly depthMm: number;
   readonly heightMm: number;
   readonly rotationDeg: number;
+  readonly topLevelId?: string | null;
+  readonly heightSource: HeightSourceTier;
 }
 
 export type ColumnShape = 'Rectangular' | 'Circular';
@@ -182,6 +184,8 @@ export interface GridLine {
   readonly end: Point2;
 }
 
+export type HeightSourceTier = 'Extracted' | 'ProfileDefault' | 'LevelBinding';
+
 export interface IpcRequestEnvelope {
   readonly id: string;
   readonly method: string;
@@ -204,6 +208,7 @@ export interface OpeningElement {
   readonly heightMm: number;
   readonly sillHeightMm: number;
   readonly usage: OpeningUsage;
+  readonly heightSource: HeightSourceTier;
 }
 
 export type OpeningKind = 'Door' | 'Window';
@@ -333,6 +338,8 @@ export interface WallElement {
   readonly thicknessMm: number;
   readonly heightMm: number;
   readonly role: WallRole;
+  readonly topLevelId?: string | null;
+  readonly heightSource: HeightSourceTier;
 }
 
 export type WallRole = 'Exterior' | 'Interior' | 'Parapet' | 'Boundary' | 'Curtain';
