@@ -1,0 +1,222 @@
+import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { FileCode2, FolderOpen, GitBranch, UploadCloud, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
+import { useBrowseCadMutation } from '@/features/project-import/api/useConversionPipeline';
+import {
+  createQueuedCadFile,
+  useProjectImportStore,
+} from '@/features/project-import/store/useProjectImportStore';
+import type { QueuedCadFile } from '@/features/project-import/types';
+import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/button';
+import { cn } from '@/shared/ui/cn';
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const kb = bytes / 1024;
+  if (kb < 1024) {
+    return `${kb.toFixed(0)} KB`;
+  }
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function toQueuedFiles(fileList: FileList | null): { valid: QueuedCadFile[]; rejected: number } {
+  if (!fileList) {
+    return { valid: [], rejected: 0 };
+  }
+  const valid: QueuedCadFile[] = [];
+  let rejected = 0;
+
+  for (const file of Array.from(fileList)) {
+    const fileWithPath = file as File & { path?: string };
+    const queued = createQueuedCadFile({
+      name: file.name,
+      path: fileWithPath.path && fileWithPath.path.length > 0 ? fileWithPath.path : file.name,
+      sizeBytes: file.size,
+    });
+    if (queued) {
+      valid.push(queued);
+    } else {
+      rejected += 1;
+    }
+  }
+
+  return { valid, rejected };
+}
+
+export function CadIntakeSection() {
+  const { t } = useTranslation();
+  const files = useProjectImportStore((s) => s.files);
+  const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const addFiles = useProjectImportStore((s) => s.addFiles);
+  const removeFile = useProjectImportStore((s) => s.removeFile);
+
+  const browseMutation = useBrowseCadMutation();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const isBusy = jobStatus === 'running' || jobStatus === 'validating';
+
+  const handleIncomingFiles = (fileList: FileList | null) => {
+    const { valid, rejected } = toQueuedFiles(fileList);
+    if (valid.length > 0) {
+      addFiles(valid);
+    }
+    if (rejected > 0) {
+      toast.warning(t('projectImport.unsupportedFormat'));
+    }
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (!isBusy) {
+      setIsDragging(true);
+    }
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(false);
+    if (!isBusy) {
+      handleIncomingFiles(event.dataTransfer.files);
+    }
+  };
+
+  const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    handleIncomingFiles(event.target.files);
+    event.target.value = '';
+  };
+
+  const handleBrowseClick = async () => {
+    try {
+      const hostFiles = await browseMutation.mutateAsync();
+      if (hostFiles === null) {
+        fileInputRef.current?.click();
+      }
+    } catch {
+      fileInputRef.current?.click();
+    }
+  };
+
+  return (
+    <section className="space-y-2" aria-label={t('projectImport.intakeTitle')}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <FileCode2 className="size-4 text-primary" aria-hidden="true" />
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+            {t('projectImport.intakeTitle')}
+          </h2>
+        </div>
+        <Badge variant="secondary" className="rounded-sm font-mono font-normal text-muted-foreground">
+          {t('projectImport.supportedFormats')}
+        </Badge>
+      </div>
+
+      <div
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        data-testid="cad-dropzone"
+        className={cn(
+          'flex items-center justify-between gap-2 rounded-md border border-dashed px-3 py-2.5 transition-colors',
+          isDragging ? 'border-primary bg-accent' : 'border-border bg-muted',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-card text-primary">
+            <UploadCloud className="size-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-medium text-foreground">
+              {t('projectImport.dropTitle')}
+            </p>
+            <p className="truncate text-xs text-muted-foreground">
+              {t('projectImport.dropSubtitle')}
+            </p>
+          </div>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".dwg,.dxf"
+          multiple
+          className="hidden"
+          onChange={handleInputChange}
+          aria-label={t('projectImport.browse')}
+        />
+
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={isBusy || browseMutation.isPending}
+          onClick={() => void handleBrowseClick()}
+        >
+          <FolderOpen className="size-3" aria-hidden="true" />
+          <span>{t('projectImport.browse')}</span>
+        </Button>
+      </div>
+
+      {files.length > 0 && (
+        <ul className="space-y-1.5" aria-label={t('projectImport.queuedFiles')}>
+          {files.map((file) => (
+            <li
+              key={file.id}
+              className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted px-2.5 py-2"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                {file.role === 'xref' ? (
+                  <GitBranch className="size-3.5 shrink-0 text-status-amber" aria-hidden="true" />
+                ) : (
+                  <FileCode2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                )}
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-foreground">{file.name}</p>
+                  <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">
+                    {formatFileSize(file.sizeBytes)}
+                    {file.detail ? ` · ${file.detail}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {file.status === 'xref' ? (
+                  <Badge
+                    variant="outline"
+                    className="rounded-sm border-status-amber-border bg-status-amber-bg font-mono text-status-amber"
+                  >
+                    {t('projectImport.statusXref')}
+                  </Badge>
+                ) : (
+                  <Badge className="rounded-sm bg-status-green font-mono text-primary-foreground">
+                    {t('projectImport.statusReady')}
+                  </Badge>
+                )}
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={isBusy}
+                  onClick={() => removeFile(file.id)}
+                  aria-label={t('projectImport.removeFile', { name: file.name })}
+                >
+                  <X className="size-3" />
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

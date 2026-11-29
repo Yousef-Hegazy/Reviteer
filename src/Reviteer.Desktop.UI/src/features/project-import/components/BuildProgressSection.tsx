@@ -1,0 +1,165 @@
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  Clock,
+  Loader2,
+  XCircle,
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useCancelConversionMutation } from '@/features/project-import/api/useConversionPipeline';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import type { PipelineStageItem } from '@/features/project-import/types';
+import { Alert, AlertDescription } from '@/shared/ui/alert';
+import { Button } from '@/shared/ui/button';
+import { cn } from '@/shared/ui/cn';
+import { Progress } from '@/shared/ui/progress';
+
+function formatElapsed(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function StageMarker({ state }: { state: PipelineStageItem['state'] }) {
+  if (state === 'completed') {
+    return (
+      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-green text-primary-foreground">
+        <Check className="size-2.5" aria-hidden="true" />
+      </span>
+    );
+  }
+  if (state === 'warning') {
+    return (
+      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-amber text-primary-foreground">
+        <AlertTriangle className="size-2.5" aria-hidden="true" />
+      </span>
+    );
+  }
+  if (state === 'failed') {
+    return (
+      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-red text-primary-foreground">
+        <XCircle className="size-2.5" aria-hidden="true" />
+      </span>
+    );
+  }
+  if (state === 'running') {
+    return (
+      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <Loader2 className="size-2.5 animate-spin" aria-hidden="true" />
+      </span>
+    );
+  }
+  return <span className="size-4 shrink-0 rounded-full border border-border bg-card" />;
+}
+
+export function BuildProgressSection() {
+  const { t } = useTranslation();
+  const jobId = useProjectImportStore((s) => s.jobId);
+  const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const percent = useProjectImportStore((s) => s.percent);
+  const stages = useProjectImportStore((s) => s.stages);
+  const warnings = useProjectImportStore((s) => s.warnings);
+  const error = useProjectImportStore((s) => s.error);
+  const elapsedMs = useProjectImportStore((s) => s.elapsedMs);
+
+  const cancelMutation = useCancelConversionMutation();
+
+  if (jobStatus === 'idle') {
+    return null;
+  }
+
+  const statusDotClass =
+    jobStatus === 'completed'
+      ? 'bg-status-green'
+      : jobStatus === 'failed' || jobStatus === 'cancelled'
+        ? 'bg-status-red'
+        : 'bg-primary';
+
+  return (
+    <section
+      className="space-y-2.5 rounded-lg border border-border bg-muted p-3"
+      aria-label={t('projectImport.progressTitle')}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className={cn('size-2 rounded-full', statusDotClass)} aria-hidden="true" />
+          <h3 className="text-xs font-semibold text-foreground">
+            {t('projectImport.progressTitle')}
+          </h3>
+        </div>
+        <span className="font-mono text-xs font-semibold tabular-nums text-primary">
+          {percent}%
+        </span>
+      </div>
+
+      <Progress value={percent} className="h-1.5" />
+
+      <ul className="space-y-2">
+        {stages.map((stage) => (
+          <li key={stage.id} className="flex items-start gap-2">
+            <div className="pt-0.5">
+              <StageMarker state={stage.state} />
+            </div>
+            <div className="min-w-0">
+              <p
+                className={cn(
+                  'text-xs font-medium leading-tight',
+                  stage.state === 'running' ? 'text-primary' : 'text-foreground',
+                )}
+              >
+                {t(`projectImport.stages.${stage.id}`)}
+              </p>
+              {stage.detail && (
+                <p className="truncate font-mono text-xs text-muted-foreground">{stage.detail}</p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {warnings.length > 0 && (
+        <Alert className="border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
+          <AlertTriangle className="size-3.5" aria-hidden="true" />
+          <AlertDescription className="text-xs text-status-amber">
+            <ul className="space-y-1">
+              {warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {error && (
+        <Alert variant="destructive" className="border-status-red-border bg-status-red-bg px-2.5 py-2">
+          <AlertCircle className="size-3.5" aria-hidden="true" />
+          <AlertDescription className="text-xs">{error}</AlertDescription>
+        </Alert>
+      )}
+
+      <div className="flex items-center justify-between border-t border-border pt-2">
+        <div>
+          {jobStatus === 'running' && jobId && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-auto px-1.5 py-0.5 text-status-red"
+              disabled={cancelMutation.isPending}
+              onClick={() => cancelMutation.mutate(jobId)}
+            >
+              <XCircle className="size-3" aria-hidden="true" />
+              <span>{t('projectImport.cancel')}</span>
+            </Button>
+          )}
+        </div>
+        <div className="flex items-center gap-1 font-mono text-xs tabular-nums text-muted-foreground">
+          <Clock className="size-3" aria-hidden="true" />
+          <span>{t('projectImport.elapsed', { time: formatElapsed(elapsedMs) })}</span>
+        </div>
+      </div>
+    </section>
+  );
+}

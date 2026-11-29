@@ -1,5 +1,6 @@
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { HealthShell } from '@/features/health-shell/components/HealthShell';
+import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { Toaster } from '@/shared/ui/sonner';
@@ -18,7 +19,8 @@ export function App() {
           className="flex h-screen w-screen flex-col overflow-hidden bg-surface text-ink"
         >
           <HealthShell />
-          <main className="flex flex-1 overflow-hidden">
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <ProjectImportSidebar />
             <ViewportCanvas />
           </main>
         </div>

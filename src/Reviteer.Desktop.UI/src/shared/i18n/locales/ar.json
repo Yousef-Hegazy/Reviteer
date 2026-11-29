@@ -11,5 +11,48 @@
     "camera": "منفذ العرض",
     "mode2d": "مخطط ثنائي الأبعاد",
     "mode3d": "عرض ثلاثي الأبعاد"
+  },
+  "projectImport": {
+    "sidebarLabel": "استيراد المشروع",
+    "collapseSidebar": "طي الشريط الجانبي",
+    "expandSidebar": "توسيع الشريط الجانبي",
+    "tabs": {
+      "import": "استيراد",
+      "layers": "الطبقات",
+      "audit": "التدقيق"
+    },
+    "intakeTitle": "إدخال ملفات CAD",
+    "supportedFormats": "DWG / DXF",
+    "dropTitle": "أسقط ملف DWG أو DXF",
+    "dropSubtitle": "يدعم المخططات والملفات المرجعية XREF",
+    "browse": "تصفح",
+    "queuedFiles": "ملفات CAD المحددة",
+    "statusReady": "جاهز",
+    "statusXref": "مرجع XREF",
+    "removeFile": "إزالة {{name}}",
+    "unsupportedFormat": "يتم دعم ملفات .dwg و .dxf فقط.",
+    "profileLabel": "ملف معايير المكتب",
+    "selectProfilePlaceholder": "اختر ملف المعايير",
+    "editRules": "معاينة القواعد",
+    "unitsLabel": "الوحدات: {{units}}",
+    "convertAndBuild": "تحويل وبناء",
+    "validate": "تحقق",
+    "progressTitle": "تقدم البناء",
+    "cancel": "إلغاء",
+    "elapsed": "انقضى {{time}}",
+    "stages": {
+      "Ingestion": "استيراد CAD وتوحيد الوحدات",
+      "Geometry": "اكتشاف الجدران والفتحات الدلالي",
+      "Enrichment": "مطابقة الطبقات التلقائية",
+      "RevitBridge": "الإرسال إلى Revit IPC"
+    },
+    "rulesReadonlyHint": "معاينة للقراءة فقط. يتوفر تحرير القواعد الكامل في مدير المعايير.",
+    "defaultsHeading": "القيم الافتراضية الأساسية",
+    "layerMappingsHeading": "ربط الطبقات",
+    "groundFloorHeight": "ارتفاع الطابق الأرضي",
+    "slabThickness": "سماكة البلاطة",
+    "doorHead": "ارتفاع عتب الباب",
+    "windowSill": "ارتفاع جلسة النافذة",
+    "fallbackFamily": "العائلة الاحتياطية"
   }
 }

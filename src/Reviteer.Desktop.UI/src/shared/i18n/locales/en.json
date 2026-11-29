@@ -11,5 +11,48 @@
     "camera": "Viewport",
     "mode2d": "2D Plan",
     "mode3d": "3D Orbit"
+  },
+  "projectImport": {
+    "sidebarLabel": "Project import",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar",
+    "tabs": {
+      "import": "Import",
+      "layers": "Layers",
+      "audit": "Audit"
+    },
+    "intakeTitle": "CAD File Intake",
+    "supportedFormats": "DWG / DXF",
+    "dropTitle": "Drop DWG or DXF",
+    "dropSubtitle": "Supports plans & XREFs",
+    "browse": "Browse",
+    "queuedFiles": "Queued CAD files",
+    "statusReady": "Ready",
+    "statusXref": "XREF Linked",
+    "removeFile": "Remove {{name}}",
+    "unsupportedFormat": "Only .dwg and .dxf CAD files are supported.",
+    "profileLabel": "Firm Standards Profile",
+    "selectProfilePlaceholder": "Select a profile",
+    "editRules": "Edit Rules",
+    "unitsLabel": "Units: {{units}}",
+    "convertAndBuild": "Convert & Build",
+    "validate": "Validate",
+    "progressTitle": "Build Progress",
+    "cancel": "Cancel",
+    "elapsed": "{{time}} elapsed",
+    "stages": {
+      "Ingestion": "CAD Ingestion & Unit Normalization",
+      "Geometry": "Semantic Wall & Opening Detection",
+      "Enrichment": "Layer Auto-Mapping",
+      "RevitBridge": "Streaming to Revit IPC"
+    },
+    "rulesReadonlyHint": "Read-only profile preview. Full rule editing arrives in Standards Manager.",
+    "defaultsHeading": "Key Defaults",
+    "layerMappingsHeading": "Layer Mappings",
+    "groundFloorHeight": "Ground Floor Height",
+    "slabThickness": "Slab Thickness",
+    "doorHead": "Door Head Height",
+    "windowSill": "Window Sill Height",
+    "fallbackFamily": "Fallback Family"
   }
 }
