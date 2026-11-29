@@ -124,5 +124,12 @@ describe('PreflightExceptions', () => {
     expect(dialog.className).toContain('text-start');
     const searchInput = screen.getByPlaceholderText('بحث بالطبقة أو العنصر...');
     expect(searchInput.className).toContain('ps-8');
+
+    await act(async () => {
+      usePreflightStore.setState({ activeTier: 'tier2' });
+    });
+    const floorPlansSwitch = await screen.findByRole('switch', { name: 'المساقط الأفقية' });
+    const thumb = floorPlansSwitch.querySelector('[data-slot="switch-thumb"]');
+    expect(thumb?.className).toContain('rtl:data-[state=checked]:-translate-x-[calc(100%-2px)]');
   });
 });
