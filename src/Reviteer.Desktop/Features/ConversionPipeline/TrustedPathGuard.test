@@ -1,0 +1,56 @@
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class TrustedPathGuardTests
+{
+    [Fact]
+    public void RejectsTraversalWrongRootsAndExtensions()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var input = Path.Combine(root, "input.dxf");
+            File.WriteAllText(input, "drawing");
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>> { [PipelineFileRole.Cad] = [root] });
+            Assert.Equal(input, guard.Validate(input, PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(Path.Combine(root, "..", Path.GetFileName(root), "input.dxf"), PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(Path.Combine(root + "-other", "input.dxf"), PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(input, PipelineFileRole.Profile));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(@"\\server\share\input.dxf", PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(@"\\?\C:\input.dxf", PipelineFileRole.Cad));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void RejectsDirectoryJunctionEscapes()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(parent, "trusted");
+        var outside = Path.Combine(parent, "outside");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(outside);
+        try
+        {
+            File.WriteAllText(Path.Combine(outside, "drawing.dxf"), "cad");
+            var link = Path.Combine(root, "link");
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                ArgumentList = { "/c", "mklink", "/J", link, outside }
+            })!;
+            Assert.True(process.WaitForExit(5000) && process.ExitCode == 0);
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>> { [PipelineFileRole.Cad] = [root] });
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(Path.Combine(link, "drawing.dxf"), PipelineFileRole.Cad));
+        }
+        finally
+        {
+            var link = Path.Combine(root, "link");
+            if (Directory.Exists(link)) Directory.Delete(link);
+            Directory.Delete(parent, true);
+        }
+    }
+}

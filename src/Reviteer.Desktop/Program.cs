@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Photino.NET;
 using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.RevitIpc;
 
 namespace Reviteer.Desktop;
@@ -168,7 +169,20 @@ internal static partial class Program
         services.AddLogging(builder => { builder.AddConsole(); });
 
         services.AddSingleton<IIpcRequestHandler, PingHandler>();
-        services.AddRevitIpc();
+        services.AddRevitIpc(options => options.RequestTimeout = TimeSpan.FromMinutes(5));
+        var roots = new Dictionary<PipelineFileRole, IEnumerable<string>>();
+        foreach (var (role, variable) in new[]
+        {
+            (PipelineFileRole.Cad, "REVITEER_IMPORT_ROOT"),
+            (PipelineFileRole.Profile, "REVITEER_PROFILE_ROOT"),
+            (PipelineFileRole.Template, "REVITEER_TEMPLATE_ROOT"),
+            (PipelineFileRole.Output, "REVITEER_OUTPUT_ROOT")
+        })
+        {
+            var root = Environment.GetEnvironmentVariable(variable);
+            if (!string.IsNullOrWhiteSpace(root)) roots[role] = [root];
+        }
+        services.AddConversionPipeline(roots);
         services.AddSingleton<IpcDispatcher>();
     }
 

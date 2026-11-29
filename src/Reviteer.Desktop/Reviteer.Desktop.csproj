@@ -5,6 +5,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Features/**/obj/**/*.cs" />
     <ProjectReference Include="..\Reviteer.Contracts\Reviteer.Contracts.csproj" />
     <ProjectReference Include="..\Reviteer.Ingestion\Reviteer.Ingestion.csproj" />
     <ProjectReference Include="..\Reviteer.GeometryEngine\Reviteer.GeometryEngine.csproj" />

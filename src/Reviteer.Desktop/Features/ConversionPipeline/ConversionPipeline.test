@@ -1,0 +1,141 @@
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Enrichment.Features.DeterministicMapping;
+using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
+using Reviteer.GeometryEngine.Features.SingleFloorModel;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
+using Reviteer.Ingestion.Features.AcadSharpImport;
+using Reviteer.Standards.Features.ProfileLoader;
+using System.Text.Json.Serialization.Metadata;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class ConversionPipelineTests
+{
+    [Fact]
+    public async Task StreamsOrderedStagesAndUsesGuardedPaths()
+    {
+        using var fixture = new Fixture();
+        var stages = new FakeStages();
+        var observed = new List<ConversionProgress>();
+        var result = await new ConversionPipelineFacade(fixture.Guard, stages).ConvertAsync(fixture.Request, new InlineProgress(observed));
+        Assert.True(result.Build.Succeeded);
+        Assert.Equal(new[] { "Ingestion", "Geometry", "Enrichment", "RevitBridge", "Complete" }, observed.Select(x => x.Stage));
+        Assert.Equal(fixture.Request.OutputPath, stages.Output);
+    }
+
+    [Fact]
+    public async Task CancellationStopsBeforeRevitAndCompletesProgressConsumer()
+    {
+        using var fixture = new Fixture();
+        using var cts = new CancellationTokenSource();
+        var stages = new FakeStages { BlockIngestion = true };
+        var facade = new ConversionPipelineFacade(fixture.Guard, stages);
+        var task = facade.ConvertAsync(fixture.Request, cancellationToken: cts.Token);
+        await stages.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.Null(stages.Output);
+    }
+
+    [Fact]
+    public async Task RealStagesBuildSlabFromMappedCadAndSendModelToBridge()
+    {
+        using var fixture = new Fixture();
+        var graph = new RawCadGraph { Layers = [new CadLayer("slab", 1)], Entities =
+        [new CadEntity("1", "slab", "LWPOLYLINE", [new(0, 0, 0), new(5000, 0, 0), new(5000, 5000, 0), new(0, 5000, 0)]) { IsClosed = true }] };
+        var bridge = new FakeBridge();
+        var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), bridge);
+        var result = await new ConversionPipelineFacade(fixture.Guard, stages).ConvertAsync(fixture.Request, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Build.Succeeded);
+        Assert.Single(Assert.IsType<BuildRevitModelRequest>(bridge.Request).Model.FloorSlabs);
+    }
+
+    [Fact]
+    public async Task CancellationAfterDispatchWaitsForActualRevitOutcome()
+    {
+        using var fixture = new Fixture();
+        using var cts = new CancellationTokenSource();
+        var stages = new FakeStages { BlockRevit = true };
+        var task = new ConversionPipelineFacade(fixture.Guard, stages).ConvertAsync(fixture.Request, cancellationToken: cts.Token);
+        await stages.RevitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cts.CancelAsync();
+        Assert.False(task.IsCompleted);
+        stages.ReleaseRevit.SetResult();
+        Assert.True((await task).Build.Succeeded);
+    }
+
+    private sealed class FakeIngestion(RawCadGraph graph) : ICadIngestionProvider
+    {
+        public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) => Task.FromResult(graph);
+    }
+    private sealed class FakeProfile : IFirmProfileLoader
+    {
+        public Task<FirmProfile> LoadAsync(Stream json, CancellationToken cancellationToken = default) => Task.FromResult(new FirmProfile
+        {
+            Name = "Test", LayerMappings = new FirmProfileLayerMappings { Slabs = ["slab"] }
+        });
+    }
+    private sealed class FakeBridge : IRevitIpcClient
+    {
+        public object? Request { get; private set; }
+        public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<PongResponse> PingAsync(string? clientTimestamp = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<TResponse?> SendCommandAsync<TRequest, TResponse>(string method, TRequest payload, JsonTypeInfo<TRequest> requestTypeInfo, JsonTypeInfo<TResponse> responseTypeInfo, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal("buildModel", method);
+            Request = payload;
+            var response = new BuildRevitModelResponse(true, "result.rvt", [], [], [], 0);
+            return Task.FromResult((TResponse?)(object)response);
+        }
+    }
+
+    private sealed class InlineProgress(List<ConversionProgress> items) : IProgress<ConversionProgress>
+    {
+        public void Report(ConversionProgress value) => items.Add(value);
+    }
+    private sealed class FakeStages : IConversionStages
+    {
+        public bool BlockIngestion { get; init; }
+        public bool BlockRevit { get; init; }
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource RevitStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseRevit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? Output { get; private set; }
+        public async Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token)
+        {
+            Started.SetResult();
+            if (BlockIngestion) await Task.Delay(Timeout.Infinite, token);
+            return [new RawCadGraph()];
+        }
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>)>((new SemanticBuildingModel(), []));
+        public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, CancellationToken token)
+        {
+            Output = output;
+            RevitStarted.SetResult();
+            if (BlockRevit) await ReleaseRevit.Task.WaitAsync(token);
+            return new BuildRevitModelResponse(true, output, [], [], [], 0);
+        }
+    }
+    private sealed class Fixture : IDisposable
+    {
+        private readonly string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        public TrustedPathGuard Guard { get; }
+        public ConversionRequest Request { get; }
+        public Fixture()
+        {
+            Directory.CreateDirectory(root);
+            var cad = Path.Combine(root, "drawing.dxf");
+            var profile = Path.Combine(root, "profile.json");
+            File.WriteAllText(cad, "cad");
+            File.WriteAllText(profile, "{}");
+            Guard = new TrustedPathGuard(Enum.GetValues<PipelineFileRole>().ToDictionary(role => role, _ => (IEnumerable<string>)[root]));
+            Request = new ConversionRequest([cad], profile, null, Path.Combine(root, "result.rvt"));
+        }
+        public void Dispose() => Directory.Delete(root, true);
+    }
+}
