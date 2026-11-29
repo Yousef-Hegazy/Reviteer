@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 17:08:44 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 8 | Figma Gate: 3 | Blocked: 4 | Done: 21/36
+Updated UTC: 2026-11-29 17:44:10 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 8 | Figma Gate: 2 | Blocked: 4 | Done: 22/36
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -28,7 +28,7 @@ Updated UTC: 2026-11-29 17:08:44 | Active: Sprint 2: Unified 2D/3D R3F Viewer & 
 | [#23](https://github.com/Yousef-Hegazy/Reviteer/issues/23) | S1-06 / Bundled Starter .rte Template Verification & Single-Floor End-to-End Smoke Test | DONE | Codex · Med | FR-14, NFR-04, NFR-07 | #20 | templates/, tests/Reviteer.Tests.Revit/Features/SingleFloorSmoke/ |
 | [#43](https://github.com/Yousef-Hegazy/Reviteer/issues/43) | S1-07: Environment Health Check — Startup ODA Alert & Async winget Bootstrap/Installer | DONE | Codex · Med | FR-03, NFR-01, NFR-09, SEC-05 | None | Reviteer.Desktop/Features/EnvironmentHealth/, UI/features/environment-health/ |
 
-## Sprint 2: Unified 2D/3D R3F Viewer & Exception UX — Epic [#4](https://github.com/Yousef-Hegazy/Reviteer/issues/4) (4/5 Done)
+## Sprint 2: Unified 2D/3D R3F Viewer & Exception UX — Epic [#4](https://github.com/Yousef-Hegazy/Reviteer/issues/4) (5/5 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -36,7 +36,7 @@ Updated UTC: 2026-11-29 17:08:44 | Active: Sprint 2: Unified 2D/3D R3F Viewer & 
 | [#25](https://github.com/Yousef-Hegazy/Reviteer/issues/25) | S2-02 / Unified R3F 2D Orthographic + 3D Perspective Viewport (frameloop=demand, 60 FPS, Layer Toggles) | DONE | Gemini · Med | FR-11, NFR-01, NFR-03 | #24 | UI/features/viewport-3d/ |
 | [#26](https://github.com/Yousef-Hegazy/Reviteer/issues/26) | S2-03 / Traffic-Light Pre-Flight Diagnostics Engine (Green Auto-Build vs Amber Deviations) | DONE | Codex · Med | FR-12, NFR-01, NFR-07 | None | Reviteer.Enrichment/Features/PreflightDiagnostics/ |
 | [#27](https://github.com/Yousef-Hegazy/Reviteer/issues/27) | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | DONE | Gemini · Med | FR-12, NFR-01, NFR-09 | #28 | UI/features/preflight-exceptions/ |
-| [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | NEEDS FIGMA | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
+| [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | DONE | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
 
 ## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (0/5 Done)
 
