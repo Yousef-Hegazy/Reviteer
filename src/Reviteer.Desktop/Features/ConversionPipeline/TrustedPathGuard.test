@@ -6,6 +6,25 @@ namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
 public sealed class TrustedPathGuardTests
 {
     [Fact]
+    public void RegistersNativeRootForOnlyTheSpecifiedRole()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var file = Path.Combine(root, "drawing.dxf");
+            File.WriteAllText(file, "cad");
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(file, PipelineFileRole.Cad));
+            guard.RegisterRoot(PipelineFileRole.Cad, root);
+            Assert.Equal(file, guard.Validate(file, PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(file, PipelineFileRole.Profile));
+            Assert.Throws<DirectoryNotFoundException>(() => guard.RegisterRoot(PipelineFileRole.Cad, Path.Combine(root, "missing")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void RejectsTraversalWrongRootsAndExtensions()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

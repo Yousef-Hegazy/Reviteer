@@ -145,7 +145,7 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
   for (const column of request.columns ?? []) {
     const start = columns.indices.length;
     const angle = column.rotationDeg * Math.PI / 180, dx = Math.cos(angle) * column.widthMm / 2, dy = Math.sin(angle) * column.widthMm / 2;
-    wallGeometry(columns, {id: column.id, levelId: column.levelId, start: {x: column.position.x-dx, y: column.position.y-dy}, end: {x: column.position.x+dx, y: column.position.y+dy}, thicknessMm: column.depthMm, heightMm: column.heightMm, role: 'Interior'}, [], elevations.get(column.levelId) ?? 0);
+    wallGeometry(columns, {id: column.id, levelId: column.levelId, start: {x: column.position.x-dx, y: column.position.y-dy}, end: {x: column.position.x+dx, y: column.position.y+dy}, thicknessMm: column.depthMm, heightMm: column.heightMm, heightSource: 'ProfileDefault', role: 'Interior'}, [], elevations.get(column.levelId) ?? 0);
     columns.ranges.push({id: column.id, start, count: columns.indices.length - start});
   }
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;

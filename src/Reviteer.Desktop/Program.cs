@@ -38,6 +38,8 @@ internal static partial class Program
         window.SetDevToolsEnabled(false);
 #endif
 
+        serviceProvider.GetRequiredService<NativeCadPicker>().Window = window;
+
         window.RegisterWebMessageReceivedHandler((_, message) => { dispatcher.EnqueueRawMessage(message); });
 
         var dispatchTask = Task.Run(async () =>
@@ -183,6 +185,9 @@ internal static partial class Program
             var root = Environment.GetEnvironmentVariable(variable);
             if (!string.IsNullOrWhiteSpace(root)) roots[role] = [root];
         }
+        var bundledProfiles = Path.Combine(AppContext.BaseDirectory, "Profiles");
+        if (Directory.Exists(bundledProfiles))
+            roots[PipelineFileRole.Profile] = (roots.GetValueOrDefault(PipelineFileRole.Profile) ?? []).Append(bundledProfiles).ToArray();
         services.AddConversionPipeline(roots);
         services.AddEnvironmentHealth();
         services.AddSingleton<IpcDispatcher>();

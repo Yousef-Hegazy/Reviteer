@@ -32,7 +32,8 @@ public sealed record PongResponse(
     string ServerTimestampUtc,
     string Version);
 
-public sealed record BuildRevitModelRequest(SemanticBuildingModel Model, string? TemplatePath, string OutputRvtPath, string? JobId = null);
+public sealed record DocumentGenerationOptions(bool GenerateFloorPlans, bool GenerateElevations, bool GenerateSchedules, bool GenerateAnnotations);
+public sealed record BuildRevitModelRequest(SemanticBuildingModel Model, string? TemplatePath, string OutputRvtPath, string? JobId = null, DocumentGenerationOptions? DocumentOptions = null);
 public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int TotalPasses, string Status);
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors);
 public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPath, IReadOnlyList<RevitBuildPassSummary> Passes, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, long ElapsedMs);

@@ -18,8 +18,7 @@ function isMissingIpcMockOrHandler(error: unknown): boolean {
     return false;
   }
   return (
-    error.message.includes('No browser mock registered for IPC method') ||
-    error.message.includes('Unknown IPC method')
+    error.message.includes('No browser mock registered for IPC method')
   );
 }
 
@@ -38,7 +37,7 @@ export async function browseCadFilesFromHost(): Promise<readonly QueuedCadFile[]
   try {
     const selected = await photinoBridge.invoke<
       Array<{ name: string; path: string; sizeBytes: number; detail?: string }>
-    >('files.browseCad');
+    >('files.browseCad', undefined, 300_000);
     return selected
       .map((item) => createQueuedCadFile(item))
       .filter((item): item is QueuedCadFile => item !== null);
@@ -54,7 +53,7 @@ export async function validateConversionInputs(
   request: ConversionStartRequest,
 ): Promise<ValidationOutcome> {
   try {
-    return await photinoBridge.invoke<ValidationOutcome>('conversion.validate', request);
+    return await photinoBridge.invoke<ValidationOutcome>('conversion.validate', request, 120_000);
   } catch (error) {
     if (isMissingIpcMockOrHandler(error)) {
       const hasPrimary = request.cadPaths.some((p) => !/xref/i.test(p));

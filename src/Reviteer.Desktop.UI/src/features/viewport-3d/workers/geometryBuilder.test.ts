@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CadEntity, OpeningElement, WallElement } from '@/shared/contracts/generated';
 import { buildGeometry, type GeometryRequest } from './geometryBuilder';
 
-const wall: WallElement = { id: 'w', levelId: 'l', start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, thicknessMm: 2, heightMm: 10, role: 'Interior' };
-const opening: OpeningElement = { id: 'o', wallId: 'w', kind: 'Window', position: { x: 5, y: 0 }, widthMm: 4, heightMm: 4, sillHeightMm: 3, usage: 'Standard' };
+const wall: WallElement = { id: 'w', levelId: 'l', start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, thicknessMm: 2, heightMm: 10, heightSource: 'ProfileDefault', role: 'Interior' };
+const opening: OpeningElement = { id: 'o', wallId: 'w', kind: 'Window', position: { x: 5, y: 0 }, widthMm: 4, heightMm: 4, sillHeightMm: 3, heightSource: 'ProfileDefault', usage: 'Standard' };
 const request = (overrides: Partial<GeometryRequest> = {}): GeometryRequest => ({ id: 'job', entities: [], walls: [], openings: [], levels: [], ...overrides });
 
 describe('geometry builder', () => {

@@ -8,7 +8,7 @@ import type {
 } from '@/features/preflight-exceptions/types';
 
 export const DEFAULT_TIER2_SETTINGS: Tier2Settings = {
-  templatePath: 'KSA_Residential_Metric.rte',
+  templatePath: '',
   generateFloorPlans: true,
   generateElevations: true,
   generateSchedules: true,

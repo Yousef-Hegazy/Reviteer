@@ -16,12 +16,30 @@ public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyLi
 public interface IConversionStages
 {
     Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token);
-    Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token);
-    Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, CancellationToken token);
+    Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token);
+    Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token);
 }
 
-public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversionStages stages)
+public sealed record ConversionPreview(RawCadGraph RawCadGraph, SemanticBuildingModel SemanticModel, IReadOnlyList<PreflightDiagnostic> Diagnostics, IReadOnlyList<string> Warnings);
+
+public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversionStages stages, OverrideStore? overrides = null)
 {
+    public Task<ConversionPreview> PreviewAsync(ConversionRequest request, CancellationToken cancellationToken = default) => Task.Run(async () =>
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.CadPaths is null || request.CadPaths.Count == 0) throw new ArgumentException("At least one CAD file is required.");
+        var cad = request.CadPaths.Select(path => paths.Validate(path, PipelineFileRole.Cad)).ToArray();
+        var profile = paths.Validate(request.ProfilePath, PipelineFileRole.Profile);
+        if (request.TemplatePath is not null) paths.Validate(request.TemplatePath, PipelineFileRole.Template);
+        paths.Validate(request.OutputPath, PipelineFileRole.Output);
+        var graphs = await stages.IngestAsync(cad, cancellationToken).ConfigureAwait(false);
+        var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+        var (model, warnings, diagnostics) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
+        var first = graphs.Count > 0 ? graphs[0] : new RawCadGraph();
+        var combined = first with { Layers = graphs.SelectMany(g => g.Layers).ToArray(), Entities = graphs.SelectMany(g => g.Entities).ToArray(), Blocks = graphs.SelectMany(g => g.Blocks).ToArray() };
+        return new ConversionPreview(combined, model, diagnostics, warnings);
+    }, cancellationToken);
+
     public async Task<ConversionResult> ConvertAsync(ConversionRequest request, IProgress<ConversionProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -43,7 +61,9 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 await channel.Writer.WriteAsync(new("Ingestion", 0), cancellationToken).ConfigureAwait(false);
                 var graphs = await stages.IngestAsync(cad, cancellationToken).ConfigureAwait(false);
                 await channel.Writer.WriteAsync(new("Geometry", 25), cancellationToken).ConfigureAwait(false);
-                var (model, warnings, preflight) = await stages.BuildModelAsync(graphs, profile, cancellationToken).ConfigureAwait(false);
+                var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
+                var (model, warnings, preflight) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
                 await channel.Writer.WriteAsync(new("Enrichment", 50), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 // Recheck immediately before passing file names to the separate Revit process.
@@ -53,7 +73,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 cancellationToken.ThrowIfCancellationRequested();
                 // The existing pipe protocol cannot cancel an already dispatched Revit transaction.
                 // Keep waiting for its actual outcome rather than reporting a false cancellation.
-                var result = await stages.BuildRevitAsync(model, template, output, CancellationToken.None).ConfigureAwait(false);
+                var result = await stages.BuildRevitAsync(model, template, output, settings, CancellationToken.None).ConfigureAwait(false);
                 if (result.Succeeded) await channel.Writer.WriteAsync(new("Complete", 100), CancellationToken.None).ConfigureAwait(false);
                 return new ConversionResult(result, warnings)
                 {

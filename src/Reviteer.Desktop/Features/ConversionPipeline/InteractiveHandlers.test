@@ -1,0 +1,98 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.Standards.Features.ProfileLoader;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class InteractiveHandlersTests
+{
+    [Fact]
+    public async Task BrowseRegistersSelectedDirectoryAndReturnsFiles()
+    {
+        using var fixture = new Fixture();
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        var response = await new BrowseCadHandler(new Picker([fixture.Cad]), guard).HandleAsync(new("1", "files.browseCad"), TestContext.Current.CancellationToken);
+        using var payload = JsonDocument.Parse(response.PayloadJson!);
+        Assert.Equal(fixture.Cad, payload.RootElement[0].GetProperty("path").GetString());
+        Assert.Equal(fixture.Cad, guard.Validate(fixture.Cad, PipelineFileRole.Cad));
+        Assert.Equal(fixture.Output, guard.Validate(fixture.Output, PipelineFileRole.Output));
+    }
+
+    [Fact]
+    public async Task ProfilesAreLoadedFromTrustedRoots()
+    {
+        using var fixture = new Fixture();
+        var catalog = new ProfileCatalog([fixture.Root], new FirmProfileLoader(), fixture.Guard);
+        var response = await new ListProfilesHandler(catalog).HandleAsync(new("1", "profiles.list"), TestContext.Current.CancellationToken);
+        using var json = JsonDocument.Parse(response.PayloadJson!);
+        Assert.Equal("Test", json.RootElement[0].GetProperty("profile").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task OverridesPersistByValidatedProjectAndProfileAndDriveBothPipelinePaths()
+    {
+        using var fixture = new Fixture();
+        using var store = new OverrideStore(fixture.Guard, fixture.State);
+        var stages = new Stages();
+        var pipeline = new ConversionPipelineFacade(fixture.Guard, stages, store);
+        var session = new PreviewSession(pipeline);
+        var token = TestContext.Current.CancellationToken;
+        var request = new IpcRequestEnvelope("1", "conversion.validate", JsonSerializer.Serialize(fixture.Request));
+        Assert.True((await new ValidateConversionHandler(session).HandleAsync(request, token)).Ok);
+        var tier1 = new Tier1Override("entity", "layer", false, "Walls", "Wall", "Level 1", 2800, 0);
+        var tier2 = new Tier2Override("", true, true, true, true, 20, 450, 1);
+        var tier3 = new Tier3Override("Wall", "Custom", 250, "Test");
+        await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", tier1), token);
+        await new Tier2Handler(session, store).HandleAsync(Payload("preflight.updateTolerances", tier2), token);
+        await new Tier3Handler(session, store).HandleAsync(Payload("preflight.duplicateWallType", tier3), token);
+        Assert.Equal(tier1, Assert.Single(stages.Settings.Tier1));
+        Assert.Equal(tier2, stages.Settings.Tier2);
+        Assert.Equal(tier3, Assert.Single(stages.Settings.Tier3));
+        Assert.True((await new GetConversionPreviewHandler(session).HandleAsync(new("2", "conversion.getPreview"), token)).Ok);
+        Assert.True((await new PreflightDiagnosticsHandler(session).HandleAsync(new("2", "preflight.getDiagnostics"), token)).Ok);
+        await pipeline.ConvertAsync(fixture.Request, cancellationToken: token);
+        Assert.Equal(tier3, Assert.Single(stages.Settings.Tier3));
+        using var reloaded = new OverrideStore(fixture.Guard, fixture.State);
+        var persisted = await reloaded.LoadAsync(fixture.Request, token);
+        Assert.Empty(persisted.Tier1);
+        Assert.Equal(tier2, persisted.Tier2);
+        Assert.Equal(tier3, Assert.Single(persisted.Tier3));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => store.LoadAsync(fixture.Request with { ProfilePath = Path.Combine(Path.GetTempPath(), "evil.json") }, token));
+        await new ResetOverridesHandler(session, store).HandleAsync(new("3", "preflight.resetOverrides"), token);
+        Assert.Empty((await store.LoadAsync(fixture.Request, token)).Tier3);
+    }
+
+    private static IpcRequestEnvelope Payload<T>(string method, T value) => new("1", method, JsonSerializer.Serialize(value));
+    private sealed class Picker(string[] files) : ICadPicker { public Task<string[]> PickAsync() => Task.FromResult(files); }
+    private sealed class Stages : IConversionStages
+    {
+        public ConversionOverrides Settings { get; private set; } = ConversionOverrides.Empty;
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) => Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph { Entities = [new CadEntity("entity", "layer", "LINE", [new(0, 0, 0), new(1, 0, 0)])] }]);
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
+        {
+            Settings = settings;
+            return Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Levels = [new BuildingLevel("1", "Level 1", 0)] }, [], []));
+        }
+        public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) => Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0));
+    }
+    private sealed class Fixture : IDisposable
+    {
+        public string Root { get; } = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        public string Cad => Path.Combine(Root, "plan.dxf");
+        public string Output => Path.Combine(Root, "result.rvt");
+        public string State => Path.Combine(Root, "state");
+        public TrustedPathGuard Guard { get; }
+        public ConversionRequest Request => new([Cad], Path.Combine(Root, "profile.json"), null, Output);
+        public Fixture()
+        {
+            Directory.CreateDirectory(Root);
+            File.WriteAllText(Cad, "cad");
+            File.WriteAllText(Path.Combine(Root, "profile.json"), "{\"name\":\"Test\"}");
+            Guard = new TrustedPathGuard(Enum.GetValues<PipelineFileRole>().Where(x => x != PipelineFileRole.State).ToDictionary(x => x, _ => (IEnumerable<string>)[Root]));
+        }
+        public void Dispose() => Directory.Delete(Root, true);
+    }
+}

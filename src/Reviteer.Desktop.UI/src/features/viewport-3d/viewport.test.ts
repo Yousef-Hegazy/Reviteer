@@ -41,6 +41,13 @@ describe('viewport preview', () => {
     vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('unknown method'));
     expect(await loadViewportModel()).toBe(previewFixture);
   });
+  it('propagates failures from the native host', async () => {
+    const previous = window.external.sendMessage;
+    window.external.sendMessage = vi.fn();
+    vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('host failed'));
+    try { await expect(loadViewportModel()).rejects.toThrow('host failed'); }
+    finally { window.external.sendMessage = previous; }
+  });
   it('accepts a host preview when available', async () => {
     vi.spyOn(photinoBridge, 'invoke').mockResolvedValue(previewFixture);
     expect(await loadViewportModel()).toBe(previewFixture);

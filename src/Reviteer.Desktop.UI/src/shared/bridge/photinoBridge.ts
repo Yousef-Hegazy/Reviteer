@@ -122,4 +122,8 @@ class PhotinoBridge {
   }
 }
 
+export function isNativeHost(): boolean {
+  return typeof window !== 'undefined' && typeof window.external?.sendMessage === 'function';
+}
+
 export const photinoBridge = new PhotinoBridge();

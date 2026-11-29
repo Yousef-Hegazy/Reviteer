@@ -24,17 +24,24 @@ public sealed record BuildingLevel(string Id, string Name, double ElevationMm);
 public sealed record GridLine(string Id, string Name, Point2 Start, Point2 End);
 public sealed record WallElement(string Id, string LevelId, Point2 Start, Point2 End, double ThicknessMm, double HeightMm, WallRole Role = WallRole.Interior)
 {
+    public string? TypeName { get; init; }
+    public string? SourceTypeName { get; init; }
     public string? TopLevelId { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
 }
 public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, Point2 Position, double WidthMm, double HeightMm, double SillHeightMm = 0, OpeningUsage Usage = OpeningUsage.Standard)
 {
+    public string? FamilyName { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
 }
-public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double HeightOffsetMm = 0, bool IsWetArea = false);
+public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double HeightOffsetMm = 0, bool IsWetArea = false)
+{
+    public string? FamilyName { get; init; }
+}
 public sealed record RoomElement(string Id, string LevelId, string Name, IReadOnlyList<Point2> Boundary);
 public sealed record ColumnElement(string Id, string LevelId, Point2 Position, ColumnShape Shape, double WidthMm, double DepthMm, double HeightMm, double RotationDeg = 0)
 {
+    public string? FamilyName { get; init; }
     public string? TopLevelId { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
 }

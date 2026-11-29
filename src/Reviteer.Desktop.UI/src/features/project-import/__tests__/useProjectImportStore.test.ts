@@ -68,7 +68,7 @@ describe('useProjectImportStore', () => {
 
     store.addFiles([first, duplicate]);
     expect(useProjectImportStore.getState().files).toHaveLength(1);
-    expect(useProjectImportStore.getState().outputPath).toBe('output/Ground_Floor_Plan.rvt');
+    expect(useProjectImportStore.getState().outputPath).toBe('c:/cad/Ground_Floor_Plan.rvt');
 
     store.removeFile(first.id);
     expect(useProjectImportStore.getState().files).toHaveLength(0);

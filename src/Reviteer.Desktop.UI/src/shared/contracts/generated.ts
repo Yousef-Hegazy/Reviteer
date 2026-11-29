@@ -15,6 +15,7 @@ export interface BuildRevitModelRequest {
   readonly templatePath?: string | null;
   readonly outputRvtPath: string;
   readonly jobId?: string | null;
+  readonly documentOptions?: DocumentGenerationOptions | null;
 }
 
 export interface BuildRevitModelResponse {
@@ -87,11 +88,19 @@ export interface ColumnElement {
   readonly depthMm: number;
   readonly heightMm: number;
   readonly rotationDeg: number;
+  readonly familyName?: string | null;
   readonly topLevelId?: string | null;
   readonly heightSource: HeightSourceTier;
 }
 
 export type ColumnShape = 'Rectangular' | 'Circular';
+
+export interface DocumentGenerationOptions {
+  readonly generateFloorPlans: boolean;
+  readonly generateElevations: boolean;
+  readonly generateSchedules: boolean;
+  readonly generateAnnotations: boolean;
+}
 
 export interface EnvironmentHealthStatus {
   readonly autoCad: boolean;
@@ -175,6 +184,7 @@ export interface FloorSlab {
   readonly thicknessMm: number;
   readonly heightOffsetMm: number;
   readonly isWetArea: boolean;
+  readonly familyName?: string | null;
 }
 
 export interface GridLine {
@@ -208,6 +218,7 @@ export interface OpeningElement {
   readonly heightMm: number;
   readonly sillHeightMm: number;
   readonly usage: OpeningUsage;
+  readonly familyName?: string | null;
   readonly heightSource: HeightSourceTier;
 }
 
@@ -338,6 +349,8 @@ export interface WallElement {
   readonly thicknessMm: number;
   readonly heightMm: number;
   readonly role: WallRole;
+  readonly typeName?: string | null;
+  readonly sourceTypeName?: string | null;
   readonly topLevelId?: string | null;
   readonly heightSource: HeightSourceTier;
 }

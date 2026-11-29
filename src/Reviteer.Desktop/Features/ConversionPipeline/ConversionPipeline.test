@@ -2,6 +2,7 @@ using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.RevitIpc;
 using Reviteer.Enrichment.Features.DeterministicMapping;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
 using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
 using Reviteer.GeometryEngine.Features.SingleFloorModel;
 using Reviteer.GeometryEngine.Features.WallCenterlines;
@@ -24,6 +25,21 @@ public sealed class ConversionPipelineTests
         Assert.True(result.Build.Succeeded);
         Assert.Equal(new[] { "Ingestion", "Geometry", "Enrichment", "RevitBridge", "Complete" }, observed.Select(x => x.Stage));
         Assert.Equal(fixture.Request.OutputPath, stages.Output);
+    }
+
+    [Fact]
+    public async Task PreviewRunsModelStagesWithoutDispatchingRevit()
+    {
+        using var fixture = new Fixture();
+        var stages = new FakeStages();
+        var session = new PreviewSession(new ConversionPipelineFacade(fixture.Guard, stages));
+        var preview = await session.ValidateAsync(fixture.Request, TestContext.Current.CancellationToken);
+        Assert.Same(preview, session.Current);
+        Assert.Null(stages.Output);
+        var reply = await new GetConversionPreviewHandler(session).HandleAsync(new IpcRequestEnvelope("1", "conversion.getPreview", null), TestContext.Current.CancellationToken);
+        Assert.True(reply.Ok);
+        Assert.Contains("rawCadGraph", reply.PayloadJson);
+        Assert.Contains("semanticModel", reply.PayloadJson);
     }
 
     [Fact]
@@ -52,6 +68,34 @@ public sealed class ConversionPipelineTests
         var result = await new ConversionPipelineFacade(fixture.Guard, stages).ConvertAsync(fixture.Request, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Build.Succeeded);
         Assert.Single(Assert.IsType<BuildRevitModelRequest>(bridge.Request).Model.FloorSlabs);
+    }
+
+    [Fact]
+    public async Task MultiFileIngestionDisambiguatesRepeatedCadIds()
+    {
+        var graph = new RawCadGraph { Entities = [new CadEntity("same", "wall", "LINE", [new(0, 0, 0), new(1, 0, 0)])] };
+        var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge());
+        var graphs = await stages.IngestAsync(["first.dxf", "second.dxf"], TestContext.Current.CancellationToken);
+        Assert.Equal(2, graphs.SelectMany(x => x.Entities).Select(x => x.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task RealStagesApplyRemapAndProfileWallRule()
+    {
+        using var fixture = new Fixture();
+        var graph = new RawCadGraph { Layers = [new CadLayer("wall", 1)], Entities =
+        [new CadEntity("face-a", "wall", "LINE", [new(0, 0, 0), new(5000, 0, 0)]), new CadEntity("face-b", "wall", "LINE", [new(0, 200, 0), new(5000, 200, 0)])] };
+        var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge());
+        var settings = new ConversionOverrides([new Tier1Override("face-a", "wall", true, "Walls", "Basic Wall", "Level 1", 2800, 0)],
+            new Tier2Override("", true, true, true, true, 20, 450, 1), [new Tier3Override("Basic Wall", "Custom Wall", 250, "Test")]);
+        var (model, _, diagnostics) = await stages.BuildModelAsync([graph], fixture.Request.ProfilePath, settings, TestContext.Current.CancellationToken);
+        var wall = Assert.Single(model.Walls);
+        Assert.Equal(2800, wall.HeightMm);
+        Assert.Equal(250, wall.ThicknessMm);
+        Assert.Equal("Custom Wall", wall.TypeName);
+        Assert.All(diagnostics, x => Assert.Equal(PreflightSeverity.Green, x.Severity));
     }
 
     [Fact]
@@ -111,9 +155,9 @@ public sealed class ConversionPipelineTests
             if (BlockIngestion) await Task.Delay(Timeout.Infinite, token);
             return [new RawCadGraph()];
         }
-        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token) =>
-            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>)>((new SemanticBuildingModel(), []));
-        public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, CancellationToken token)
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides overrides, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel(), [], []));
+        public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, ConversionOverrides settings, CancellationToken token)
         {
             Output = output;
             RevitStarted.SetResult();

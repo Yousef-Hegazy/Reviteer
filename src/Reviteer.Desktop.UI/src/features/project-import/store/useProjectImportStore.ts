@@ -34,6 +34,10 @@ function deriveOutputPath(files: readonly QueuedCadFile[]): string {
     return 'output/Reviteer_Model.rvt';
   }
   const stem = primary.name.replace(/\.(dwg|dxf)$/i, '');
+  const separator = Math.max(primary.path.lastIndexOf('\\'), primary.path.lastIndexOf('/'));
+  if (separator >= 0 && /^(?:[A-Za-z]:[\\/])/.test(primary.path)) {
+    return `${primary.path.slice(0, separator + 1)}${stem}.rvt`;
+  }
   return `output/${stem}.rvt`;
 }
 

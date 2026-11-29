@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   browseCadFilesFromHost,
   cancelConversionJob,
@@ -25,6 +25,7 @@ export function useBrowseCadMutation() {
 }
 
 export function useValidateConversionMutation() {
+  const queryClient = useQueryClient();
   const startValidation = useProjectImportStore((s) => s.startValidation);
   const finishValidation = useProjectImportStore((s) => s.finishValidation);
   const failValidation = useProjectImportStore((s) => s.failValidation);
@@ -36,6 +37,10 @@ export function useValidateConversionMutation() {
     },
     onSuccess: (outcome) => {
       finishValidation(outcome);
+      if (outcome.valid) {
+        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
+        void queryClient.invalidateQueries({ queryKey: ['preflight', 'diagnostics'] });
+      }
     },
     onError: (error) => {
       failValidation(error instanceof Error ? error.message : 'Validation failed.');

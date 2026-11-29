@@ -11,6 +11,7 @@ import type { QueuedCadFile } from '@/features/project-import/types';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
+import { isNativeHost } from '@/shared/bridge/photinoBridge';
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) {
@@ -85,8 +86,10 @@ export function CadIntakeSection() {
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setIsDragging(false);
-    if (!isBusy) {
+    if (!isBusy && !isNativeHost()) {
       handleIncomingFiles(event.dataTransfer.files);
+    } else if (!isBusy) {
+      void handleBrowseClick();
     }
   };
 
@@ -101,8 +104,8 @@ export function CadIntakeSection() {
       if (hostFiles === null) {
         fileInputRef.current?.click();
       }
-    } catch {
-      fileInputRef.current?.click();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t('projectImport.unsupportedFormat'));
     }
   };
 

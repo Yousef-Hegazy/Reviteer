@@ -1,16 +1,28 @@
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
-public enum PipelineFileRole { Cad, Profile, Template, Output }
+public enum PipelineFileRole { Cad, Profile, Template, Output, State }
 
 /// <summary>Validates untrusted paths against roots registered by the native host.</summary>
 public sealed class TrustedPathGuard
 {
     private readonly Dictionary<PipelineFileRole, string[]> roots;
+    private readonly object gate = new();
 
     public TrustedPathGuard(IReadOnlyDictionary<PipelineFileRole, IEnumerable<string>> trustedRoots)
     {
         ArgumentNullException.ThrowIfNull(trustedRoots);
         roots = trustedRoots.ToDictionary(pair => pair.Key, pair => pair.Value.Select(ValidateRoot).ToArray());
+    }
+
+    // Only native host selection/configuration may call this method.
+    public void RegisterRoot(PipelineFileRole role, string root)
+    {
+        var validated = ValidateRoot(root);
+        lock (gate)
+        {
+            roots.TryGetValue(role, out var existing);
+            roots[role] = (existing ?? []).Append(validated).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
     }
 
     public string Validate(string path, PipelineFileRole role)
@@ -22,14 +34,16 @@ public sealed class TrustedPathGuard
         var allowed = role switch
         {
             PipelineFileRole.Cad => extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase),
-            PipelineFileRole.Profile => extension.Equals(".json", StringComparison.OrdinalIgnoreCase),
+            PipelineFileRole.Profile or PipelineFileRole.State => extension.Equals(".json", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Template => extension.Equals(".rte", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Output => extension.Equals(".rvt", StringComparison.OrdinalIgnoreCase),
             _ => false
         };
-        if (!allowed || !roots.TryGetValue(role, out var candidates) || !candidates.Any(root => IsWithin(full, root)))
+        string[] candidates;
+        lock (gate) candidates = roots.GetValueOrDefault(role) ?? [];
+        if (!allowed || !candidates.Any(root => IsWithin(full, root)))
             throw new UnauthorizedAccessException("Path is outside trusted roots or has an invalid extension.");
-        RejectReparsePoints(full, role == PipelineFileRole.Output);
+        RejectReparsePoints(full, role is PipelineFileRole.Output or PipelineFileRole.State);
         return full;
     }
 

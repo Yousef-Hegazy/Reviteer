@@ -9,7 +9,7 @@ import type {
   Tier2Settings,
   Tier3WallTypeDuplication,
 } from '@/features/preflight-exceptions/types';
-import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import { isNativeHost, photinoBridge } from '@/shared/bridge/photinoBridge';
 
 export const PREFLIGHT_QUERY_KEY = ['preflight', 'diagnostics'] as const;
 
@@ -99,8 +99,8 @@ export async function loadPreflightDiagnostics(): Promise<PreflightDiagnosticsSn
     if (snapshot && Array.isArray(snapshot.items)) {
       return snapshot;
     }
-  } catch {
-    /* Browser mode and hosts without preflight IPC use the deterministic fixture. */
+  } catch (error) {
+    if (isNativeHost()) throw error;
   }
   return buildFallbackPreflightSnapshot();
 }
@@ -118,9 +118,9 @@ export function useApplyTier1OverrideMutation() {
   return useMutation({
     mutationFn: async (input: Tier1OverrideInput) => {
       try {
-        await photinoBridge.invoke('preflight.applyOverride', input, 3000);
-      } catch {
-        /* Browser/offline mode applies override optimistically in client cache. */
+        await photinoBridge.invoke('preflight.applyOverride', input, 120_000);
+      } catch (error) {
+        if (isNativeHost()) throw error;
       }
       return input;
     },
@@ -164,38 +164,52 @@ export function useApplyTier1OverrideMutation() {
         viewport.setHighlight(id, 'green');
       }
       usePreflightStore.getState().recordOverride(input, idsToHighlight);
+      if (isNativeHost()) {
+        void queryClient.invalidateQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
+      }
     },
   });
 }
 
 export function useApplyTier2SettingsMutation() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (settings: Tier2Settings) => {
       try {
-        await photinoBridge.invoke('preflight.updateTolerances', settings, 3000);
-      } catch {
-        /* Browser/offline mode persists settings in Zustand store. */
+        await photinoBridge.invoke('preflight.updateTolerances', settings, 120_000);
+      } catch (error) {
+        if (isNativeHost()) throw error;
       }
       return settings;
     },
     onSuccess: (settings) => {
       usePreflightStore.getState().updateTier2Settings(settings);
+      if (isNativeHost()) {
+        void queryClient.invalidateQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
+      }
     },
   });
 }
 
 export function useDuplicateWallTypeMutation() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (duplication: Tier3WallTypeDuplication) => {
       try {
-        await photinoBridge.invoke('preflight.duplicateWallType', duplication, 3000);
-      } catch {
-        /* Browser/offline mode records duplication in Zustand store. */
+        await photinoBridge.invoke('preflight.duplicateWallType', duplication, 120_000);
+      } catch (error) {
+        if (isNativeHost()) throw error;
       }
       return duplication;
     },
     onSuccess: (duplication) => {
       usePreflightStore.getState().recordWallTypeDuplication(duplication);
+      if (isNativeHost()) {
+        void queryClient.invalidateQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
+      }
     },
   });
 }
@@ -205,11 +219,11 @@ export function useResetOverridesMutation() {
   return useMutation({
     mutationFn: async () => {
       try {
-        await photinoBridge.invoke('preflight.resetOverrides', undefined, 3000);
-      } catch {
-        /* Browser/offline mode resets local snapshot. */
+        await photinoBridge.invoke('preflight.resetOverrides', undefined, 120_000);
+      } catch (error) {
+        if (isNativeHost()) throw error;
       }
-      return buildFallbackPreflightSnapshot();
+      return isNativeHost() ? loadPreflightDiagnostics() : buildFallbackPreflightSnapshot();
     },
     onSuccess: (fresh) => {
       queryClient.setQueryData(PREFLIGHT_QUERY_KEY, fresh);
@@ -218,6 +232,7 @@ export function useResetOverridesMutation() {
         viewport.setHighlight(item.elementId, item.severity);
       }
       usePreflightStore.getState().resetAll();
+      if (isNativeHost()) void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
     },
   });
 }

@@ -130,7 +130,7 @@ describe('project-import IPC hooks', () => {
       });
     });
 
-    expect(invokeSpy).toHaveBeenCalledWith('conversion.validate', expect.any(Object));
+    expect(invokeSpy).toHaveBeenCalledWith('conversion.validate', expect.any(Object), 120_000);
     expect(useProjectImportStore.getState().jobStatus).toBe('completed');
     expect(useProjectImportStore.getState().warnings).toEqual(['Unmapped layer: A-ANNO']);
   });

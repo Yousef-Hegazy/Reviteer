@@ -1,0 +1,12 @@
+{
+  "name": "Metric residential",
+  "layerMappings": {
+    "wallsExterior": ["A-WALL-EXT"],
+    "wallsInterior": ["A-WALL-INT", "A-WALL"],
+    "doors": ["A-DOOR"],
+    "windows": ["A-WIND"],
+    "columns": ["S-COLS"],
+    "slabs": ["S-SLAB"],
+    "rooms": ["A-AREA-IDEN"]
+  }
+}
