@@ -42,6 +42,61 @@ public static class FirmProfileValidator
             if (!categories.Contains(category) || !bindings.Add(category) || string.IsNullOrWhiteSpace(family))
                 throw new JsonException($"Invalid or duplicate family binding: {category}.");
         }
+
+        if (profile.RegionalStyle is { } style)
+        {
+            if (string.IsNullOrWhiteSpace(style.RegionCode) || string.IsNullOrWhiteSpace(style.RegionName)
+                || string.IsNullOrWhiteSpace(style.BuildingTypology))
+            {
+                throw new JsonException("Profile regional style requires regionCode, regionName, and buildingTypology.");
+            }
+        }
+
+        if (profile.ComplianceAdvisories is { } advisories)
+        {
+            ValidateComplianceAdvisories(advisories);
+        }
+
+        if (profile.WallThicknessCatalog is { } catalog)
+        {
+            foreach (var entry in catalog)
+            {
+                if (entry is null || !double.IsFinite(entry.MinMm) || !double.IsFinite(entry.MaxMm)
+                    || entry.MinMm <= 0 || entry.MaxMm < entry.MinMm
+                    || string.IsNullOrWhiteSpace(entry.RevitWallType))
+                {
+                    throw new JsonException("Invalid wall thickness catalog entry.");
+                }
+            }
+        }
+    }
+
+    private static void ValidateComplianceAdvisories(ComplianceAdvisoryRules advisories)
+    {
+        if (string.IsNullOrWhiteSpace(advisories.CodeReference))
+        {
+            throw new JsonException("Compliance advisories require a codeReference.");
+        }
+
+        foreach (var property in typeof(ComplianceAdvisoryRules).GetProperties())
+        {
+            if (property.PropertyType != typeof(double)) continue;
+            var value = (double)property.GetValue(advisories)!;
+            if (!double.IsFinite(value) || value < 0)
+            {
+                throw new JsonException($"Invalid compliance advisory threshold: {property.Name}.");
+            }
+        }
+
+        if (advisories.MaxSouthWestWwrPercent > 100 || advisories.MaxGroundCoveragePercent > 100)
+        {
+            throw new JsonException("Percentage compliance thresholds must not exceed 100.");
+        }
+
+        if (advisories.MinParapetHeightMm > advisories.MaxParapetHeightMm)
+        {
+            throw new JsonException("Minimum parapet height must not exceed maximum parapet height.");
+        }
     }
 
     public static IEnumerable<(string Category, IReadOnlyList<string>? Layers)> GetMappings(FirmProfileLayerMappings mappings)

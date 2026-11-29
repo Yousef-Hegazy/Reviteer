@@ -95,6 +95,57 @@ export interface ColumnElement {
 
 export type ColumnShape = 'Rectangular' | 'Circular';
 
+export interface ComplianceAdvisory {
+  readonly ruleCode: string;
+  readonly codeReference: string;
+  readonly severity: ComplianceAdvisorySeverity;
+  readonly title: string;
+  readonly titleAr: string;
+  readonly message: string;
+  readonly messageAr: string;
+  readonly measuredValue?: number | null;
+  readonly thresholdValue?: number | null;
+  readonly unit?: string | null;
+  readonly elementIds?: ReadonlyArray<string> | null;
+  readonly isBlocking: boolean;
+}
+
+export interface ComplianceAdvisoryMetrics {
+  readonly groundFloorHeightMm?: number | null;
+  readonly minHabitableCeilingHeightMm?: number | null;
+  readonly minWetAreaCeilingHeightMm?: number | null;
+  readonly minBedroomAreaM2?: number | null;
+  readonly southWestWwrPercent?: number | null;
+  readonly frontSetbackMm?: number | null;
+  readonly sideRearSetbackMm?: number | null;
+  readonly groundCoveragePercent?: number | null;
+}
+
+export interface ComplianceAdvisoryReport {
+  readonly profileName: string;
+  readonly codeReference: string;
+  readonly complianceAdvisories: ReadonlyArray<ComplianceAdvisory>;
+  readonly metrics: ComplianceAdvisoryMetrics;
+}
+
+export interface ComplianceAdvisoryRules {
+  readonly codeReference: string;
+  readonly maxGroundFloorHeightMm: number;
+  readonly minBedroomAreaM2: number;
+  readonly minHabitableCeilingHeightMm: number;
+  readonly minWetAreaCeilingHeightMm: number;
+  readonly maxSouthWestWwrPercent: number;
+  readonly frontSetbackMinMm: number;
+  readonly sideRearSetbackMinMm: number;
+  readonly maxGroundCoveragePercent: number;
+  readonly minExteriorWallThicknessMm: number;
+  readonly requiresSteppedNajdiParapet: boolean;
+  readonly minParapetHeightMm: number;
+  readonly maxParapetHeightMm: number;
+}
+
+export type ComplianceAdvisorySeverity = 'Info' | 'Advisory' | 'Warning';
+
 export interface DocumentGenerationOptions {
   readonly generateFloorPlans: boolean;
   readonly generateElevations: boolean;
@@ -115,11 +166,16 @@ export interface EnvironmentInstallSnapshot {
 }
 
 export interface FirmProfile {
+  readonly id?: string | null;
+  readonly version?: string | null;
   readonly name: string;
+  readonly regionalStyle?: ProfileRegionalStyle | null;
   readonly defaults: FirmProfileDefaults;
+  readonly complianceAdvisories?: ComplianceAdvisoryRules | null;
   readonly layerMappings: FirmProfileLayerMappings;
   readonly familyBindings: unknown;
   readonly fallbackFamily: string;
+  readonly wallThicknessCatalog?: ReadonlyArray<WallThicknessCatalogEntry> | null;
 }
 
 export interface FirmProfileDefaults {
@@ -175,6 +231,8 @@ export interface FirmProfileLayerMappings {
   readonly roofs?: ReadonlyArray<string> | null;
   readonly shafts?: ReadonlyArray<string> | null;
   readonly beams?: ReadonlyArray<string> | null;
+  readonly grids?: ReadonlyArray<string> | null;
+  readonly parapets?: ReadonlyArray<string> | null;
 }
 
 export interface FloorSlab {
@@ -208,6 +266,8 @@ export interface IpcResponseEnvelope {
   readonly payloadJson?: string | null;
   readonly error?: string | null;
 }
+
+export type NajdiStyleTier = 'Traditional' | 'Transitional' | 'Contemporary';
 
 export interface OpeningElement {
   readonly id: string;
@@ -245,6 +305,15 @@ export interface PongResponse {
   readonly status: string;
   readonly serverTimestampUtc: string;
   readonly version: string;
+}
+
+export interface ProfileRegionalStyle {
+  readonly regionCode: string;
+  readonly regionName: string;
+  readonly regionNameAr?: string | null;
+  readonly buildingTypology: string;
+  readonly styleTier?: NajdiStyleTier | null;
+  readonly sheetTemplate?: string | null;
 }
 
 export interface ProjectInfo {
@@ -356,4 +425,11 @@ export interface WallElement {
 }
 
 export type WallRole = 'Exterior' | 'Interior' | 'Parapet' | 'Boundary' | 'Curtain';
+
+export interface WallThicknessCatalogEntry {
+  readonly minMm: number;
+  readonly maxMm: number;
+  readonly isExterior: boolean;
+  readonly revitWallType: string;
+}
 

@@ -1,12 +1,53 @@
+using System.Text.Json.Serialization;
+
 namespace Reviteer.Contracts;
+
+[JsonConverter(typeof(JsonStringEnumConverter<NajdiStyleTier>))]
+public enum NajdiStyleTier { Traditional, Transitional, Contemporary }
+
+public sealed record ProfileRegionalStyle(
+    string RegionCode,
+    string RegionName,
+    string? RegionNameAr = null,
+    string BuildingTypology = "Residential",
+    NajdiStyleTier? StyleTier = null,
+    string? SheetTemplate = null);
+
+public sealed record ComplianceAdvisoryRules
+{
+    public string CodeReference { get; init; } = "SBC 1101 + Saudi Architecture Characters Map (Najdi)";
+    public double MaxGroundFloorHeightMm { get; init; } = 4500;
+    public double MinBedroomAreaM2 { get; init; } = 6.5;
+    public double MinHabitableCeilingHeightMm { get; init; } = 2700;
+    public double MinWetAreaCeilingHeightMm { get; init; } = 2400;
+    public double MaxSouthWestWwrPercent { get; init; } = 25.0;
+    public double FrontSetbackMinMm { get; init; } = 3000;
+    public double SideRearSetbackMinMm { get; init; } = 2000;
+    public double MaxGroundCoveragePercent { get; init; } = 75.0;
+    public double MinExteriorWallThicknessMm { get; init; } = 280;
+    public bool RequiresSteppedNajdiParapet { get; init; }
+    public double MinParapetHeightMm { get; init; } = 1050;
+    public double MaxParapetHeightMm { get; init; } = 1800;
+}
+
+public sealed record WallThicknessCatalogEntry(
+    double MinMm,
+    double MaxMm,
+    bool IsExterior,
+    string RevitWallType);
 
 public sealed record FirmProfile
 {
+    public string? Id { get; init; }
+    public string? Version { get; init; }
     public string Name { get; init; } = string.Empty;
+    public ProfileRegionalStyle? RegionalStyle { get; init; }
     public FirmProfileDefaults Defaults { get; init; } = new();
+    public ComplianceAdvisoryRules? ComplianceAdvisories { get; init; }
     public FirmProfileLayerMappings LayerMappings { get; init; } = new();
     public IReadOnlyDictionary<string, string> FamilyBindings { get; init; } = new Dictionary<string, string>();
     public string FallbackFamily { get; init; } = "Default";
+    public IReadOnlyList<WallThicknessCatalogEntry>? WallThicknessCatalog { get; init; }
 }
 
 public sealed record FirmProfileDefaults
@@ -64,4 +105,6 @@ public sealed record FirmProfileLayerMappings
     public IReadOnlyList<string>? Roofs { get; init; }
     public IReadOnlyList<string>? Shafts { get; init; }
     public IReadOnlyList<string>? Beams { get; init; }
+    public IReadOnlyList<string>? Grids { get; init; }
+    public IReadOnlyList<string>? Parapets { get; init; }
 }

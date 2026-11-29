@@ -59,6 +59,8 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(BuildRevitModelRequest))]
 [JsonSerializable(typeof(BuildRevitModelResponse))]
 [JsonSerializable(typeof(RevitBuildPassProgress))]
+[JsonSerializable(typeof(ComplianceAdvisory))]
+[JsonSerializable(typeof(ComplianceAdvisoryReport))]
 public partial class ReviteerJsonContext : JsonSerializerContext
 {
 }
