@@ -5,6 +5,8 @@ public sealed record FirmProfile
     public string Name { get; init; } = string.Empty;
     public FirmProfileDefaults Defaults { get; init; } = new();
     public FirmProfileLayerMappings LayerMappings { get; init; } = new();
+    public IReadOnlyDictionary<string, string> FamilyBindings { get; init; } = new Dictionary<string, string>();
+    public string FallbackFamily { get; init; } = "Default";
 }
 
 public sealed record FirmProfileDefaults

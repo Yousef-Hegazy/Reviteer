@@ -4,6 +4,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="Features/DeterministicMapping/Tests/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Reviteer.Contracts\Reviteer.Contracts.csproj" />
     <ProjectReference Include="..\Reviteer.Standards\Reviteer.Standards.csproj" />
   </ItemGroup>

@@ -79,6 +79,8 @@ export interface FirmProfile {
   readonly name: string;
   readonly defaults: FirmProfileDefaults;
   readonly layerMappings: FirmProfileLayerMappings;
+  readonly familyBindings: unknown;
+  readonly fallbackFamily: string;
 }
 
 export interface FirmProfileDefaults {
