@@ -30,12 +30,12 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
     private readonly List<Wall> _createdWalls = [];
     private bool _finished;
     private readonly List<string> _warnings = [];
+    private readonly RevitTypeLookupHelper _typeLookup;
     private readonly Dictionary<string, BuildingLevel> _levels = new(StringComparer.Ordinal);
     private List<Level>? _existingLevels;
     private HashSet<string>? _usedLevelNames;
     private HashSet<long>? _claimedLevelIds;
     private HashSet<string>? _usedGridNames;
-    private HashSet<string>? _usedWallTypeNames;
 
     public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures, DocumentGenerationOptions? documentOptions)
     {
@@ -43,6 +43,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         _processor = processor;
         _failures = failures;
         _documentOptions = documentOptions;
+        _typeLookup = new RevitTypeLookupHelper(doc, _warnings);
         _group = new TransactionGroup(doc, "Reviteer model build");
         if (_group.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start model transaction group.");
     }
@@ -61,13 +62,17 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         tx.SetFailureHandlingOptions(options);
         try
         {
+            var createdCount = 0;
             foreach (var item in pass.Elements)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    var (key, element) = Create(item, ids);
-                    ids.Add(key, element.Id.Value);
+                    if (Create(item, ids) is { } created)
+                    {
+                        ids.Add(created.Key, created.Element.Id.Value);
+                        createdCount++;
+                    }
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
@@ -78,7 +83,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             var status = tx.Commit();
             if (status != TransactionStatus.Committed) throw new InvalidOperationException($"{pass.Pass} transaction rolled back ({status}).");
             var records = _failures.GetRecords().Skip(before).ToArray();
-            return new(pass.Pass.ToString(), pass.Elements.Count, watch.ElapsedMilliseconds,
+            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds,
                 records.Where(x => x.Severity == RevitFailureSeverity.Warning).Select(x => x.Description).Concat(_warnings).ToArray(),
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).ToArray());
         }
@@ -97,7 +102,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         }
     }
 
-    private (string, Element) Create(object item, IDictionary<string, long> ids)
+    private (string Key, Element Element)? Create(object item, IDictionary<string, long> ids)
     {
         switch (item)
         {
@@ -106,16 +111,8 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             case GridLine x:
                 return (x.Id, CreateGrid(x));
             case WallElement x:
-                var wallTypes = new FilteredElementCollector(_doc).OfClass(typeof(WallType)).Cast<WallType>()
-                    .Where(t => t.Kind == WallKind.Basic).OrderBy(t => t.FamilyName, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal).ToArray();
-                WallType? wallType;
-                if (x.SourceTypeName is not null && x.TypeName is not null)
-                {
-                    wallType = ResolveOrDuplicateWallType(x, wallTypes);
-                }
-                else wallType = x.TypeName is null ? wallTypes.FirstOrDefault(t => Math.Abs(t.Width - Feet(x.ThicknessMm)) < 0.001) : wallTypes.FirstOrDefault(t => string.Equals(t.Name, x.TypeName, StringComparison.OrdinalIgnoreCase) || string.Equals($"{t.FamilyName}: {t.Name}", x.TypeName, StringComparison.OrdinalIgnoreCase));
-                if (wallType is null && x.TypeName is not null) throw new InvalidOperationException($"Wall type {x.TypeName} is unavailable.");
-                if (wallType is null) { wallType = wallTypes.FirstOrDefault() ?? throw new InvalidOperationException("No compatible wall type in template."); _warnings.Add($"Wall {x.Id}: using fallback type {wallType.Name}; thickness may differ."); }
+                var wallType = _typeLookup.ResolveWallType(x);
+                if (wallType is null) return null;
                 var wall = Wall.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End)), wallType.Id, Id(ids, x.LevelId), Feet(x.HeightMm), 0, false, false);
                 var wallPlan = LevelConstraintPlanner.Create(_levels, x.LevelId, x.TopLevelId, x.HeightMm);
                 SetLevel(wall, BuiltInParameter.WALL_BASE_CONSTRAINT, wallPlan.BaseLevelId, ids);
@@ -125,16 +122,18 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
                 _createdWalls.Add(wall);
                 return (x.Id, wall);
             case FloorSlab x:
-                var floorTypes = new FilteredElementCollector(_doc).OfClass(typeof(FloorType)).Cast<FloorType>()
-                    .OrderBy(t => t.FamilyName, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal).ToArray();
-                var floorType = x.FamilyName is null ? floorTypes.FirstOrDefault(t => Matches(t, BuiltInParameter.FLOOR_ATTR_THICKNESS_PARAM, "Thickness", x.ThicknessMm)) : floorTypes.FirstOrDefault(t => string.Equals(t.Name, x.FamilyName, StringComparison.OrdinalIgnoreCase) || string.Equals($"{t.FamilyName}: {t.Name}", x.FamilyName, StringComparison.OrdinalIgnoreCase));
-                if (floorType is null && x.FamilyName is not null) throw new InvalidOperationException($"Floor type {x.FamilyName} is unavailable.");
-                if (floorType is null) { floorType = floorTypes.FirstOrDefault() ?? throw new InvalidOperationException("No floor type in template."); _warnings.Add($"Floor {x.Id}: using fallback type {floorType.Name}; thickness may differ."); }
+                var floorType = _typeLookup.ResolveFloorType(x);
+                if (floorType is null) return null;
                 var floor = Floor.Create(_doc, [Loop(x.Boundary)], floorType.Id, Id(ids, x.LevelId));
-                SetLength(floor, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM, "Height Offset From Level", x.HeightOffsetMm, x.Id); return (x.Id, floor);
+                SetLength(floor, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM, "Height Offset From Level", x.HeightOffsetMm, x.Id);
+                return (x.Id, floor);
             case ColumnElement x:
-                var column = Symbol(BuiltInCategory.OST_Columns, x.WidthMm, x.DepthMm, x.Id, x.FamilyName);
-                var instance = _doc.Create.NewFamilyInstance(Point(x.Position), column, (Level)_doc.GetElement(Id(ids, x.LevelId)), StructuralType.NonStructural);
+                var column = _typeLookup.ResolveAndActivateSymbol(RevitElementCategoryKind.Column, x.FamilyName, x.WidthMm, x.DepthMm, x.Id);
+                if (column is null) return null;
+                var structuralType = column.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns
+                    ? StructuralType.Column
+                    : StructuralType.NonStructural;
+                var instance = _doc.Create.NewFamilyInstance(Point(x.Position), column, (Level)_doc.GetElement(Id(ids, x.LevelId)), structuralType);
                 var columnPlan = LevelConstraintPlanner.Create(_levels, x.LevelId, x.TopLevelId, x.HeightMm);
                 SetLevel(instance, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, columnPlan.BaseLevelId, ids);
                 SetLevel(instance, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, columnPlan.TopLevelId, ids);
@@ -143,8 +142,15 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
                 ElementTransformUtils.RotateElement(_doc, instance.Id, Line.CreateBound(Point(x.Position), Point(x.Position) + XYZ.BasisZ), x.RotationDeg * Math.PI / 180);
                 return (x.Id, instance);
             case OpeningElement x:
-                var host = (Wall)_doc.GetElement(Id(ids, x.WallId));
-                var symbol = Symbol(x.Kind == OpeningKind.Door ? BuiltInCategory.OST_Doors : BuiltInCategory.OST_Windows, x.WidthMm, x.HeightMm, x.Id, x.FamilyName);
+                var openingTag = x.Kind == OpeningKind.Door ? "Doors" : "Windows";
+                if (!ids.TryGetValue(x.WallId, out var hostWallId) || _doc.GetElement(new ElementId(hostWallId)) is not Wall host)
+                {
+                    _warnings.Add($"[{openingTag}] Skipped {x.Id}: Host wall '{x.WallId}' was not created.");
+                    return null;
+                }
+                var categoryKind = x.Kind == OpeningKind.Door ? RevitElementCategoryKind.Door : RevitElementCategoryKind.Window;
+                var symbol = _typeLookup.ResolveAndActivateSymbol(categoryKind, x.FamilyName, x.WidthMm, x.HeightMm, x.Id);
+                if (symbol is null) return null;
                 var z = ((Level)_doc.GetElement(host.LevelId)).Elevation + Feet(x.SillHeightMm);
                 var opening = _doc.Create.NewFamilyInstance(new XYZ(Feet(x.Position.X), Feet(x.Position.Y), z), symbol, host, StructuralType.NonStructural);
                 if (x.Kind == OpeningKind.Window) SetLength(opening, BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM, "Sill Height", x.SillHeightMm, x.Id);
@@ -185,7 +191,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         _usedLevelNames = null;
         _claimedLevelIds = null;
         _usedGridNames = null;
-        _usedWallTypeNames = null;
+        _typeLookup.ResetPassCaches();
     }
 
     private Level CreateOrReuseLevel(BuildingLevel x)
@@ -250,44 +256,13 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         return grid;
     }
 
-    private WallType ResolveOrDuplicateWallType(WallElement x, WallType[] basicWallTypes)
-    {
-        var existing = basicWallTypes.FirstOrDefault(t => string.Equals(t.Name, x.TypeName, StringComparison.OrdinalIgnoreCase));
-        if (existing is not null) return existing;
-
-        _usedWallTypeNames ??= new FilteredElementCollector(_doc).OfClass(typeof(WallType)).Cast<WallType>()
-            .Select(t => t.Name)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var sourceType = basicWallTypes.FirstOrDefault(
-            t => string.Equals(t.Name, x.SourceTypeName, StringComparison.OrdinalIgnoreCase)
-                 || string.Equals($"{t.FamilyName}: {t.Name}", x.SourceTypeName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"Wall type {x.SourceTypeName} is unavailable.");
-
-        var resolvedName = ElementNameResolver.ResolveUniqueName(x.TypeName, _usedWallTypeNames, fallbackPrefix: "WallType");
-        if (!string.Equals(resolvedName, x.TypeName?.Trim(), StringComparison.Ordinal))
-        {
-            _warnings.Add($"Wall {x.Id}: wall type '{x.TypeName}' already exists; created '{resolvedName}'.");
-        }
-
-        var wallType = (WallType)sourceType.Duplicate(resolvedName);
-        var structure = wallType.GetCompoundStructure() ?? throw new InvalidOperationException("Wall type has no editable compound structure.");
-        var layers = structure.GetLayers();
-        var index = Enumerable.Range(0, layers.Count).OrderByDescending(i => layers[i].Width).First();
-        var width = layers[index].Width + Feet(x.ThicknessMm) - wallType.Width;
-        if (width <= 0) throw new InvalidOperationException("Requested wall thickness is too small for its other layers.");
-        structure.SetLayerWidth(index, width);
-        wallType.SetCompoundStructure(structure);
-        return wallType;
-    }
-
     private static void SetLevel(Element element, BuiltInParameter parameter, string levelId, IDictionary<string, long> ids)
     {
         var value = element.get_Parameter(parameter);
         if (value is null || value.IsReadOnly || !value.Set(Id(ids, levelId)))
             throw new InvalidOperationException($"Element {element.Id}: could not set level constraint {parameter}.");
     }
+
     private static void SetRequiredLength(Element element, BuiltInParameter parameter, double millimetres)
     {
         var value = element.get_Parameter(parameter);
@@ -295,30 +270,9 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             throw new InvalidOperationException($"Element {element.Id}: could not set offset {parameter}.");
     }
 
-    private FamilySymbol Symbol(BuiltInCategory category, double width, double height, string id, string? familyName = null)
-    {
-        var symbols = new FilteredElementCollector(_doc).OfCategory(category).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
-            .OrderBy(s => s.FamilyName, StringComparer.Ordinal).ThenBy(s => s.Name, StringComparer.Ordinal).ToArray();
-        var widthParam = category == BuiltInCategory.OST_Doors ? BuiltInParameter.DOOR_WIDTH : category == BuiltInCategory.OST_Windows ? BuiltInParameter.WINDOW_WIDTH : BuiltInParameter.FAMILY_WIDTH_PARAM;
-        var heightParam = category == BuiltInCategory.OST_Doors ? BuiltInParameter.DOOR_HEIGHT : category == BuiltInCategory.OST_Windows ? BuiltInParameter.WINDOW_HEIGHT : BuiltInParameter.FAMILY_HEIGHT_PARAM;
-        var secondName = category == BuiltInCategory.OST_Columns ? "Depth" : "Height";
-        var symbol = familyName is null ? symbols.FirstOrDefault(s => Matches(s, widthParam, "Width", width) && Matches(s, heightParam, secondName, height)) : symbols.FirstOrDefault(s => string.Equals(s.Name, familyName, StringComparison.OrdinalIgnoreCase) || string.Equals($"{s.FamilyName}: {s.Name}", familyName, StringComparison.OrdinalIgnoreCase));
-        if (symbol is null && familyName is not null) throw new InvalidOperationException($"Family {familyName} is unavailable for {id}.");
-        if (symbol is null)
-        {
-            symbol = symbols.FirstOrDefault() ?? throw new InvalidOperationException($"No compatible {category} family in template.");
-            _warnings.Add($"Element {id}: using fallback family {symbol.FamilyName}: {symbol.Name}; dimensions may differ.");
-        }
-        if (!symbol.IsActive) symbol.Activate();
-        return symbol;
-    }
-    private static Parameter? Parameter(Element element, BuiltInParameter builtin, string name)
-        => element.get_Parameter(builtin) ?? element.Parameters.Cast<Parameter>().FirstOrDefault(p => string.Equals(p.Definition?.Name, name, StringComparison.OrdinalIgnoreCase));
-    private static bool Matches(Element element, BuiltInParameter builtin, string name, double mm)
-        => Parameter(element, builtin, name) is { StorageType: StorageType.Double } p && Math.Abs(p.AsDouble() - Feet(mm)) < 0.001;
     private void SetLength(Element element, BuiltInParameter builtin, string name, double mm, string id)
     {
-        var parameter = Parameter(element, builtin, name);
+        var parameter = RevitTypeLookupHelper.FindParameter(element, builtin, name);
         if (parameter is null || parameter.IsReadOnly || parameter.StorageType != StorageType.Double || !parameter.Set(Feet(mm)))
             _warnings.Add($"Element {id}: {name} parameter unavailable or read-only.");
     }
