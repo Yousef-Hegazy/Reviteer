@@ -62,6 +62,7 @@
     "progressTitle": "Build Progress",
     "cancel": "Cancel",
     "elapsed": "{{time}} elapsed",
+    "unhostedOpeningsSummary": "{{count}} unhosted openings — skipped or review in Exceptions",
     "stages": {
       "Ingestion": "Reading CAD & Units",
       "Geometry": "Detecting Walls & Openings",

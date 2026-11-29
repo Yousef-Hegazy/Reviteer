@@ -70,7 +70,8 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
   const cancelMutation = useCancelConversionMutation();
   const revit = useRevitStatus();
   const unmapped = warnings.filter(w => w.startsWith('Unmapped layer:'));
-  const otherWarnings = warnings.filter(w => !w.startsWith('Unmapped layer:'));
+  const unhostedOpenings = warnings.filter(w => w.startsWith('Unhosted opening:'));
+  const otherWarnings = warnings.filter(w => !w.startsWith('Unmapped layer:') && !w.startsWith('Unhosted opening:'));
 
   if (jobStatus === 'idle') {
     return null;
@@ -129,11 +130,16 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
         <Alert className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
           <AlertDescription className="min-w-0 text-xs text-status-amber">
-            {otherWarnings.length > 0 && (
+            {(otherWarnings.length > 0 || unhostedOpenings.length > 0) && (
               <ul className="w-full min-w-0 space-y-1">
                 {otherWarnings.map((warning) => (
                   <li key={warning} className="whitespace-normal break-words">{warning}</li>
                 ))}
+                {unhostedOpenings.length > 0 && (
+                  <li className="whitespace-normal break-words">
+                    {t('projectImport.unhostedOpeningsSummary', { count: unhostedOpenings.length })}
+                  </li>
+                )}
               </ul>
             )}
             {unmapped.length > 0 && (

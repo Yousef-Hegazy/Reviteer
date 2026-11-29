@@ -62,6 +62,7 @@
     "progressTitle": "تقدم البناء",
     "cancel": "إلغاء",
     "elapsed": "انقضى {{time}}",
+    "unhostedOpeningsSummary": "{{count}} فتحات غير مستضافة — تم تخطيها أو راجعها في الاستثناءات",
     "stages": {
       "Ingestion": "قراءة مخطط CAD والوحدات",
       "Geometry": "اكتشاف الجدران والفتحات",

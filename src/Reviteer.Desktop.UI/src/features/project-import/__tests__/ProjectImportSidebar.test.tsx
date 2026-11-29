@@ -293,4 +293,31 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
   });
+
+  it('collapses repeated Unhosted opening warnings into a single summary line', () => {
+    useProjectImportStore.setState({
+      jobStatus: 'completed',
+      percent: 100,
+      warnings: [
+        'Unhosted opening: opening-000001',
+        'Unhosted opening: opening-000002',
+        'Unhosted opening: opening-000003',
+        'Unhosted opening: opening-000004',
+        'Unhosted opening: opening-000005',
+        'Unhosted opening: opening-000006',
+        'Unhosted opening: opening-000007',
+        'Unhosted opening: opening-000008',
+        '2 CAD hatch layers defaulted',
+      ],
+    });
+
+    renderSidebar();
+
+    expect(
+      screen.getByText('8 unhosted openings — skipped or review in Exceptions'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('2 CAD hatch layers defaulted')).toBeInTheDocument();
+    expect(screen.queryByText(/opening-000001/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/opening-000008/)).not.toBeInTheDocument();
+  });
 });

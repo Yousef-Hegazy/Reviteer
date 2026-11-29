@@ -31,6 +31,11 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
     private bool _finished;
     private readonly List<string> _warnings = [];
     private readonly Dictionary<string, BuildingLevel> _levels = new(StringComparer.Ordinal);
+    private List<Level>? _existingLevels;
+    private HashSet<string>? _usedLevelNames;
+    private HashSet<long>? _claimedLevelIds;
+    private HashSet<string>? _usedGridNames;
+    private HashSet<string>? _usedWallTypeNames;
 
     public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures, DocumentGenerationOptions? documentOptions)
     {
@@ -47,6 +52,7 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         var watch = Stopwatch.StartNew();
         var before = _failures.GetRecords().Count;
         _warnings.Clear();
+        ResetPassNamingCaches();
         using var tx = new Transaction(_doc, "Reviteer " + pass.Pass);
         if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException($"Could not start {pass.Pass} transaction.");
         _processor.ResetPassCount();
@@ -58,8 +64,16 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             foreach (var item in pass.Elements)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (key, element) = Create(item, ids);
-                ids.Add(key, element.Id.Value);
+                try
+                {
+                    var (key, element) = Create(item, ids);
+                    ids.Add(key, element.Id.Value);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException(ElementNameResolver.FormatPassError(pass.Pass, item, ex), ex);
+                }
             }
             var status = tx.Commit();
             if (status != TransactionStatus.Committed) throw new InvalidOperationException($"{pass.Pass} transaction rolled back ({status}).");
@@ -88,29 +102,16 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         switch (item)
         {
             case BuildingLevel x:
-                var level = Level.Create(_doc, Feet(x.ElevationMm)); level.Name = x.Name; _levels.Add(x.Id, x); return (x.Id, level);
+                return (x.Id, CreateOrReuseLevel(x));
             case GridLine x:
-                var grid = Grid.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End))); grid.Name = x.Name; return (x.Id, grid);
+                return (x.Id, CreateGrid(x));
             case WallElement x:
                 var wallTypes = new FilteredElementCollector(_doc).OfClass(typeof(WallType)).Cast<WallType>()
                     .Where(t => t.Kind == WallKind.Basic).OrderBy(t => t.FamilyName, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal).ToArray();
                 WallType? wallType;
                 if (x.SourceTypeName is not null && x.TypeName is not null)
                 {
-                    wallType = wallTypes.FirstOrDefault(t => string.Equals(t.Name, x.TypeName, StringComparison.OrdinalIgnoreCase));
-                    if (wallType is null)
-                    {
-                        var sourceType = wallTypes.FirstOrDefault(t => string.Equals(t.Name, x.SourceTypeName, StringComparison.OrdinalIgnoreCase) || string.Equals($"{t.FamilyName}: {t.Name}", x.SourceTypeName, StringComparison.OrdinalIgnoreCase))
-                            ?? throw new InvalidOperationException($"Wall type {x.SourceTypeName} is unavailable.");
-                        wallType = (WallType)sourceType.Duplicate(x.TypeName);
-                        var structure = wallType.GetCompoundStructure() ?? throw new InvalidOperationException("Wall type has no editable compound structure.");
-                        var layers = structure.GetLayers();
-                        var index = Enumerable.Range(0, layers.Count).OrderByDescending(i => layers[i].Width).First();
-                        var width = layers[index].Width + Feet(x.ThicknessMm) - wallType.Width;
-                        if (width <= 0) throw new InvalidOperationException("Requested wall thickness is too small for its other layers.");
-                        structure.SetLayerWidth(index, width);
-                        wallType.SetCompoundStructure(structure);
-                    }
+                    wallType = ResolveOrDuplicateWallType(x, wallTypes);
                 }
                 else wallType = x.TypeName is null ? wallTypes.FirstOrDefault(t => Math.Abs(t.Width - Feet(x.ThicknessMm)) < 0.001) : wallTypes.FirstOrDefault(t => string.Equals(t.Name, x.TypeName, StringComparison.OrdinalIgnoreCase) || string.Equals($"{t.FamilyName}: {t.Name}", x.TypeName, StringComparison.OrdinalIgnoreCase));
                 if (wallType is null && x.TypeName is not null) throw new InvalidOperationException($"Wall type {x.TypeName} is unavailable.");
@@ -178,6 +179,109 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         }
     }
 
+    private void ResetPassNamingCaches()
+    {
+        _existingLevels = null;
+        _usedLevelNames = null;
+        _claimedLevelIds = null;
+        _usedGridNames = null;
+        _usedWallTypeNames = null;
+    }
+
+    private Level CreateOrReuseLevel(BuildingLevel x)
+    {
+        _existingLevels ??= new FilteredElementCollector(_doc).OfClass(typeof(Level)).Cast<Level>()
+            .OrderBy(l => l.Elevation).ThenBy(l => l.Id.Value).ToList();
+        _usedLevelNames ??= _existingLevels.Select(l => l.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _claimedLevelIds ??= [];
+
+        var snapshots = _existingLevels
+            .Select(l => new ExistingLevelSnapshot(l.Id.Value, l.Name, l.Elevation))
+            .ToArray();
+        var targetElevationFt = Feet(x.ElevationMm);
+        var resolution = ElementNameResolver.ResolveLevel(
+            x.Name,
+            targetElevationFt,
+            snapshots,
+            _usedLevelNames,
+            _claimedLevelIds);
+
+        if (resolution.Warning is not null) _warnings.Add(resolution.Warning);
+
+        Level level;
+        if (resolution.ExistingElementId is { } existingId)
+        {
+            level = _existingLevels.First(l => l.Id.Value == existingId);
+            if (resolution.ShouldUpdateElevation) level.Elevation = targetElevationFt;
+            if (resolution.ShouldRename && !string.Equals(level.Name, resolution.ResolvedName, StringComparison.Ordinal))
+            {
+                level.Name = resolution.ResolvedName;
+            }
+        }
+        else
+        {
+            level = Level.Create(_doc, targetElevationFt);
+            level.Name = resolution.ResolvedName;
+            _existingLevels.Add(level);
+            _claimedLevelIds.Add(level.Id.Value);
+        }
+
+        _levels[x.Id] = x;
+        return level;
+    }
+
+    private Grid CreateGrid(GridLine x)
+    {
+        _usedGridNames ??= new FilteredElementCollector(_doc).OfClass(typeof(Grid)).Cast<Grid>()
+            .Select(g => g.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var resolvedName = ElementNameResolver.ResolveUniqueName(x.Name, _usedGridNames, fallbackPrefix: "G");
+        if (!string.Equals(resolvedName, x.Name?.Trim(), StringComparison.Ordinal))
+        {
+            _warnings.Add($"Grid {x.Id}: renamed '{x.Name}' to '{resolvedName}' to avoid duplicate or blank grid name.");
+        }
+
+        var grid = Grid.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End)));
+        grid.Name = resolvedName;
+        return grid;
+    }
+
+    private WallType ResolveOrDuplicateWallType(WallElement x, WallType[] basicWallTypes)
+    {
+        var existing = basicWallTypes.FirstOrDefault(t => string.Equals(t.Name, x.TypeName, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null) return existing;
+
+        _usedWallTypeNames ??= new FilteredElementCollector(_doc).OfClass(typeof(WallType)).Cast<WallType>()
+            .Select(t => t.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var sourceType = basicWallTypes.FirstOrDefault(
+            t => string.Equals(t.Name, x.SourceTypeName, StringComparison.OrdinalIgnoreCase)
+                 || string.Equals($"{t.FamilyName}: {t.Name}", x.SourceTypeName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"Wall type {x.SourceTypeName} is unavailable.");
+
+        var resolvedName = ElementNameResolver.ResolveUniqueName(x.TypeName, _usedWallTypeNames, fallbackPrefix: "WallType");
+        if (!string.Equals(resolvedName, x.TypeName?.Trim(), StringComparison.Ordinal))
+        {
+            _warnings.Add($"Wall {x.Id}: wall type '{x.TypeName}' already exists; created '{resolvedName}'.");
+        }
+
+        var wallType = (WallType)sourceType.Duplicate(resolvedName);
+        var structure = wallType.GetCompoundStructure() ?? throw new InvalidOperationException("Wall type has no editable compound structure.");
+        var layers = structure.GetLayers();
+        var index = Enumerable.Range(0, layers.Count).OrderByDescending(i => layers[i].Width).First();
+        var width = layers[index].Width + Feet(x.ThicknessMm) - wallType.Width;
+        if (width <= 0) throw new InvalidOperationException("Requested wall thickness is too small for its other layers.");
+        structure.SetLayerWidth(index, width);
+        wallType.SetCompoundStructure(structure);
+        return wallType;
+    }
+
     private static void SetLevel(Element element, BuiltInParameter parameter, string levelId, IDictionary<string, long> ids)
     {
         var value = element.get_Parameter(parameter);
@@ -218,18 +322,34 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         if (parameter is null || parameter.IsReadOnly || parameter.StorageType != StorageType.Double || !parameter.Set(Feet(mm)))
             _warnings.Add($"Element {id}: {name} parameter unavailable or read-only.");
     }
-    private void AddRoomBoundaries(Level level, IReadOnlyList<Point2> points)
+    private ViewPlan GetOrCreateFloorPlan(Level level, ViewFamilyType? planType = null)
     {
-        var view = new FilteredElementCollector(_doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
+        var existing = new FilteredElementCollector(_doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
             .Where(v => !v.IsTemplate && v.GenLevel?.Id == level.Id && v.ViewType == ViewType.FloorPlan)
             .OrderBy(v => v.Id.Value).FirstOrDefault();
-        if (view is null)
+        if (existing is not null) return existing;
+
+        planType ??= new FilteredElementCollector(_doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
+            .Where(t => t.ViewFamily == ViewFamily.FloorPlan).OrderBy(t => t.Id.Value).FirstOrDefault()
+            ?? throw new InvalidOperationException("No floor plan view type in template.");
+
+        var usedViewNames = new FilteredElementCollector(_doc).OfClass(typeof(View)).Cast<View>()
+            .Select(v => v.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var view = ViewPlan.Create(_doc, planType.Id, level.Id);
+        if (usedViewNames.Contains(view.Name))
         {
-            var family = new FilteredElementCollector(_doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
-                .Where(t => t.ViewFamily == ViewFamily.FloorPlan).OrderBy(t => t.Id.Value).FirstOrDefault()
-                ?? throw new InvalidOperationException("No floor plan view type in template.");
-            view = ViewPlan.Create(_doc, family.Id, level.Id);
+            var resolved = ElementNameResolver.ResolveUniqueName(view.Name, usedViewNames, fallbackPrefix: "FloorPlan");
+            if (!string.Equals(view.Name, resolved, StringComparison.Ordinal)) view.Name = resolved;
         }
+        return view;
+    }
+
+    private void AddRoomBoundaries(Level level, IReadOnlyList<Point2> points)
+    {
+        var view = GetOrCreateFloorPlan(level);
         var curves = new CurveArray();
         var count = points.Count > 1 && points[0] == points[^1] ? points.Count - 1 : points.Count;
         for (var i = 0; i < count; i++)
@@ -281,8 +401,9 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             if (planType is null) throw new InvalidOperationException("No floor plan view type in template.");
             foreach (var level in levels)
             {
-                var plan = new FilteredElementCollector(_doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().FirstOrDefault(x => !x.IsTemplate && x.ViewType == ViewType.FloorPlan && x.GenLevel?.Id == level.Id);
-                if (plan is null && options.GenerateFloorPlans) plan = ViewPlan.Create(_doc, planType.Id, level.Id);
+                var plan = options.GenerateFloorPlans
+                    ? GetOrCreateFloorPlan(level, planType)
+                    : new FilteredElementCollector(_doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().FirstOrDefault(x => !x.IsTemplate && x.ViewType == ViewType.FloorPlan && x.GenLevel?.Id == level.Id);
                 if (plan is not null) plans.Add(plan);
             }
             if (plans.Count == 0 && (options.GenerateElevations || options.GenerateAnnotations)) throw new InvalidOperationException("A floor plan is required to create elevations or annotations.");
