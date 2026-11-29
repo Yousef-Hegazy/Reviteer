@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 18:10:09 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 7 | Figma Gate: 2 | Blocked: 5 | Done: 24/38
+Updated UTC: 2026-11-29 18:34:47 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 6 | Figma Gate: 2 | Blocked: 5 | Done: 25/38
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -28,7 +28,7 @@ Updated UTC: 2026-11-29 18:10:09 | Active: Sprint 2: Unified 2D/3D R3F Viewer & 
 | [#23](https://github.com/Yousef-Hegazy/Reviteer/issues/23) | S1-06 / Bundled Starter .rte Template Verification & Single-Floor End-to-End Smoke Test | DONE | Codex · Med | FR-14, NFR-04, NFR-07 | #20 | templates/, tests/Reviteer.Tests.Revit/Features/SingleFloorSmoke/ |
 | [#43](https://github.com/Yousef-Hegazy/Reviteer/issues/43) | S1-07: Environment Health Check — Startup ODA Alert & Async winget Bootstrap/Installer | DONE | Codex · Med | FR-03, NFR-01, NFR-09, SEC-05 | None | Reviteer.Desktop/Features/EnvironmentHealth/, UI/features/environment-health/ |
 
-## Sprint 2: Unified 2D/3D R3F Viewer & Exception UX — Epic [#4](https://github.com/Yousef-Hegazy/Reviteer/issues/4) (5/6 Done)
+## Sprint 2: Unified 2D/3D R3F Viewer & Exception UX — Epic [#4](https://github.com/Yousef-Hegazy/Reviteer/issues/4) (6/6 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Updated UTC: 2026-11-29 18:10:09 | Active: Sprint 2: Unified 2D/3D R3F Viewer & 
 | [#26](https://github.com/Yousef-Hegazy/Reviteer/issues/26) | S2-03 / Traffic-Light Pre-Flight Diagnostics Engine (Green Auto-Build vs Amber Deviations) | DONE | Codex · Med | FR-12, NFR-01, NFR-07 | None | Reviteer.Enrichment/Features/PreflightDiagnostics/ |
 | [#27](https://github.com/Yousef-Hegazy/Reviteer/issues/27) | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | DONE | Gemini · Med | FR-12, NFR-01, NFR-09 | #28 | UI/features/preflight-exceptions/ |
 | [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | DONE | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
-| [#44](https://github.com/Yousef-Hegazy/Reviteer/issues/44) | S2-06: Desktop Host Interactive IPC Wiring (Browse, Profiles, Validate, Preview) & Dev Revit .addin Script | READY | Codex · Med | FR-01, FR-08, FR-11, FR-12, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/, scripts/register-revit-dev.ps1 |
+| [#44](https://github.com/Yousef-Hegazy/Reviteer/issues/44) | S2-06: Desktop Host Interactive IPC Wiring (Browse, Profiles, Validate, Preview) & Dev Revit .addin Script | DONE | Codex · Med | FR-01, FR-08, FR-11, FR-12, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/, scripts/register-revit-dev.ps1 |
 
 ## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (2/6 Done)
 
@@ -48,7 +48,7 @@ Updated UTC: 2026-11-29 18:10:09 | Active: Sprint 2: Unified 2D/3D R3F Viewer & 
 | [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | READY | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
 | [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | READY | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
 | [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
-| [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | BLOCKED (#31, #32, #44) | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
+| [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | BLOCKED (#31, #32) | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
 
 ## Sprint 4: Automated Documentation & Sheet Packaging — Epic [#6](https://github.com/Yousef-Hegazy/Reviteer/issues/6) (0/5 Done)
 
