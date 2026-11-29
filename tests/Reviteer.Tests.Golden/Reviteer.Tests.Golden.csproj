@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Reviteer.GeometryEngine\Reviteer.GeometryEngine.csproj" />
     <ProjectReference Include="..\..\src\Reviteer.Contracts\Reviteer.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Reviteer.Ingestion\Reviteer.Ingestion.csproj" />
     <ProjectReference Include="..\..\src\Reviteer.Standards\Reviteer.Standards.csproj" />

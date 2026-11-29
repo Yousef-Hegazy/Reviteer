@@ -1,0 +1,149 @@
+using Microsoft.Extensions.DependencyInjection;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.Index.Strtree;
+using Reviteer.Contracts;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
+
+namespace Reviteer.GeometryEngine.Features.OpeningsAndJoins;
+
+public sealed record OpeningInsert(string Id, OpeningKind Kind, Point2 Position);
+public sealed record JoinedWall(string Id, Point2 Start, Point2 End, double ThicknessMm);
+public sealed record HostedOpening(string Id, OpeningKind Kind, string WallId, Point2 Position, double OffsetMm);
+public sealed record JoinResult(IReadOnlyList<JoinedWall> Walls, IReadOnlyList<HostedOpening> Openings, IReadOnlyList<OpeningInsert> UnhostedOpenings);
+
+public static class OpeningsAndJoinsRegistration
+{
+    public static IServiceCollection AddOpeningsAndJoins(this IServiceCollection services) => services.AddSingleton<OpeningsAndJoinsSolver>();
+}
+
+public sealed class OpeningsAndJoinsSolver
+{
+    public Task<JoinResult> SolveAsync(IReadOnlyList<WallCenterline> centerlines, IReadOnlyList<OpeningInsert> inserts,
+        double toleranceMm, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(centerlines);
+        ArgumentNullException.ThrowIfNull(inserts);
+        if (!double.IsFinite(toleranceMm) || toleranceMm < 0) throw new ArgumentOutOfRangeException(nameof(toleranceMm));
+        return Task.Run(() => Solve(centerlines, inserts, toleranceMm, cancellationToken), cancellationToken);
+    }
+
+    private static JoinResult Solve(IReadOnlyList<WallCenterline> lines, IReadOnlyList<OpeningInsert> inserts, double tolerance, CancellationToken token)
+    {
+        var segments = lines.Select(line => Segment.Create(line)).OrderBy(s => s.A.X).ThenBy(s => s.A.Y)
+            .ThenBy(s => s.B.X).ThenBy(s => s.B.Y).ThenBy(s => s.Thickness).ToArray();
+        var index = new STRtree<int>();
+        for (var i = 0; i < segments.Length; i++) index.Insert(Bounds(segments[i].A, segments[i].B, tolerance), i);
+        index.Build();
+        var cuts = segments.Select(s => new List<Point2> { s.A, s.B }).ToArray();
+        for (var i = 0; i < segments.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var j in index.Query(Bounds(segments[i].A, segments[i].B, tolerance)).Where(j => j > i).Order())
+            {
+                token.ThrowIfCancellationRequested();
+                Node(segments[i], segments[j], cuts[i], cuts[j], tolerance);
+            }
+        }
+        var pieces = new List<Segment>();
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var s = segments[i];
+            var ordered = cuts[i].Distinct().OrderBy(p => Parameter(s, p)).ThenBy(p => p.X).ThenBy(p => p.Y).ToArray();
+            for (var k = 1; k < ordered.Length; k++)
+                if (Distance(ordered[k - 1], ordered[k]) > 1e-8)
+                    pieces.Add(Segment.Create(ordered[k - 1], ordered[k], s.Thickness));
+        }
+        var walls = pieces.Distinct().OrderBy(s => s.A.X).ThenBy(s => s.A.Y).ThenBy(s => s.B.X)
+            .ThenBy(s => s.B.Y).ThenBy(s => s.Thickness)
+            .Select((s, i) => new JoinedWall($"wall-{i + 1:D6}", s.A, s.B, s.Thickness)).ToArray();
+        var wallIndex = new STRtree<int>();
+        for (var i = 0; i < walls.Length; i++) wallIndex.Insert(Bounds(walls[i].Start, walls[i].End, tolerance), i);
+        wallIndex.Build();
+        var hosted = new List<HostedOpening>();
+        var unhosted = new List<OpeningInsert>();
+        foreach (var insert in inserts.OrderBy(x => x.Id, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(insert);
+            Validate(insert.Position);
+            if (string.IsNullOrWhiteSpace(insert.Id)) throw new ArgumentException("Opening IDs are required.", nameof(inserts));
+            var candidates = wallIndex.Query(Bounds(insert.Position, insert.Position, tolerance))
+                .Select(i => walls[i]).Select(w => (Wall: w, Point: Project(insert.Position, w.Start, w.End)))
+                .Select(x => (x.Wall, x.Point, Distance: Distance(insert.Position, x.Point)))
+                .Where(x => x.Distance <= tolerance).OrderBy(x => x.Distance).ThenBy(x => x.Wall.Id, StringComparer.Ordinal).ToArray();
+            if (candidates.Length == 0) { unhosted.Add(insert); continue; }
+            var best = candidates[0];
+            hosted.Add(new HostedOpening(insert.Id, insert.Kind, best.Wall.Id, best.Point, Distance(best.Wall.Start, best.Point)));
+        }
+        return new JoinResult(walls, hosted, unhosted);
+    }
+
+    private static void Node(Segment a, Segment b, List<Point2> ca, List<Point2> cb, double tolerance)
+    {
+        var ax = a.B.X - a.A.X; var ay = a.B.Y - a.A.Y;
+        var bx = b.B.X - b.A.X; var by = b.B.Y - b.A.Y;
+        var cross = ax * by - ay * bx;
+        if (Math.Abs(cross) > 1e-12 * Math.Sqrt((ax * ax + ay * ay) * (bx * bx + by * by)))
+        {
+            var dx = b.A.X - a.A.X; var dy = b.A.Y - a.A.Y;
+            var t = (dx * by - dy * bx) / cross; var u = (dx * ay - dy * ax) / cross;
+            var point = new Point2(a.A.X + t * ax, a.A.Y + t * ay);
+            if (t >= 0 && t <= 1 && u >= 0 && u <= 1) { ca.Add(point); cb.Add(point); return; }
+            // Extend only endpoints that are within tolerance of the intersection.
+            if (t >= -tolerance / Distance(a.A, a.B) && t <= 1 + tolerance / Distance(a.A, a.B) &&
+                u >= -tolerance / Distance(b.A, b.B) && u <= 1 + tolerance / Distance(b.A, b.B))
+            { AddOrReplace(a, ca, point, t); AddOrReplace(b, cb, point, u); return; }
+        }
+        var pair = new[] { (a.A, b.A), (a.A, b.B), (a.B, b.A), (a.B, b.B) }
+            .OrderBy(x => Distance(x.Item1, x.Item2)).First();
+        if (Distance(pair.Item1, pair.Item2) <= tolerance)
+        {
+            var midpoint = new Point2((pair.Item1.X + pair.Item2.X) / 2, (pair.Item1.Y + pair.Item2.Y) / 2);
+            ca.Remove(pair.Item1); cb.Remove(pair.Item2); ca.Add(midpoint); cb.Add(midpoint);
+            return;
+        }
+        SnapEndpoint(a.A, ca, b, cb, tolerance); SnapEndpoint(a.B, ca, b, cb, tolerance);
+        SnapEndpoint(b.A, cb, a, ca, tolerance); SnapEndpoint(b.B, cb, a, ca, tolerance);
+    }
+
+    private static void AddOrReplace(Segment s, List<Point2> cuts, Point2 point, double t)
+    {
+        if (t < 0) cuts.Remove(s.A); else if (t > 1) cuts.Remove(s.B);
+        cuts.Add(point);
+    }
+    private static void SnapEndpoint(Point2 endpoint, List<Point2> source, Segment target, List<Point2> destination, double tolerance)
+    {
+        var projected = Project(endpoint, target.A, target.B);
+        if (Distance(endpoint, projected) > tolerance) return;
+        source.Remove(endpoint); source.Add(projected); destination.Add(projected);
+    }
+    private static Point2 Project(Point2 p, Point2 a, Point2 b)
+    {
+        var dx = b.X - a.X; var dy = b.Y - a.Y;
+        var t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / (dx * dx + dy * dy), 0, 1);
+        return new Point2(a.X + t * dx, a.Y + t * dy);
+    }
+    private static double Parameter(Segment s, Point2 p) => (p.X - s.A.X) * (s.B.X - s.A.X) + (p.Y - s.A.Y) * (s.B.Y - s.A.Y);
+    private static double Distance(Point2 a, Point2 b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+    private static Envelope Bounds(Point2 a, Point2 b, double padding) => new(Math.Min(a.X, b.X) - padding, Math.Max(a.X, b.X) + padding, Math.Min(a.Y, b.Y) - padding, Math.Max(a.Y, b.Y) + padding);
+    private static void Validate(Point2 p)
+    {
+        ArgumentNullException.ThrowIfNull(p);
+        if (!double.IsFinite(p.X) || !double.IsFinite(p.Y)) throw new ArgumentException("Coordinates must be finite.");
+    }
+    private sealed record Segment(Point2 A, Point2 B, double Thickness)
+    {
+        public static Segment Create(WallCenterline line)
+        {
+            ArgumentNullException.ThrowIfNull(line);
+            return Create(line.Start, line.End, line.ThicknessMm);
+        }
+        public static Segment Create(Point2 a, Point2 b, double thickness)
+        {
+            Validate(a); Validate(b);
+            if (!double.IsFinite(thickness) || thickness <= 0 || Distance(a, b) <= 1e-8) throw new ArgumentException("Walls must have positive length and thickness.");
+            if (a.X > b.X || (a.X == b.X && a.Y > b.Y)) (a, b) = (b, a);
+            return new Segment(a, b, thickness);
+        }
+    }
+}
