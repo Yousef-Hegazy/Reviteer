@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-11-29 02:40:47 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 4 | Figma Gate: 6 | Blocked: 19 | Done: 7/36
+Updated UTC: 2026-11-29 02:44:13 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 5 | Figma Gate: 6 | Blocked: 17 | Done: 8/36
 
-## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (7/10 Done)
+## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (8/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -12,9 +12,9 @@ Updated UTC: 2026-11-29 02:40:47 | Active: Sprint 0: Foundation & De-Risking Spi
 | [#12](https://github.com/Yousef-Hegazy/Reviteer/issues/12) | S0-05 / Spike B1 — Async Double-Line Wall Pairing & Centerline Solver (NetTopologySuite + Clipper2) | DONE | Codex · Med | FR-06, NFR-01, NFR-02, NFR-07 | #13 | Reviteer.GeometryEngine/Features/WallCenterlines/, tests/Reviteer.Tests.Geometry/ |
 | [#13](https://github.com/Yousef-Hegazy/Reviteer/issues/13) | S0-06 / Spike B2 — Gap Healing, L/T/X Corner Noding & Door/Window Host Snapping + Golden Tests | DONE | Codex · Med | FR-06, NFR-02, NFR-07 | #12 | Reviteer.GeometryEngine/Features/OpeningsAndJoins/, tests/Reviteer.Tests.Geometry/, tests/Reviteer.Tests.Golden/ |
 | [#14](https://github.com/Yousef-Hegazy/Reviteer/issues/14) | S0-07 / Spike C1 — ACL-Restricted Named Pipe IPC (Current-User SID) & Photino Async Client | DONE | Codex · Med | FR-13, SEC-02, NFR-01 | #15 | Reviteer.Desktop/Features/RevitIpc/, Reviteer.RevitBridge/Features/NamedPipeServer/ |
-| [#15](https://github.com/Yousef-Hegazy/Reviteer/issues/15) | S0-08 / Spike C2 — Multi-Targeted RevitBridge (net8.0-windows;net10.0-windows), ExternalEvent & IFailuresPreprocessor | READY | Codex · Med | FR-13, FR-14, NFR-05 | #14, #17 | Reviteer.RevitBridge/Features/ExecutionHost/, tests/Reviteer.Tests.Revit/ |
+| [#15](https://github.com/Yousef-Hegazy/Reviteer/issues/15) | S0-08 / Spike C2 — Multi-Targeted RevitBridge (net8.0-windows;net10.0-windows), ExternalEvent & IFailuresPreprocessor | DONE | Codex · Med | FR-13, FR-14, NFR-05 | #14, #17 | Reviteer.RevitBridge/Features/ExecutionHost/, tests/Reviteer.Tests.Revit/ |
 | [#16](https://github.com/Yousef-Hegazy/Reviteer/issues/16) | S0-09 / Spike D1 — Local PdfPig + RapidOcrNet Benchmark Harness on KSA Office PDFs | READY | Codex · Med | FR-10, NFR-01 | None | Reviteer.Standards/Features/PdfOcrBenchmark/, tests/Reviteer.Tests.Golden/ |
-| [#17](https://github.com/Yousef-Hegazy/Reviteer/issues/17) | S0-10 / Spike D2 — Revit Chained ReferenceArray Dimensions & Collision-Checked Tag Prototype | BLOCKED (#15) | Codex · Med | FR-15, NFR-04 | #15 | Reviteer.RevitBridge/Features/AnnotationPrototype/, tests/Reviteer.Tests.Revit/ |
+| [#17](https://github.com/Yousef-Hegazy/Reviteer/issues/17) | S0-10 / Spike D2 — Revit Chained ReferenceArray Dimensions & Collision-Checked Tag Prototype | READY | Codex · Med | FR-15, NFR-04 | #15 | Reviteer.RevitBridge/Features/AnnotationPrototype/, tests/Reviteer.Tests.Revit/ |
 
 ## Sprint 1: Single-Floor Vertical Slice — Epic [#3](https://github.com/Yousef-Hegazy/Reviteer/issues/3) (0/7 Done)
 
@@ -22,7 +22,7 @@ Updated UTC: 2026-11-29 02:40:47 | Active: Sprint 0: Foundation & De-Risking Spi
 | --- | --- | --- | --- | --- | --- | --- |
 | [#18](https://github.com/Yousef-Hegazy/Reviteer/issues/18) | S1-01 / Deterministic Rule Mapper & FirmProfile Loader (Reviteer.Standards + Reviteer.Enrichment) | READY | Codex · Med | FR-08, FR-09, NFR-07 | None | Reviteer.Standards/Features/ProfileLoader/, Reviteer.Enrichment/Features/DeterministicMapping/ |
 | [#19](https://github.com/Yousef-Hegazy/Reviteer/issues/19) | S1-02 / Single-Floor Slab/Column/Room Polygonization & SemanticBuildingModel Builder | READY | Codex · Med | FR-06, NFR-01, NFR-02, NFR-07 | None | Reviteer.GeometryEngine/Features/SingleFloorModel/ |
-| [#20](https://github.com/Yousef-Hegazy/Reviteer/issues/20) | S1-03 / Multi-Pass Revit Builder Commands (Levels, Grids, Walls, Columns, Floors, Openings, Rooms) | BLOCKED (#15) | Codex · Med | FR-14, NFR-04, NFR-05 | #23 | Reviteer.RevitBridge/Features/ModelBuilder/ |
+| [#20](https://github.com/Yousef-Hegazy/Reviteer/issues/20) | S1-03 / Multi-Pass Revit Builder Commands (Levels, Grids, Walls, Columns, Floors, Openings, Rooms) | READY | Codex · Med | FR-14, NFR-04, NFR-05 | #23 | Reviteer.RevitBridge/Features/ModelBuilder/ |
 | [#21](https://github.com/Yousef-Hegazy/Reviteer/issues/21) | S1-04 / Photino Async Pipeline Facade + Channel<T> Progress Streaming & Allowlisted Path Guard | BLOCKED (#18, #19) | Codex · Med | FR-01, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/ |
 | [#22](https://github.com/Yousef-Hegazy/Reviteer/issues/22) | S1-05 / Minimal Photino React UX Slice — Drag-and-Drop DWG, Profile Picker, TanStack Query Pipeline & Live Progress | NEEDS FIGMA | Gemini · Med | FR-01, FR-13, NFR-01, NFR-09 | None | UI/features/project-import/ |
 | [#23](https://github.com/Yousef-Hegazy/Reviteer/issues/23) | S1-06 / Bundled Starter .rte Template Verification & Single-Floor End-to-End Smoke Test | BLOCKED (#20, #21) | Codex · Med | FR-14, NFR-04, NFR-07 | #20 | templates/, tests/Reviteer.Tests.Revit/Features/SingleFloorSmoke/ |
