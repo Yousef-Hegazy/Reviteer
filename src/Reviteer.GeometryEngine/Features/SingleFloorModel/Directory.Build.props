@@ -1,0 +1,7 @@
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)..\..\..\..\Directory.Build.props" />
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\..\..\artifacts\obj\SingleFloorTests\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)..\..\..\..\artifacts\bin\SingleFloorTests\</BaseOutputPath>
+  </PropertyGroup>
+</Project>

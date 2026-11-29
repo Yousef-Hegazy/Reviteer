@@ -1,0 +1,88 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+using Reviteer.GeometryEngine.Features.SingleFloorModel;
+using Xunit;
+
+namespace Reviteer.Tests.SingleFloor;
+
+public sealed class SingleFloorModelTests
+{
+    private static BoundarySegment[] Square(double x, double y, double size) =>
+    [new(new(x,y),new(x+size,y)), new(new(x+size,y),new(x+size,y+size)),
+     new(new(x+size,y+size),new(x,y+size)), new(new(x,y+size),new(x,y))];
+
+    [Fact]
+    public async Task BuildsDeterministicPolygonsAndColumns()
+    {
+        var edges = Square(0, 0, 4000);
+        var column = new ColumnFootprint([new(100,100), new(500,100), new(500,300), new(100,300)]);
+        var input = new SingleFloorInput { Level = new("L1", "Ground", 0), SlabEdges = edges,
+            RoomEdges = edges, ColumnFootprints = [column, new([], new(1000, 1000), 150)] };
+        var builder = new SingleFloorModelBuilder();
+        var a = await builder.BuildAsync(input);
+        var b = await builder.BuildAsync(input with { SlabEdges = edges.Reverse().Select(e => new BoundarySegment(e.End, e.Start)).ToArray(),
+            RoomEdges = edges.Reverse().ToArray(), ColumnFootprints = input.ColumnFootprints.Reverse().ToArray() });
+        Assert.Equal(JsonSerializer.Serialize(a), JsonSerializer.Serialize(b));
+        Assert.Equal(4, Assert.Single(a.FloorSlabs).Boundary.Count);
+        Assert.Single(a.Rooms);
+        Assert.Equal(2, a.Columns.Count);
+        Assert.Equal(ColumnShape.Rectangular, a.Columns[0].Shape);
+        Assert.Equal(ColumnShape.Circular, a.Columns[1].Shape);
+        Assert.All(a.Columns, c => Assert.Equal("L1", c.LevelId));
+    }
+
+    [Fact]
+    public async Task NodesRoomDividersAndRejectsUnhostedOpenings()
+    {
+        var edges = Square(0, 0, 1000).Append(new(new(500, 0), new(500, 1000))).ToArray();
+        var input = new SingleFloorInput { Level = new("L1", "Ground", 0), RoomEdges = edges };
+        var builder = new SingleFloorModelBuilder();
+        Assert.Equal(2, (await builder.BuildAsync(input)).Rooms.Count);
+        await Assert.ThrowsAsync<ArgumentException>(() => builder.BuildAsync(input with { Openings = [new("o", "missing", OpeningKind.Door, new(0,0), 900, 2100)] }));
+    }
+
+    [Fact]
+    public async Task CancellationIsHonored()
+    {
+        using var source = new CancellationTokenSource(); source.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SingleFloorModelBuilder().BuildAsync(new() { Level = new("L1", "Ground", 0) }, source.Token));
+    }
+    [Fact]
+    public async Task ResolvesNestedRotatedScaledBlocksAndDeduplicatesDirectColumns()
+    {
+        var rectangle = new CadEntity("r", "0", "LWPOLYLINE", [new(0,0,0), new(200,0,0), new(200,100,0), new(0,100,0)]) { IsClosed = true };
+        var circle = new CadEntity("c", "0", "CIRCLE", [new(10,20,0)]) { RadiusMm = 50 };
+        var nested = new CadEntity("nested", "0", "INSERT", [new(50,0,0)], BlockName: "rect");
+        var graph = new RawCadGraph
+        {
+            Blocks = [new("rect", [rectangle], []) { BasePoint = new(0,0,0) }, new("outer", [nested], []), new("circle", [circle], [])],
+            Entities = [new CadEntity("i", "COL", "INSERT", [new(1000,2000,0)], BlockName: "outer") { RotationDeg = 90, Scale = new(2,2,1) },
+                new CadEntity("j", "COL", "INSERT", [new(3000,1000,0)], BlockName: "circle") { RotationDeg = 90, Scale = new(2,2,1) },
+                new CadEntity("ignored", "OTHER", "INSERT", [new(0,0,0)], BlockName: "rect")]
+        };
+        var input = new SingleFloorInput { Level = new("L1", "Ground", 0), CadGraph = graph, ColumnLayers = ["col"],
+            ColumnFootprints = [new([new(1000,2100),new(1000,2500),new(800,2500),new(800,2100)])] };
+        var model = await new SingleFloorModelBuilder().BuildAsync(input, TestContext.Current.CancellationToken);
+        Assert.Equal(2, model.Columns.Count);
+        var rect = model.Columns[0];
+        Assert.Equal(new Point2(900,2300), rect.Position);
+        Assert.Equal(400, rect.WidthMm); Assert.Equal(200, rect.DepthMm); Assert.Equal(90, rect.RotationDeg);
+        var round = model.Columns[1];
+        Assert.Equal(new Point2(2960,1020), round.Position); Assert.Equal(200, round.WidthMm);
+        Assert.Equal(ColumnShape.Circular, round.Shape);
+    }
+
+    [Fact]
+    public async Task ReturnedCollectionsAndNestedBoundariesAreReadOnly()
+    {
+        var edges = Square(0, 0, 1000);
+        var model = await new SingleFloorModelBuilder().BuildAsync(new() { Level = new("L1", "Ground", 0), SlabEdges = edges, RoomEdges = edges }, TestContext.Current.CancellationToken);
+        Assert.Throws<NotSupportedException>(() => ((IList<BuildingLevel>)model.Levels).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<FloorSlab>)model.FloorSlabs).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<Point2>)model.FloorSlabs[0].Boundary).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<Point2>)model.Rooms[0].Boundary).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<GridLine>)model.Grids).Add(new("g", "g", new(0,0), new(1,1))));
+    }
+
+}
+
