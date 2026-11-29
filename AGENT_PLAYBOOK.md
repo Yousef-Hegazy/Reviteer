@@ -3,10 +3,13 @@
 ## Global Question & Clarification Protocol (Applies to All Templates)
 
 - Never halt mid-investigation to ask a single isolated question.
-- Finish your complete initial investigation first (`gh issue view`, surgical `rg -n`, and inspecting owned paths + direct prerequisites) and collect EVERY genuine ambiguity, contract gap, or scope conflict.
-- Do NOT ask about routine implementation choices already covered by `AGENTS.md` or pre-approved integration hooks.
-- If questions remain, pause ONCE and present them all together in a single numbered list.
-- For every question, include: (a) brief context/trade-off, and (b) your clearly marked **Recommended Answer (Default)** so the developer can approve everything in one reply (e.g., "Approve all defaults" or "Approve all except #2: ...").
+- Finish your initial investigation first (`gh issue view`, surgical `rg -n`, and inspecting relevant paths and prerequisites). Resolve routine architecture, contract, file-path, package, and scope decisions autonomously.
+- Pause only for genuine external blockers, such as an unprovided Figma link or external credentials. Batch blockers into one numbered list with context and a **Recommended Answer (Default)** when applicable.
+
+## Autonomous Execution (Fire-and-Forget)
+
+- `Owned Paths` guides where a feature primarily lives; it is not a hard lock. Agents are pre-approved to create or modify files anywhere in the repo, including `src/Reviteer.Contracts/`, host/UI shell wiring, and tests, and to install needed MIT, Apache-2.0, BSD-3, or Boost licensed NuGet/npm packages to finish a story cleanly. Run `dotnet run --project tools/Reviteer.ContractGen` after contract changes; never hand-edit `generated.ts`.
+- Keep the hard guardrails: non-blocking async UI (NFR-01), security (SEC-01–SEC-05), permissive licenses (never GPL/LGPL or bundle ODA), Gate 1 (`scripts/hygiene-changed.ps1`), and isolated Git worktrees for parallel agents.
 
 ## Prompt Template A — Implement a User Story
 
@@ -14,20 +17,20 @@
 Implement issue #<NUM>.
 Figma link: <URL> (optional — include ONLY if registering a brand-new Figma Dev MCP link)
 
-Read AGENTS.md rules first (VSA, zero rework, no new packages, idiomatic GoF, TanStack Query + Zustand, no custom createContext, shadcn/ui primitives, no URL router).
+Read AGENTS.md rules first (autonomous execution, VSA, idiomatic GoF, TanStack Query + Zustand, no custom createContext, shadcn/ui primitives, no URL router).
 Follow the Global Question Protocol above: batch all genuine questions once after full investigation with a Recommended Answer for each.
 Run `gh issue view` for this issue; read Requirements, Owned Paths, Parallel Lock, and Acceptance Criteria. Check AGENT_QUEUE.md for concurrent conflicts.
 Run ONLY this issue's surgical `rg -n` Grep Command against docs/ and inspect narrow matched ranges (-C 5); never read full spec files.
 If `area:ui`: if a Figma link was supplied above, record it in DESIGN.md and swap `needs:figma-link` -> `design:approved` via `gh issue edit`; otherwise look up this issue's link in DESIGN.md. Inspect it via the local Figma Dev MCP Server before coding. STOP only if no link exists in either the prompt or DESIGN.md.
 Create a new branch `story/<issue-num>-<short-auto-slug>` (pick a concise 2-3 word slug yourself). When running in parallel with another agent, NEVER run `git checkout -b` inside the shared primary checkout (`D:\personal_projects\.Net\Reviteer`); instead run `git fetch origin && git worktree add ../Reviteer-s<issue-num> -b story/<issue-num>-<slug> origin/main` and perform all edits, builds, and tests inside that sibling worktree.
-Edit primarily inside Owned Paths; minimal DI registration or surgical integration hooks into already-closed prerequisites in the same assembly are pre-approved without asking. Stop and ask ONLY before modifying `Reviteer.Contracts` (unless owned) or unrelated slices. If Reviteer.Contracts changes, run `dotnet run --project tools/Reviteer.ContractGen`; never hand-edit generated.ts.
+Use Owned Paths as a guide and make all repo-wide changes and permissively licensed package additions needed to complete the story. If Reviteer.Contracts changes, run `dotnet run --project tools/Reviteer.ContractGen`; never hand-edit generated.ts.
 Run targeted tests and Gate 1 (`powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1`) until 100% green.
 Commit, rebase onto `origin/main` if needed, merge cleanly into `main`, push `origin/main`, remove any sibling worktree (`git worktree remove ../Reviteer-s<issue-num>`), close this issue via `gh issue close` with a concise Gate 1 summary, run `powershell -ExecutionPolicy Bypass -File scripts/sync-github-state.ps1`, and commit/push the updated AGENT_QUEUE.md.
 ```
 
 ## Quick Dual-Agent Parallel Execution Checklist
 
-- Pick two READY rows from the active Sprint table in AGENT_QUEUE.md whose Lock (Do Not Pair) and Owned Slice columns do not overlap.
+- Pick READY rows from the active Sprint table in AGENT_QUEUE.md and coordinate overlapping work to avoid conflicts; Owned Paths is a guide, not a lock.
 - NEVER run `git checkout -b` inside the shared primary checkout (`D:\personal_projects\.Net\Reviteer`) when running in parallel. Each agent MUST start by creating its own isolated sibling worktree from `origin/main`: `git fetch origin && git worktree add ../Reviteer-s<issue-num> -b story/<issue-num>-<slug> origin/main`.
 - Do ALL edits, builds, and tests exclusively inside each agent's own sibling worktree (`../Reviteer-s<issue-num>`).
 - Merge Agent A into `main` first, run Gate 1, push `origin/main`, and remove Agent A's worktree (`git worktree remove ../Reviteer-s<A-num>`).

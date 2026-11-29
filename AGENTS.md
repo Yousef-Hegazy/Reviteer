@@ -2,7 +2,9 @@
 
 Priority: 1. UX (zero lag, intuitive) -> 2. UI (clean bilingual EN/AR, Light/Dark) -> 3. Solution Completeness.
 
-- Zero Incremental Installs / Zero Post-Done Refactors: Release 1 packages, including the complete shadcn/ui primitive library, are installed in `Directory.Packages.props`, `src/Reviteer.Desktop.UI/package.json`, and `src/Reviteer.Desktop.UI/src/shared/ui/`. Do not add NuGet/npm libraries without explicit developer approval. After Gate 1 passes, do not reopen or refactor a completed slice unless business requirements or approved Figma designs change.
+- **Autonomous Execution (Fire-and-Forget):** `Owned Paths` guides where a feature primarily lives; it is not a hard lock. Agents are pre-approved to create or modify files anywhere in the repo, including `src/Reviteer.Contracts/`, host/UI shell wiring, and tests, and to install needed NuGet/npm packages with MIT, Apache-2.0, BSD-3, or Boost licenses to finish a story cleanly. After changing contracts, run `dotnet run --project tools/Reviteer.ContractGen`.
+- **Keep Only Hard Guardrails:** Enforce non-blocking async UI (NFR-01), security (SEC-01–SEC-05), permissive licensing (never GPL/LGPL or bundle ODA), Gate 1 (`scripts/hygiene-changed.ps1`), and isolated Git worktrees for parallel agents.
+- **Pause Only for True External Blockers:** Ask the developer only when genuinely external assets or inputs are missing, such as an unprovided Figma link or external credentials; never pause for routine architecture, contract, file-path, or package decisions.
 - Zero UI-Thread Locking (NFR-01): Never run synchronous I/O, CAD parsing, geometry math, OCR, or heavy buffer builds on the Photino UI loop or React main thread. Use async/await, `Channel<T>`, `CancellationToken`, and Web Workers with transferable `Float32Array` buffers.
 - Security (SEC-01–SEC-05): Never embed secrets or API keys. Restrict Windows Named Pipe ACLs to the current user SID; enforce strict WebView2 CSP; canonicalize and allowlist paths crossing JS/C#; use Windows DPAPI for local tokens. Configure `ProcessStartInfo` with `UseShellExecute = false`, `ArgumentList`, and hard timeouts.
 - Licensing Hygiene: Only MIT, Apache-2.0, BSD-3 and Boost licenses. Never bundle ODA File Converter or link GPL/LGPL binaries.
@@ -20,7 +22,7 @@ Every GitHub story and `AGENT_QUEUE.md` entry lists exact `Requirements:` (FR-xx
 
 - Backend slices are self-contained in `Features/<SliceName>/`, owning request/response, handler, validator, tests, and `Add<SliceName>()` DI registration.
 - Frontend slices live in `src/Reviteer.Desktop.UI/src/features/<slice-name>/`, owning `api/` TanStack Query hooks, an isolated `store/` Zustand store, `components/`, `workers/`, and tests.
-- Strict File Ownership: `Owned Paths` prevents concurrent merge conflicts, not end-to-end integration. Check `Owned Paths` and `Do NOT Run Concurrently With` in `AGENT_QUEUE.md` / the issue first. Minimal DI/slice registration and surgical integration hooks or decorators into already-closed prerequisites in the same assembly are pre-approved when no locked story is running. Stop and ask only before modifying `src/Reviteer.Contracts/` (unless owned) or refactoring unrelated slices.
+- Use `Owned Paths` as a guide, coordinate overlapping work, and use isolated Git worktrees when agents run in parallel; repo-wide changes needed to complete the story are pre-approved.
 - Contract-First: Change DTOs only in `src/Reviteer.Contracts/`, then run `dotnet run --project tools/Reviteer.ContractGen`. Never hand-edit `generated.ts`.
 
 # Frontend State, Caching, `shadcn/ui` Accessibility, Theming & Stitch -> Figma Design Gate
@@ -51,7 +53,7 @@ Use modular SOLID code, a soft ~350-line file cap, composition over inheritance,
 # Story Workflow & Dual Verification Gates
 
 - Start: Check `AGENT_QUEUE.md`, verify no active concurrent conflict, check the Figma Dev MCP link for `area:ui`, inspect `gh issue view <num>`, grep only listed FR/NFR/SEC lines, and work on `story/<num>-<slug>` (or a clean commit on `main` when solo).
-- **Batched Questions Only:** Never stop for one question at a time. Complete full initial investigation, batch all genuine blockers into one numbered list, and include a clearly marked **Recommended Answer (Default)** for every question.
+- **Batched Questions Only:** Complete the initial investigation and batch genuine external blockers into one numbered list, with a clearly marked **Recommended Answer (Default)** when applicable.
 - Gate 1: Before closing every story run `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1`; changed-file hygiene and targeted tests must pass 100%.
 - Close: Commit and push; close the GitHub issue with the Gate 1 summary; immediately run `powershell -ExecutionPolicy Bypass -File scripts/sync-github-state.ps1` to regenerate `AGENT_QUEUE.md` and update pinned MASTER #1; commit the updated queue.
 - Gate 2: When all stories in a Sprint Epic are closed, run `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1` for a full clean build, hygiene scan, xunit.v3 and Vitest suites. Close the Sprint Epic and Milestone only after it passes, then run `scripts/sync-github-state.ps1`.
