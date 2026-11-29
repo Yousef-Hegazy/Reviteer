@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 18:36:42 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 6 | Figma Gate: 2 | Blocked: 5 | Done: 25/38
+Updated UTC: 2026-11-29 18:44:33 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 5 | Done: 26/38
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -39,16 +39,16 @@ Updated UTC: 2026-11-29 18:36:42 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | DONE | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
 | [#44](https://github.com/Yousef-Hegazy/Reviteer/issues/44) | S2-06: Desktop Host Interactive IPC Wiring (Browse, Profiles, Validate, Preview) & Dev Revit .addin Script | DONE | Codex · Med | FR-01, FR-08, FR-11, FR-12, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/, scripts/register-revit-dev.ps1 |
 
-## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (2/6 Done)
+## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (3/6 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#29](https://github.com/Yousef-Hegazy/Reviteer/issues/29) | S3-01 / Multi-Floor Stacking, Basepoint Alignment, Shafts, Roofs & Najdi Parapet Solver | DONE | Codex · Med | FR-06, FR-09, NFR-02 | None | Reviteer.GeometryEngine/Features/MultiStoryStacking/ |
 | [#30](https://github.com/Yousef-Hegazy/Reviteer/issues/30) | S3-02 / 3-Tier Height Resolution Cascade (Elevation/Schedule Extract -> Profile Defaults -> Level Binding) | DONE | Codex · Med | FR-07, NFR-07 | #31 | Reviteer.Enrichment/Features/HeightCascade/ |
 | [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | READY | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
-| [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | READY | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
+| [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | DONE | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
 | [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
-| [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | BLOCKED (#31, #32) | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
+| [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | BLOCKED (#31) | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
 
 ## Sprint 4: Automated Documentation & Sheet Packaging — Epic [#6](https://github.com/Yousef-Hegazy/Reviteer/issues/6) (0/5 Done)
 
@@ -66,7 +66,7 @@ Updated UTC: 2026-11-29 18:36:42 | Active: Sprint 3: Multi-Story, KSA Standards 
 | --- | --- | --- | --- | --- | --- | --- |
 | [#39](https://github.com/Yousef-Hegazy/Reviteer/issues/39) | S5-01 / Revit Process Watchdog, Heartbeat Crash Recovery & Anonymized Diagnostic Zip Exporter | READY | Codex · Med | NFR-07, SEC-02 | None | Reviteer.Desktop/Features/ProcessWatchdog/ |
 | [#40](https://github.com/Yousef-Hegazy/Reviteer/issues/40) | S5-02 / Zero-Admin Per-User Installer (Inno Setup) with Revit 2025-2027 .NET 8/.NET 10 Auto-Detection | READY | Codex · Med | NFR-04, NFR-05, NFR-06 | None | installer/ |
-| [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | BLOCKED (#32, #39) | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
+| [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | BLOCKED (#39) | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
 | [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | BLOCKED (#37, #38, #40, #41) | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
 
 Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`
