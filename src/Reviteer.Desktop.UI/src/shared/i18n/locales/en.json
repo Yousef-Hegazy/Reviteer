@@ -63,10 +63,10 @@
     "cancel": "Cancel",
     "elapsed": "{{time}} elapsed",
     "stages": {
-      "Ingestion": "CAD Ingestion & Unit Normalization",
-      "Geometry": "Semantic Wall & Opening Detection",
+      "Ingestion": "Reading CAD & Units",
+      "Geometry": "Detecting Walls & Openings",
       "Enrichment": "Layer Auto-Mapping",
-      "RevitBridge": "Streaming to Revit IPC"
+      "RevitBridge": "Sending Model to Revit"
     },
     "rulesReadonlyHint": "Read-only profile preview. Full rule editing arrives in Standards Manager.",
     "defaultsHeading": "Key Defaults",
@@ -147,9 +147,9 @@
       "fix": "Suggested Fix"
     },
     "tiers": {
-      "tier1": "Tier 1: Remap",
-      "tier2": "Tier 2: Tolerance",
-      "tier3": "Tier 3: Wall Type"
+      "tier1": "Map Layer",
+      "tier2": "Cleanup & Tolerances",
+      "tier3": "Wall Thicknesses"
     },
     "tier1": {
       "category": "Revit Category",
@@ -178,7 +178,19 @@
       "profileName": "Firm Profile",
       "duplicateAndSave": "Duplicate & Save to Profile",
       "savedMessage": "Saved {{detail}} to profile."
-    }
+    },
+    "layerElements": "{{count}} elements",
+    "suggestIgnore": "Ignore (non-building)",
+    "suggestMap": "Map to {{category}}",
+    "suggestReview": "Review layer",
+    "mapLayer": "Map Layer",
+    "openLayerMapper": "Open Layer Mapper",
+    "reviewLayers": "{{count}} unmapped layers — Review & Map",
+    "ignore": "Ignore",
+    "ignoreNonBuilding": "Ignore Non-Building Layers",
+    "acceptSuggestedMappings": "Accept Suggested Mappings",
+    "previous": "Previous",
+    "next": "Next"
   },
   "settings": {
     "title": "Application Settings",
@@ -244,5 +256,16 @@
         "exceptionsDetail": "Amber deviation drawer · 3-tier remap · Bilingual"
       }
     }
+  },
+  "revit": {
+    "connected": "Revit 2027 Connected",
+    "notOpen": "Revit 2027 Not Open",
+    "guideTitle": "Revit 2027 isn’t connected yet",
+    "step1": "Open Autodesk Revit 2027 on this PC.",
+    "step2": "If Revit asks about the Reviteer add-in on startup, click Always Load.",
+    "step3": "Keep Revit open and click Retry Export below.",
+    "retry": "Check Connection / Retry",
+    "troubleshooting": "First-time setup / Troubleshooting",
+    "noMapped": "No layers are mapped to Revit elements yet — open Exceptions to map your walls/doors first"
   }
 }

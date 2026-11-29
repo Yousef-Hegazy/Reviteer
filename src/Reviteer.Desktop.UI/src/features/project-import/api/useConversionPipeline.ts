@@ -7,6 +7,7 @@ import {
   startConversionJob,
   validateConversionInputs,
 } from '@/features/project-import/api/projectImportIpc';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { ConversionStartRequest } from '@/features/project-import/types';
 import { queryKeys } from '@/shared/query/queryClient';
@@ -75,6 +76,7 @@ export function useCancelConversionMutation() {
 }
 
 export function useConversionPollQuery() {
+  const queryClient = useQueryClient();
   const jobId = useProjectImportStore((s) => s.jobId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const applyPollSnapshot = useProjectImportStore((s) => s.applyPollSnapshot);
@@ -100,6 +102,11 @@ export function useConversionPollQuery() {
       }
       const snapshot = await pollConversionJob(jobId);
       applyPollSnapshot(snapshot);
+      if (snapshot.status === 'failed' && snapshot.error === 'NO_MAPPED_ELEMENTS') {
+        void queryClient.invalidateQueries({ queryKey: ['preflight', 'diagnostics'] });
+        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
+        usePreflightStore.getState().setDrawerOpen(true);
+      }
       return snapshot;
     },
   });

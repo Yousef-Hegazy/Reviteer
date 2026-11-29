@@ -1,0 +1,20 @@
+namespace Reviteer.Enrichment.Features.DeterministicMapping;
+
+/// <summary>Conservative suggestions only; a suggestion never changes a firm's mapping.</summary>
+public static class LayerSuggestions
+{
+    public static string Classify(string layer)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(layer);
+        var name = layer.ToUpperInvariant();
+        static bool Has(string text, params string[] words) => words.Any(text.Contains);
+        if (name is "0" or "DEFPOINTS" || Has(name, "CHAIR", "DESK", "FURN", "CPU", "EQUIP", "EMPL", "CABIN", "CASE", "PLMB", "TEXT", "ANNO", "DIM", "TRIM")) return "Ignore";
+        if (Has(name, "WALL", "CORE", "FURR", "PART", "SHEL")) return "Walls";
+        if (name.Contains("DOOR") && !name.Contains("3D")) return "Doors";
+        if (Has(name, "WIND", "GLAZ", "SILL", "MULL")) return "Windows";
+        if (Has(name, "COLM", "COL", "STRU")) return "Columns";
+        if (Has(name, "STAIR", "STEP")) return "Stairs";
+        if (Has(name, "GRID", "AXIS")) return "Grids";
+        return "Review";
+    }
+}

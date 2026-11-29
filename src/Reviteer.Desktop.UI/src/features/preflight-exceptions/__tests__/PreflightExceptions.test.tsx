@@ -5,6 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
+import { buildFallbackPreflightSnapshot, PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
@@ -20,8 +21,14 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   };
 }
 
-function renderPreflight(locale: 'en' | 'ar' = 'en') {
+function renderPreflight(locale: 'en' | 'ar' = 'en', includeFurniture = false) {
   const client = createQueryClient();
+  if (includeFurniture) {
+    const snapshot = buildFallbackPreflightSnapshot();
+    snapshot.items.push({...snapshot.items[0], id: 'furniture', elementId: 'chair', cadLayer: 'A-FURN', suggestedCategory: 'Ignore'});
+    snapshot.amberCount++;
+    client.setQueryData(PREFLIGHT_QUERY_KEY, snapshot);
+  }
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   return render(
     <DirectionProvider dir={dir}>
@@ -56,25 +63,27 @@ describe('PreflightExceptions', () => {
     fireEvent.click(trigger);
 
     expect(await screen.findByText('Pre-Flight Exceptions')).toBeInTheDocument();
-    expect(screen.getByText('w5')).toBeInTheDocument();
-    expect(screen.getByText('column-1')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: /A-WALL-TEMP.*2 elements/})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: /^S-COLS-MISC/})).toBeInTheDocument();
+    expect(screen.queryByText('w5')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Ambiguous \(1\)/i }));
-    expect(screen.getByText('column-1')).toBeInTheDocument();
-    expect(screen.queryByText('w5')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: /^S-COLS-MISC/})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /A-WALL-TEMP/})).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /All \(5\)/i }));
     fireEvent.change(screen.getByPlaceholderText('Search layer or element ID...'), {
       target: { value: 'A-PARAPET' },
     });
-    expect(screen.getByText('w4')).toBeInTheDocument();
-    expect(screen.queryByText('column-1')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: /^A-PARAPET/})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /^S-COLS-MISC/})).not.toBeInTheDocument();
   });
 
   it('syncs row selection with viewport store and applies/resets Tier 1 overrides', async () => {
     usePreflightStore.setState({ drawerOpen: true });
     renderPreflight('en');
 
+    fireEvent.click(await screen.findByRole('button', {name: /A-WALL-TEMP.*2 elements/}));
     const rowCell = await screen.findByText('w5');
     fireEvent.click(rowCell);
     expect(useViewportStore.getState().selected).toBe('w5');
@@ -110,6 +119,31 @@ describe('PreflightExceptions', () => {
       expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
     });
     expect(screen.getByText(/Saved Reviteer_Wall_/i)).toBeInTheDocument();
+  });
+
+  it('bulk ignores suggested non-building layers', async () => {
+    usePreflightStore.setState({drawerOpen: true});
+    renderPreflight('en', true);
+    expect(await screen.findByRole('button', {name: /^A-FURN/})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'Ignore Non-Building Layers'}));
+    await waitFor(() => expect(screen.queryByRole('button', {name: /^A-FURN/})).not.toBeInTheDocument());
+  });
+
+  it('bulk accepts suggested building-layer mappings with scrollable list and close button', async () => {
+    usePreflightStore.setState({ drawerOpen: true });
+    renderPreflight('en', true);
+
+    const scrollList = await screen.findByTestId('exceptions-scroll-list');
+    expect(scrollList.className).toContain('overflow-y-auto');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept Suggested Mappings' }));
+
+    await waitFor(() => expect(screen.getByText('11 Ready')).toBeInTheDocument());
+    expect(screen.getByText('0 Exceptions')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^A-FURN/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('renders Arabic RTL layout with left-anchored Sheet and logical classes', async () => {

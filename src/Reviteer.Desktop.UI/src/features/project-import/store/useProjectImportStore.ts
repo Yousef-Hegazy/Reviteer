@@ -102,6 +102,7 @@ export interface ProjectImportState {
   markCancelled: () => void;
   failJobStart: (message: string) => void;
   tickElapsed: (nowMs: number) => void;
+  clearUnmappedWarnings: (layers: readonly string[]) => void;
   resetProgress: () => void;
 }
 
@@ -295,6 +296,16 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         ? state
         : { elapsedMs: Math.max(0, nowMs - state.startedAtMs) },
     ),
+
+  clearUnmappedWarnings: (layers) =>
+    set((state) => {
+      const resolved = new Set(layers.map((layer) => `unmapped layer: ${layer.trim().toLowerCase()}`));
+      const warnings = state.warnings.filter((warning) => !resolved.has(warning.trim().toLowerCase()));
+      return {
+        warnings,
+        error: state.error === 'NO_MAPPED_ELEMENTS' ? null : state.error,
+      };
+    }),
 
   resetProgress: () =>
     set({

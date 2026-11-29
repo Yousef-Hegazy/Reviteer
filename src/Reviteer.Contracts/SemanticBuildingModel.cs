@@ -28,6 +28,7 @@ public sealed record WallElement(string Id, string LevelId, Point2 Start, Point2
     public string? SourceTypeName { get; init; }
     public string? TopLevelId { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
+    public string? SourceLayer { get; init; }
 }
 public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, Point2 Position, double WidthMm, double HeightMm, double SillHeightMm = 0, OpeningUsage Usage = OpeningUsage.Standard)
 {
@@ -44,6 +45,7 @@ public sealed record ColumnElement(string Id, string LevelId, Point2 Position, C
     public string? FamilyName { get; init; }
     public string? TopLevelId { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
+    public string? SourceLayer { get; init; }
 }
 public sealed record BeamElement(string Id, string LevelId, Point3 Start, Point3 End, double WidthMm, double DepthMm);
 public sealed record StairElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double WidthMm, double RiserHeightMm, double TreadDepthMm, int RiserCount);

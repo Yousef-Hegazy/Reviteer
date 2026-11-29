@@ -25,16 +25,16 @@ export function FirmProfileSection() {
   const isBusy = jobStatus === 'running' || jobStatus === 'validating';
 
   return (
-    <section className="space-y-2" aria-label={t('projectImport.profileLabel')}>
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor="firm-profile-select" className="text-xs font-medium text-muted-foreground">
+    <section className="min-w-0 space-y-2" aria-label={t('projectImport.profileLabel')}>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <Label htmlFor="firm-profile-select" className="min-w-0 truncate text-xs font-medium text-muted-foreground">
           {t('projectImport.profileLabel')}
         </Label>
         <Button
           type="button"
           variant="link"
           size="xs"
-          className="h-auto p-0 font-mono"
+          className="h-auto shrink-0 p-0 font-mono"
           disabled={!selected}
           onClick={() => setRulesSheetOpen(true)}
         >
@@ -64,7 +64,7 @@ export function FirmProfileSection() {
       )}
 
       {selected && (
-        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal">
             {t('projectImport.unitsLabel', { units: selected.units })}
           </Badge>

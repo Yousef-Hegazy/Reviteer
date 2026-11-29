@@ -31,6 +31,18 @@ public sealed class ConversionJobs(IServiceProvider services)
     {
         try { job.Outcome = await services.GetRequiredService<ConversionPipelineFacade>().ConvertAsync(request, new InlineProgress(job.Progress), job.Cancellation.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) { job.Cancelled = true; }
+        catch (TimeoutException ex) when (ex.Message.Contains("connecting to RevitBridge pipe", StringComparison.Ordinal)) { job.Error = "REVIT_NOT_CONNECTED"; }
+        catch (InvalidOperationException ex) when (ex.Message == "NO_MAPPED_ELEMENTS")
+        {
+            job.Error = "NO_MAPPED_ELEMENTS";
+            var session = services.GetService<PreviewSession>();
+            if (session is not null)
+            {
+                try { await session.ValidateAsync(request, job.Cancellation.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { job.Cancelled = true; }
+                catch { /* Preserve NO_MAPPED_ELEMENTS if preview refresh fails. */ }
+            }
+        }
         catch (Exception ex) { job.Error = ex.Message; }
     }
 
@@ -119,6 +131,8 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<IIpcRequestHandler, GetConversionPreviewHandler>();
         services.AddSingleton<IIpcRequestHandler, PreflightDiagnosticsHandler>();
         services.AddSingleton<IIpcRequestHandler, Tier1Handler>();
+        services.AddSingleton<IIpcRequestHandler, ApplyOverridesHandler>();
+        services.AddSingleton<IIpcRequestHandler, IgnoreLayersHandler>();
         services.AddSingleton<IIpcRequestHandler, Tier2Handler>();
         services.AddSingleton<IIpcRequestHandler, Tier3Handler>();
         services.AddSingleton<IIpcRequestHandler, ResetOverridesHandler>();

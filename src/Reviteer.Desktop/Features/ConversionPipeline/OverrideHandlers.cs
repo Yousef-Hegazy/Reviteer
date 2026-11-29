@@ -20,7 +20,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
             var suggestion = d.SuggestedRemappings.Count > 0 ? d.SuggestedRemappings[0] : null;
             return new { id = $"{d.ElementId}-{index}", elementId = d.ElementId, cadLayer = entity?.Layer ?? "", severity = d.Severity == PreflightSeverity.Green ? "green" : "amber", reasonCode = d.ReasonCode, suggestedCategory = suggestion?.Category ?? "", suggestedFamily = suggestion?.Family ?? "", levelName = preview.SemanticModel.Levels.Count > 0 ? preview.SemanticModel.Levels[0].Name : "Level 1", defaultHeightMm = 3000, defaultSillMm = 0 };
         }).ToArray();
-        return Task.FromResult(new IpcResponseEnvelope(request.Id, true, JsonSerializer.Serialize(new { readyCount = items.Count(x => x.severity == "green"), amberCount = items.Count(x => x.severity == "amber"), redCount = 0, items }, Options)));
+        return Task.FromResult(new IpcResponseEnvelope(request.Id, true, JsonSerializer.Serialize(new { readyCount = items.Count(x => x.severity == "green"), amberCount = items.Count(x => x.severity == "amber" && x.suggestedCategory != "Ignore"), redCount = 0, items }, Options)));
     }
 }
 
@@ -51,6 +51,45 @@ public sealed class Tier1Handler(PreviewSession session, OverrideStore store) : 
         return Store.SetTier1Async(request, value, token);
     }
 }
+public sealed class ApplyOverridesHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "preflight.applyOverrides";
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var overrides = JsonSerializer.Deserialize<Tier1Override[]>(request.PayloadJson ?? "null", Options) ?? throw new JsonException("Overrides are required.");
+        if (overrides.Length == 0) return new(request.Id, true, "true");
+        var preview = session.Current ?? throw new InvalidOperationException("Validate a conversion first.");
+        var active = session.ActiveRequest;
+        foreach (var value in overrides)
+        {
+            if (!preview.RawCadGraph.Entities.Any(e => e.Id == value.ElementId && string.Equals(e.Layer, value.CadLayer, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("Override element and layer do not match the preview.");
+            if (!preview.SemanticModel.Levels.Any(level => string.Equals(level.Name, value.LevelName, StringComparison.OrdinalIgnoreCase)) || !string.Equals(preview.SemanticModel.Levels[0].Name, value.LevelName, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The override must use the current floor level.");
+            await store.SetTier1Async(active, value, cancellationToken).ConfigureAwait(false);
+        }
+        await session.ValidateAsync(active, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, "true");
+    }
+}
+public sealed class IgnoreLayersHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+{
+    public string Method => "preflight.ignoreLayers";
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var layers = JsonSerializer.Deserialize<string[]>(request.PayloadJson ?? "null") ?? throw new JsonException("Layers are required.");
+        if (layers.Length == 0) return new(request.Id, true, "true");
+        var preview = session.Current ?? throw new InvalidOperationException("Validate a conversion first.");
+        var selected = new HashSet<string>(layers, StringComparer.OrdinalIgnoreCase);
+        var entities = preview.RawCadGraph.Entities.Where(e => selected.Contains(e.Layer)).GroupBy(e => e.Layer, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToArray();
+        if (entities.Length != selected.Count) throw new ArgumentException("Unknown layer.");
+        var level = preview.SemanticModel.Levels.First().Name;
+        foreach (var entity in entities)
+            await store.SetTier1Async(session.ActiveRequest, new(entity.Id, entity.Layer, true, "Ignore", "Ignore", level, 3000, 0), cancellationToken).ConfigureAwait(false);
+        await session.ValidateAsync(session.ActiveRequest, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, "true");
+    }
+}
+
 public sealed class Tier2Handler(PreviewSession session, OverrideStore store) : OverrideHandler<Tier2Override>(session, store)
 {
     public override string Method => "preflight.updateTolerances";

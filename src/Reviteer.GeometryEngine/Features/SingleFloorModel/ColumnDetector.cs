@@ -15,7 +15,7 @@ internal static class ColumnDetector
             if (footprint.Center is not null && footprint.RadiusMm is > 0 and var radius && double.IsFinite(radius))
             {
                 BoundaryPolygonizer.Validate(footprint.Center);
-                columns.Add(new("", levelId, footprint.Center, ColumnShape.Circular, 2 * radius, 2 * radius, height));
+                columns.Add(new("", levelId, footprint.Center, ColumnShape.Circular, 2 * radius, 2 * radius, height) { SourceLayer = footprint.SourceLayer });
                 continue;
             }
             var points = footprint.Boundary.ToArray();
@@ -33,7 +33,8 @@ internal static class ColumnDetector
             angle = (angle % 180 + 180) % 180;
             if (Math.Abs(width - depth) <= 1e-6) angle %= 90;
             columns.Add(new("", levelId, new((points[0].X + points[2].X) / 2, (points[0].Y + points[2].Y) / 2),
-                ColumnShape.Rectangular, width, depth, height, angle));
+                ColumnShape.Rectangular, width, depth, height, angle)
+            { SourceLayer = footprint.SourceLayer });
         }
         return columns.Select(c => c with
         {

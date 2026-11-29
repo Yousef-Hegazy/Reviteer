@@ -1,6 +1,7 @@
 import { Moon, RefreshCw, Sun, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
+import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
 import { type LocaleCode, type ShellView, useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -20,6 +21,7 @@ export function HealthShell() {
   const setActiveView = useShellStore((s) => s.setActiveView);
 
   const { data, isFetching, isError, refetch } = usePingQuery();
+  const revit = useRevitStatus();
 
   const isDark =
     theme === 'dark' ||
@@ -136,6 +138,7 @@ export function HealthShell() {
           </PopoverContent>
         </Popover>
 
+        <Badge variant="outline">{revit.data?.connected ? t('revit.connected') : t('revit.notOpen')}</Badge>
         <div
           role="group"
           aria-label={t('app.language')}

@@ -56,8 +56,9 @@ describe('viewport preview', () => {
   it('builds transferable batches with selectable element ranges', () => {
     const {rawCadGraph: graph, semanticModel: model} = previewFixture;
     const output = buildGeometry({id: 'villa', entities: graph.entities, walls: model.walls, openings: model.openings, levels: model.levels, rooms: model.rooms, columns: model.columns, slabs: model.floorSlabs});
-    expect(output.walls.positions).toBeInstanceOf(Float32Array);
-    expect(output.walls.ranges.some(r => r.id === 'w1' && r.count > 0)).toBe(true);
+    expect(output.walls['A-WALL'].positions).toBeInstanceOf(Float32Array);
+    expect(output.walls['A-WALL'].ranges.some(r => r.id === 'w1' && r.count > 0)).toBe(true);
+    expect(output.columns['S-COLUMN'].ranges.some(r => r.id === 'column-1' && r.count > 0)).toBe(true);
     expect(output.cad['A-OPENING'].ranges.some(r => r.id === 'door-1')).toBe(true);
     expect(output.cad['XREF::xref'].positions.buffer).toBeInstanceOf(ArrayBuffer);
   });

@@ -1,22 +1,28 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  BUILDING_SUGGESTION_CATEGORIES,
+  useAcceptSuggestedMappingsMutation,
   usePreflightDiagnosticsQuery,
+  useIgnoreLayersMutation,
   useResetOverridesMutation,
 } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { Tier1RemapPanel } from '@/features/preflight-exceptions/components/Tier1RemapPanel';
 import { Tier2TolerancePanel } from '@/features/preflight-exceptions/components/Tier2TolerancePanel';
 import { Tier3WallTypePanel } from '@/features/preflight-exceptions/components/Tier3WallTypePanel';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
-import type { ExceptionFilter, PreflightReasonCode, TierTab } from '@/features/preflight-exceptions/types';
+import type {
+  ExceptionFilter,
+  PreflightExceptionItem,
+  TierTab,
+} from '@/features/preflight-exceptions/types';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
 import { Input } from '@/shared/ui/input';
-import { ScrollArea } from '@/shared/ui/scroll-area';
 import {
   Sheet,
   SheetContent,
@@ -25,14 +31,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/shared/ui/sheet';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/shared/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 
 const FILTER_OPTIONS: { key: ExceptionFilter; labelKey: string }[] = [
@@ -43,16 +41,10 @@ const FILTER_OPTIONS: { key: ExceptionFilter; labelKey: string }[] = [
   { key: 'DEVIATION', labelKey: 'preflight.filters.deviation' },
 ];
 
-const REASON_LABEL_KEY: Record<PreflightReasonCode, string> = {
-  READY: 'preflight.reasons.ready',
-  UNMAPPED_LAYER: 'preflight.reasons.unmapped',
-  FALLBACK_FAMILY: 'preflight.reasons.fallback',
-  AMBIGUOUS_MAPPING: 'preflight.reasons.ambiguous',
-  DEVIATION: 'preflight.reasons.deviation',
-};
-
 export function AmberExceptionDrawer() {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
   const locale = useShellStore((s) => s.locale);
   const drawerOpen = usePreflightStore((s) => s.drawerOpen);
   const setDrawerOpen = usePreflightStore((s) => s.setDrawerOpen);
@@ -68,8 +60,24 @@ export function AmberExceptionDrawer() {
 
   const { data } = usePreflightDiagnosticsQuery();
   const resetMutation = useResetOverridesMutation();
+  const ignoreMutation = useIgnoreLayersMutation();
+  const acceptSuggestionsMutation = useAcceptSuggestedMappingsMutation();
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
+
+  const suggestedBuildingItems = useMemo(() => {
+    const seen = new Set<string>();
+    const result: PreflightExceptionItem[] = [];
+    for (const item of items) {
+      if (item.severity === 'green') continue;
+      if (!BUILDING_SUGGESTION_CATEGORIES.has(item.suggestedCategory)) continue;
+      const key = item.cadLayer.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(item);
+    }
+    return result;
+  }, [items]);
 
   const countsByFilter = useMemo(() => {
     const counts: Record<ExceptionFilter, number> = {
@@ -102,6 +110,18 @@ export function AmberExceptionDrawer() {
     });
   }, [items, reasonFilter, searchQuery]);
 
+  const groups = useMemo(() => {
+    const grouped = new Map<string, typeof filteredItems>();
+    for (const item of filteredItems) {
+      if (item.severity === 'green') continue;
+      const key = item.cadLayer.toLowerCase();
+      const group = grouped.get(key) ?? [];
+      group.push(item);
+      grouped.set(key, group);
+    }
+    return Array.from(grouped.values());
+  }, [filteredItems]);
+
   const selectedItem = useMemo(
     () =>
       items.find((item) => item.elementId === selectedId) ??
@@ -121,12 +141,12 @@ export function AmberExceptionDrawer() {
   }, [items, selectedItem]);
 
   return (
-    <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+    <Sheet open={drawerOpen} onOpenChange={open => { setDrawerOpen(open); if (!open) { setExpanded(null); useViewportStore.getState().focusLayer(null); } }}>
       <SheetContent
         side={locale === 'ar' ? 'left' : 'right'}
-        className="flex w-full flex-col gap-0 p-0 text-start sm:max-w-md"
+        className="flex h-full w-full flex-col gap-0 overflow-hidden p-0 text-start sm:max-w-md"
       >
-        <SheetHeader className="border-b bg-muted p-4 text-start">
+        <SheetHeader className="shrink-0 border-b bg-muted p-4 pe-10 text-start">
           <SheetTitle className="text-base">{t('preflight.drawerTitle')}</SheetTitle>
           <SheetDescription className="text-xs">{t('preflight.drawerSubtitle')}</SheetDescription>
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -156,7 +176,40 @@ export function AmberExceptionDrawer() {
           </div>
         </SheetHeader>
 
-        <div className="flex flex-col gap-2 border-b bg-card px-4 py-2.5">
+        <div className="flex shrink-0 flex-col gap-2 border-b bg-card px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="default"
+              size="xs"
+              className="h-auto whitespace-normal py-1 text-start"
+              disabled={acceptSuggestionsMutation.isPending || suggestedBuildingItems.length === 0}
+              onClick={() => acceptSuggestionsMutation.mutate(suggestedBuildingItems)}
+            >
+              {t('preflight.acceptSuggestedMappings')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="h-auto whitespace-normal py-1 text-start"
+              disabled={
+                ignoreMutation.isPending ||
+                !items.some((item) => item.severity !== 'green' && item.suggestedCategory === 'Ignore')
+              }
+              onClick={() =>
+                ignoreMutation.mutate([
+                  ...new Set(
+                    items
+                      .filter((item) => item.severity !== 'green' && item.suggestedCategory === 'Ignore')
+                      .map((item) => item.cadLayer),
+                  ),
+                ])
+              }
+            >
+              {t('preflight.ignoreNonBuilding')}
+            </Button>
+          </div>
           <div className="relative">
             <Search
               className="pointer-events-none absolute top-1/2 start-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -195,60 +248,36 @@ export function AmberExceptionDrawer() {
           </div>
         </div>
 
-        <ScrollArea className="min-h-0 flex-1 px-4 py-2">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="text-start text-xs">{t('preflight.columns.element')}</TableHead>
-                <TableHead className="text-start text-xs">{t('preflight.columns.layer')}</TableHead>
-                <TableHead className="text-start text-xs">{t('preflight.columns.reason')}</TableHead>
-                <TableHead className="text-start text-xs">{t('preflight.columns.fix')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredItems.map((item) => {
-                const isSelected = selectedItem?.elementId === item.elementId;
-                return (
-                  <TableRow
-                    key={item.id}
-                    data-state={isSelected ? 'selected' : undefined}
-                    onClick={() => selectViewportElement(item.elementId)}
-                    className={cn(
-                      'cursor-pointer text-xs',
-                      isSelected && 'bg-accent text-accent-foreground hover:bg-accent',
-                    )}
-                  >
-                    <TableCell className="font-mono font-medium">{item.elementId}</TableCell>
-                    <TableCell className="font-mono">{item.cadLayer}</TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          'text-xs',
-                          item.severity === 'green'
-                            ? 'border-status-green-border bg-status-green-bg text-status-green'
-                            : 'border-status-amber-border bg-status-amber-bg text-status-amber',
-                        )}
-                      >
-                        {t(REASON_LABEL_KEY[item.reasonCode])}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="max-w-36 truncate">{item.suggestedFamily}</TableCell>
-                  </TableRow>
-                );
-              })}
-              {filteredItems.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={4} className="py-6 text-center text-xs text-muted-foreground">
-                    {t('preflight.emptyResults')}
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </ScrollArea>
+        <div
+          data-testid="exceptions-scroll-list"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-2"
+        >
+          <div className="min-w-0 space-y-2">
+            {groups.map((group) => {
+              const item = group[0];
+              const isExpanded = expanded === item.cadLayer;
+              return <div key={item.cadLayer} className="min-w-0 space-y-2 rounded-md border bg-card p-2 text-xs"
+                onMouseEnter={() => useViewportStore.getState().focusLayer(item.cadLayer)}
+                onMouseLeave={() => useViewportStore.getState().focusLayer(expanded)}>
+                <div className="flex items-center justify-between gap-2">
+                  <Button type="button" variant="ghost" size="xs" className="min-w-0 truncate" onClick={() => { setPage(0); setExpanded(isExpanded ? null : item.cadLayer); useViewportStore.getState().focusLayer(isExpanded ? null : item.cadLayer); }} aria-expanded={isExpanded}>
+                    <span className="truncate font-mono">{item.cadLayer}</span> · {t('preflight.layerElements', { count: new Set(group.map(x => x.elementId)).size })}
+                  </Button>
+                  <Badge variant="secondary" className="shrink-0">{t('preflight.filters.unmapped', {count: group.length})}</Badge>
+                </div>
+                <p className="text-muted-foreground">{item.suggestedCategory === 'Ignore' ? t('preflight.suggestIgnore') : item.suggestedCategory && item.suggestedCategory !== 'Review' ? t('preflight.suggestMap', {category: item.suggestedCategory}) : t('preflight.suggestReview')}</p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button type="button" size="xs" variant="outline" onClick={() => { selectViewportElement(item.elementId); setActiveTier('tier1'); useViewportStore.getState().focusLayer(item.cadLayer); }}>{t('preflight.mapLayer')}</Button>
+                  <Button type="button" size="xs" variant="ghost" disabled={ignoreMutation.isPending} onClick={() => ignoreMutation.mutate([item.cadLayer])}>{t('preflight.ignore')}</Button>
+                </div>
+                {isExpanded && <div className="space-y-1 border-t pt-2">{group.slice(page * 50, (page + 1) * 50).map(child => <Button key={child.id} type="button" size="xs" variant="ghost" className="w-full justify-start font-mono" onClick={() => selectViewportElement(child.elementId)}>{child.elementId}</Button>)}<div className="flex gap-2"><Button type="button" variant="ghost" size="xs" disabled={page === 0} onClick={() => setPage(page - 1)}>{t('preflight.previous')}</Button><Button type="button" variant="ghost" size="xs" disabled={(page + 1) * 50 >= group.length} onClick={() => setPage(page + 1)}>{t('preflight.next')}</Button></div></div>}
+              </div>;
+            })}
+            {groups.length === 0 && <p className="py-6 text-center text-xs text-muted-foreground">{t('preflight.emptyResults')}</p>}
+          </div>
+        </div>
 
-        <div className="border-t bg-muted px-4 py-3">
+        <div className="max-h-[45%] shrink-0 overflow-y-auto border-t bg-muted px-4 py-3">
           <Tabs value={activeTier} onValueChange={(v) => setActiveTier(v as TierTab)}>
             <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="tier1" className="text-xs">
@@ -273,7 +302,7 @@ export function AmberExceptionDrawer() {
           </Tabs>
         </div>
 
-        <SheetFooter className="flex-row items-center gap-2 border-t bg-muted p-4">
+        <SheetFooter className="shrink-0 flex-row items-center gap-2 border-t bg-muted p-4">
           <Button
             type="button"
             size="sm"

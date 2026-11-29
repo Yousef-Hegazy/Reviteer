@@ -7,7 +7,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
+import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
 import { useCancelConversionMutation } from '@/features/project-import/api/useConversionPipeline';
+import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { PipelineStageItem } from '@/features/project-import/types';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
@@ -54,7 +57,7 @@ function StageMarker({ state }: { state: PipelineStageItem['state'] }) {
   return <span className="size-4 shrink-0 rounded-full border border-border bg-card" />;
 }
 
-export function BuildProgressSection() {
+export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
   const { t } = useTranslation();
   const jobId = useProjectImportStore((s) => s.jobId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
@@ -65,6 +68,9 @@ export function BuildProgressSection() {
   const elapsedMs = useProjectImportStore((s) => s.elapsedMs);
 
   const cancelMutation = useCancelConversionMutation();
+  const revit = useRevitStatus();
+  const unmapped = warnings.filter(w => w.startsWith('Unmapped layer:'));
+  const otherWarnings = warnings.filter(w => !w.startsWith('Unmapped layer:'));
 
   if (jobStatus === 'idle') {
     return null;
@@ -79,7 +85,7 @@ export function BuildProgressSection() {
 
   return (
     <section
-      className="space-y-2.5 rounded-lg border border-border bg-muted p-3"
+      className="min-w-0 space-y-2.5 rounded-lg border border-border bg-muted p-3"
       aria-label={t('projectImport.progressTitle')}
     >
       <div className="flex items-center justify-between gap-2">
@@ -120,22 +126,42 @@ export function BuildProgressSection() {
       </ul>
 
       {warnings.length > 0 && (
-        <Alert className="border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
-          <AlertTriangle className="size-3.5" aria-hidden="true" />
-          <AlertDescription className="text-xs text-status-amber">
-            <ul className="space-y-1">
-              {warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
+        <Alert className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          <AlertDescription className="min-w-0 text-xs text-status-amber">
+            {otherWarnings.length > 0 && (
+              <ul className="w-full min-w-0 space-y-1">
+                {otherWarnings.map((warning) => (
+                  <li key={warning} className="whitespace-normal break-words">{warning}</li>
+                ))}
+              </ul>
+            )}
+            {unmapped.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="h-auto max-w-full whitespace-normal break-words py-1 text-start"
+                onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
+              >
+                {t('preflight.reviewLayers', { count: unmapped.length })}
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}
 
-      {error && (
-        <Alert variant="destructive" className="border-status-red-border bg-status-red-bg px-2.5 py-2">
-          <AlertCircle className="size-3.5" aria-hidden="true" />
-          <AlertDescription className="text-xs">{error}</AlertDescription>
+      {error === 'REVIT_NOT_CONNECTED' && <div className="min-w-0 space-y-2 rounded-md border bg-card p-3 text-xs">
+        <h4 className="font-semibold">{t('revit.guideTitle')}</h4>
+        <ol className="list-decimal space-y-1 ps-4"><li>{t('revit.step1')}</li><li>{t('revit.step2')}</li><li>{t('revit.step3')}</li></ol>
+        <Button type="button" size="xs" onClick={() => { void revit.refetch().then(result => { if (result.data?.connected) onRetry?.(); }); }}>{t('revit.retry')}</Button>
+        <details><summary>{t('revit.troubleshooting')}</summary><code className="break-all">scripts/register-revit-dev.ps1 -Register</code></details>
+      </div>}
+      {error === 'NO_MAPPED_ELEMENTS' && <NoMappedLayersAlert />}
+      {error && error !== 'REVIT_NOT_CONNECTED' && error !== 'NO_MAPPED_ELEMENTS' && (
+        <Alert variant="destructive" className="min-w-0 border-status-red-border bg-status-red-bg px-2.5 py-2">
+          <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+          <AlertDescription className="min-w-0 whitespace-normal break-words text-xs">{error}</AlertDescription>
         </Alert>
       )}
 

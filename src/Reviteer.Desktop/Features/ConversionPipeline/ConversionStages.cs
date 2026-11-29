@@ -73,7 +73,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var family = remap?.Family ?? (source.Entity is null ? null : mappings.First(m => m.Layer.Equals(source.Entity.Layer, StringComparison.OrdinalIgnoreCase)).Family);
             var rule = settings.Tier3.FirstOrDefault(x => string.Equals(x.SourceWallType, family, StringComparison.OrdinalIgnoreCase));
             return new WallElement(w.Id, level.Id, w.Start, w.End, rule?.ThicknessMm ?? w.ThicknessMm, remap?.HeightMm ?? storyHeight.HeightMm)
-            { TopLevelId = remap is null ? top.Id : null, HeightSource = remap is null ? storyHeight.SourceTier : HeightSourceTier.Extracted, TypeName = rule?.NewWallTypeName ?? remap?.Family, SourceTypeName = rule?.SourceWallType };
+            { TopLevelId = remap is null ? top.Id : null, HeightSource = remap is null ? storyHeight.SourceTier : HeightSourceTier.Extracted, TypeName = rule?.NewWallTypeName ?? remap?.Family, SourceTypeName = rule?.SourceWallType, SourceLayer = source.Entity?.Layer };
         }).ToArray();
         var openingElements = joined.Openings.Select(o =>
         {
@@ -126,13 +126,14 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             .ToArray();
         var mappingsByLayer = mappings.ToDictionary(m => m.Layer, StringComparer.OrdinalIgnoreCase);
         var heightByOpeningId = openingElements.ToDictionary(o => o.Id, o => o.HeightSource, StringComparer.Ordinal);
-        var preflightInputs = entities.Select(entity =>
+        var openingIndexById = openingSources.Select((entity, index) => (entity.Id, index)).GroupBy(x => x.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().index, StringComparer.Ordinal);
+        var preflightInputs = entities.Where(entity => Category(entity) != "Ignore").Select(entity =>
         {
             var mapping = mappingsByLayer[entity.Layer];
             var remap = Remap(entity);
             if (remap is not null) mapping = mapping with { Category = Category(entity), Family = remap.Family, IsUnmapped = false, UsesFallbackFamily = false };
-            var index = Array.IndexOf(openingSources, entity);
-            return new PreflightElement(entity, mapping, [new SuggestedRemapping(mapping.IsUnmapped ? "Walls" : mapping.Category switch { "WallsInterior" or "WallsExterior" or "WallsBoundary" => "Walls", "Slabs" => "Floors", _ => mapping.Category }, mapping.Family)], HeightSource: index >= 0 && heightByOpeningId.TryGetValue($"opening-{index + 1:D6}", out var source) ? source : null);
+            var found = openingIndexById.TryGetValue(entity.Id, out var index);
+            return new PreflightElement(entity, mapping, [new SuggestedRemapping(mapping.IsUnmapped ? LayerSuggestions.Classify(mapping.Layer) : mapping.Category switch { "WallsInterior" or "WallsExterior" or "WallsBoundary" => "Walls", "Slabs" => "Floors", _ => mapping.Category }, mapping.IsUnmapped ? "" : mapping.Family)], HeightSource: found && heightByOpeningId.TryGetValue($"opening-{index + 1:D6}", out var source) ? source : null);
         });
         var preflight = await new PreflightDiagnosticsEngine().DiagnoseAsync(preflightInputs, token).ConfigureAwait(false);
         return (model, warnings, preflight);
