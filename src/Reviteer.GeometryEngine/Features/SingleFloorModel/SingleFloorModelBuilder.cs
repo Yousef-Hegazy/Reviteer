@@ -4,7 +4,7 @@ using Reviteer.Contracts;
 namespace Reviteer.GeometryEngine.Features.SingleFloorModel;
 
 public sealed record BoundarySegment(Point2 Start, Point2 End);
-public sealed record ColumnFootprint(IReadOnlyList<Point2> Boundary, Point2? Center = null, double? RadiusMm = null);
+public sealed record ColumnFootprint(IReadOnlyList<Point2> Boundary, Point2? Center = null, double? RadiusMm = null, string? SourceLayer = null);
 public sealed record SingleFloorInput
 {
     public required BuildingLevel Level { get; init; }

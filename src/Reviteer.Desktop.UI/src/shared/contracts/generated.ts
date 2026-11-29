@@ -91,6 +91,7 @@ export interface ColumnElement {
   readonly familyName?: string | null;
   readonly topLevelId?: string | null;
   readonly heightSource: HeightSourceTier;
+  readonly sourceLayer?: string | null;
 }
 
 export type ColumnShape = 'Rectangular' | 'Circular';
@@ -422,6 +423,7 @@ export interface WallElement {
   readonly sourceTypeName?: string | null;
   readonly topLevelId?: string | null;
   readonly heightSource: HeightSourceTier;
+  readonly sourceLayer?: string | null;
 }
 
 export type WallRole = 'Exterior' | 'Interior' | 'Parapet' | 'Boundary' | 'Curtain';

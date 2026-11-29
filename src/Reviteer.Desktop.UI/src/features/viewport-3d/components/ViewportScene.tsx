@@ -19,10 +19,9 @@ function HighlightOverlay({geometry, range, lines, color}: {geometry: THREE.Buff
   return lines ? <lineSegments geometry={overlay} renderOrder={2}><lineBasicMaterial color={color} depthTest={false}/></lineSegments> : <mesh geometry={overlay} renderOrder={2}><meshBasicMaterial color={color} depthTest={false} side={THREE.DoubleSide}/></mesh>;
 }
 
-function Batch({ batch, color, lines = false, preview }: {batch: GeometryBatch; color: string; lines?: boolean; preview: ViewportPreview}) {
+function Batch({ batch, color, lines = false, opacity = 1 }: {batch: GeometryBatch; color: string; lines?: boolean; opacity?: number}) {
   const selected = useViewportStore(s => s.selected);
   const hovered = useViewportStore(s => s.hovered);
-  const highlights = useViewportStore(s => s.highlights);
   const select = useViewportStore(s => s.select);
   const hover = useViewportStore(s => s.hover);
   const theme = useShellStore(s => s.theme);
@@ -41,20 +40,20 @@ function Batch({ batch, color, lines = false, preview }: {batch: GeometryBatch; 
     const offset = lines ? event.index ?? -1 : (event.faceIndex ?? -1) * 3;
     action(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null);
   };
-  const states = {...preview.diagnostics, ...highlights};
-  const marked = batch.ranges.filter(r => states[r.id] || r.id === selected || r.id === hovered);
-  const colorFor = (id: string) => token(id === selected || id === hovered ? '--viewport-selection' : states[id] === 'amber' ? '--viewport-exception' : states[id] === 'red' ? '--viewport-error' : '--viewport-success');
+  const marked = batch.ranges.filter(r => r.id === selected || r.id === hovered);
+  const colorFor = () => token('--viewport-selection');
   const handlers = { onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); const offset = lines ? e.index ?? -1 : (e.faceIndex ?? -1) * 3; select(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null); }, onPointerMove: (e: ThreeEvent<PointerEvent>) => handle(e, hover), onPointerOut: () => hover(null) };
   return <>
-    {lines ? <lineSegments geometry={geometry} {...handlers}><lineBasicMaterial color={color}/></lineSegments> : <mesh geometry={geometry} {...handlers}><meshBasicMaterial color={color} side={THREE.DoubleSide}/></mesh>}
-    {marked.map(range => <HighlightOverlay key={range.id} geometry={geometry} range={range} lines={lines} color={colorFor(range.id)}/>)}
+    {lines ? <lineSegments geometry={geometry} {...handlers}><lineBasicMaterial color={color} transparent={opacity < 1} opacity={opacity}/></lineSegments> : <mesh geometry={geometry} {...handlers}><meshBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide}/></mesh>}
+    {marked.map(range => <HighlightOverlay key={range.id} geometry={geometry} range={range} lines={lines} color={colorFor()}/>)}
   </>;
 }
 
-export function ViewportScene({data, preview}: {data: GeometryResponse; preview: ViewportPreview}) {
+export function ViewportScene({data}: {data: GeometryResponse; preview: ViewportPreview}) {
   const mode = useShellStore(s => s.cameraMode);
   const theme = useShellStore(s => s.theme);
   const hidden = useViewportStore(s => s.hiddenLayers);
+  const focusedLayer = useViewportStore(s => s.focusedLayer);
   const grid = useViewportStore(s => s.grid);
   const xref = useViewportStore(s => s.xref);
   const fitVersion = useViewportStore(s => s.fitVersion);
@@ -76,15 +75,30 @@ export function ViewportScene({data, preview}: {data: GeometryResponse; preview:
     controls.current?.update();
     invalidate();
   }, [camera, cx, cz, extent, fitVersion, invalidate, mode, size.width, size.height, zoom]);
-  useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, invalidate]);
+  useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, focusedLayer, invalidate]);
   const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const isHidden = (layer: string) => hidden.some(h => h.toLowerCase() === layer.toLowerCase());
+  const isFocused = (layer: string) => Boolean(focusedLayer && focusedLayer.toLowerCase() === layer.toLowerCase());
+  const layerStyle = (layer: string, baseToken: string) => ({
+    opacity: focusedLayer && !isFocused(layer) ? 0.18 : 1,
+    color: token(isFocused(layer) ? '--viewport-selection' : baseToken),
+  });
   return <>
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -20, cz]} onPointerMove={e => { useViewportStore.getState().setCoords(e.point.x, e.point.z, e.point.y); }}><planeGeometry args={[extent * 10, extent * 10]}/><meshBasicMaterial visible={false} side={THREE.DoubleSide}/></mesh>
     {mode === '2d' ? <OrthographicCamera makeDefault near={0.1} far={extent * 10}/> : <PerspectiveCamera makeDefault near={1} far={extent * 10} fov={45}/>}
     <OrbitControls ref={controls} makeDefault enableRotate={mode === '3d'} />
     {grid && <gridHelper args={[extent * 2, 20, token('--viewport-grid-major'), token('--viewport-grid-minor')]} position={[cx, -10, cz]}/>}
-    {Object.entries(data.cad).map(([layer, batch]) => !hidden.includes(layer.replace(/::xref$/, '')) && (!layer.endsWith('::xref') || xref) && <Batch key={layer} batch={batch} lines color={token(layer === 'A-OPENING' ? '--viewport-opening' : '--viewport-cad')} preview={preview}/>)}
-    {!hidden.includes('S-COLUMN') && <Batch batch={data.columns} color={token('--viewport-wall')} preview={preview}/>}
-    {!hidden.includes('A-WALL') && <Batch batch={data.walls} color={token('--viewport-wall')} preview={preview}/>}
+    {Object.entries(data.cad).map(([layer, batch]) => {
+      const baseLayer = layer.replace(/::xref$/, '');
+      return !isHidden(baseLayer) && (!layer.endsWith('::xref') || xref) && (
+        <Batch key={`cad:${layer}`} batch={batch} lines {...layerStyle(baseLayer, '--viewport-cad')}/>
+      );
+    })}
+    {Object.entries(data.columns).map(([layer, batch]) => !isHidden(layer) && (
+      <Batch key={`col:${layer}`} batch={batch} {...layerStyle(layer, '--viewport-wall')}/>
+    ))}
+    {Object.entries(data.walls).map(([layer, batch]) => !isHidden(layer) && (
+      <Batch key={`wall:${layer}`} batch={batch} {...layerStyle(layer, '--viewport-wall')}/>
+    ))}
   </>;
 }

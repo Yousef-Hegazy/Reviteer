@@ -21,7 +21,6 @@ export function ViewportCanvas() {
   const xref = useViewportStore(s => s.xref), toggleXref = useViewportStore(s => s.toggleXref);
   const zoom = useViewportStore(s => s.zoom), setZoom = useViewportStore(s => s.setZoom);
   const fit = useViewportStore(s => s.fit), selected = useViewportStore(s => s.selected);
-  const coords = useViewportStore(s => s.coords);
   useEffect(() => {
     if (!preview) return;
     const worker = new Worker(new URL('../workers/geometryWorker.ts', import.meta.url), {type: 'module'});
@@ -32,7 +31,7 @@ export function ViewportCanvas() {
   return <div className="relative h-full w-full flex-1 bg-viewport-bg">
     <div className="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2 text-xs">
       <span>{preview === previewFixture ? t('viewport.level') : (preview?.semanticModel.levels[0]?.name ?? t('viewport.level'))} · 1:50 · {t('viewport.units')}</span>
-      <span className="font-mono tabular-nums" dir="ltr">{t('viewport.coords')} X: {coords.x.toFixed(0)} Y: {coords.y.toFixed(0)} Z: {coords.z.toFixed(0)}</span>
+      <Coordinates />
       <span className="font-mono tabular-nums">{selected ? `${t('viewport.selection')}: ${selected}` : preview === previewFixture ? t('viewport.sample') : ''}</span>
       <PreflightStatusTrigger />
     </div>
@@ -51,4 +50,10 @@ export function ViewportCanvas() {
       <Button type="button" size="icon-sm" variant="ghost" aria-label={t('viewport.zoomIn')} onClick={() => setZoom(zoom + 25)}>+</Button>
     </div>
   </div>;
+}
+
+function Coordinates() {
+  const {t} = useTranslation();
+  const coords = useViewportStore(s => s.coords);
+  return <span className="font-mono tabular-nums" dir="ltr">{t('viewport.coords')} X: {coords.x.toFixed(0)} Y: {coords.y.toFixed(0)} Z: {coords.z.toFixed(0)}</span>;
 }

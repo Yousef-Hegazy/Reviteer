@@ -10,6 +10,20 @@ namespace Reviteer.Enrichment.Features.DeterministicMapping.Tests;
 
 public sealed class MappingTests
 {
+    [Theory]
+    [InlineData("E-B-FURR", "Walls")]
+    [InlineData("E-F-DOOR", "Doors")]
+    [InlineData("A-DOOR-TRIM", "Ignore")]
+    [InlineData("A-DOOR-3D", "Review")]
+    [InlineData("A-GLAZ", "Windows")]
+    [InlineData("S-COLM", "Columns")]
+    [InlineData("A-STEP", "Stairs")]
+    [InlineData("S-AXIS", "Grids")]
+    [InlineData("A-FURN", "Ignore")]
+    [InlineData("DEFPOINTS", "Ignore")]
+    [InlineData("unknown", "Review")]
+    public void SuggestsCategoriesWithoutMappingLayers(string layer, string expected) =>
+        Assert.Equal(expected, LayerSuggestions.Classify(layer));
     [Fact]
     public async Task LoaderSupportsExistingProfilesAndRejectsInvalidSchema()
     {

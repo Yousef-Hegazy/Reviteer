@@ -17,13 +17,13 @@ internal static class CadColumnFootprints
         foreach (var entity in graph.Entities)
         {
             token.ThrowIfCancellationRequested();
-            if (selected.Contains(entity.Layer)) Visit(entity, Transform.Identity, definitions, new HashSet<string>(StringComparer.OrdinalIgnoreCase), result, token);
+            if (selected.Contains(entity.Layer)) Visit(entity, Transform.Identity, definitions, new HashSet<string>(StringComparer.OrdinalIgnoreCase), result, entity.Layer, token);
         }
         return result;
     }
 
     private static void Visit(CadEntity entity, Transform transform, Dictionary<string, CadBlock> definitions,
-        HashSet<string> active, List<ColumnFootprint> output, CancellationToken token)
+        HashSet<string> active, List<ColumnFootprint> output, string sourceLayer, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (entity.Type.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
@@ -33,13 +33,13 @@ internal static class CadColumnFootprints
             if (!active.Add(block.Name)) throw new ArgumentException($"Cyclic column block reference: {block.Name}.");
             if (entity.Points.Count == 0) throw new ArgumentException("Column insert has no insertion point.");
             var insert = Transform.ForInsert(entity, block.BasePoint);
-            foreach (var child in block.Entities) Visit(child, transform.Compose(insert), definitions, active, output, token);
+            foreach (var child in block.Entities) Visit(child, transform.Compose(insert), definitions, active, output, sourceLayer, token);
             active.Remove(block.Name);
         }
         else if ((entity.Type.Equals("LWPOLYLINE", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE", StringComparison.OrdinalIgnoreCase)) && entity.IsClosed == true)
         {
             if (entity.VertexBulges?.Any(b => b != 0) == true) return;
-            output.Add(new(entity.Points.Select(transform.Apply).ToArray()));
+            output.Add(new(entity.Points.Select(transform.Apply).ToArray(), SourceLayer: sourceLayer));
         }
         else if (entity.Type.Equals("CIRCLE", StringComparison.OrdinalIgnoreCase) && entity.Points.Count > 0 && entity.RadiusMm is > 0 and var radius)
         {
@@ -48,7 +48,7 @@ internal static class CadColumnFootprints
             var dot = transform.A * transform.B + transform.C * transform.D;
             if (Math.Abs(sx - sy) > 1e-9 * Math.Max(sx, sy) || Math.Abs(dot) > 1e-9 * sx * sy)
                 throw new ArgumentException("Non-uniformly transformed column circles are ellipses and cannot be represented.");
-            output.Add(new([], transform.Apply(entity.Points[0]), radius * sx));
+            output.Add(new([], transform.Apply(entity.Points[0]), radius * sx, sourceLayer));
         }
     }
 

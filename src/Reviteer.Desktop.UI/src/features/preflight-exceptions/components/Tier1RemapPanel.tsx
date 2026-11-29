@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/shared/ui/select';
 
-const REVIT_CATEGORIES = ['Walls', 'Doors', 'Windows', 'Columns', 'Floors'] as const;
+const REVIT_CATEGORIES = ['Walls', 'Doors', 'Windows', 'Columns', 'Floors', 'Stairs', 'Grids'] as const;
 
 const FAMILIES_BY_CATEGORY: Record<string, string[]> = {
   Walls: [
@@ -27,6 +27,8 @@ const FAMILIES_BY_CATEGORY: Record<string, string[]> = {
   Windows: ['Fixed Window 1800x1400', 'Casement 1200x1200', 'Najdi Louvered 900x1200'],
   Columns: ['Concrete-Rectangular-Column 400x400', 'Concrete-Round-Column 350mm'],
   Floors: ['Generic 200mm', 'Wet Area Slab 180mm'],
+  Stairs: ['Assembled Stair', 'Monolithic Stair'],
+  Grids: ['Grid'],
 };
 
 interface Tier1RemapPanelProps {
@@ -46,7 +48,7 @@ export function Tier1RemapPanel({ item, layerMatchCount }: Tier1RemapPanelProps)
 
   useEffect(() => {
     if (!item) return;
-    setCategory(item.suggestedCategory);
+    setCategory(REVIT_CATEGORIES.includes(item.suggestedCategory as typeof REVIT_CATEGORIES[number]) ? item.suggestedCategory : 'Walls');
     setFamily(item.suggestedFamily);
     setLevelName(item.levelName);
     setHeightMm(String(item.defaultHeightMm));

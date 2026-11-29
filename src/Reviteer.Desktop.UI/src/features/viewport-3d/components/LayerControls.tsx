@@ -13,10 +13,18 @@ export function LayerControls() {
   const toggleGrid = useViewportStore(s => s.toggleGrid);
   const xref = useViewportStore(s => s.xref);
   const toggleXref = useViewportStore(s => s.toggleXref);
-  const names = Array.from(new Set([...(data?.rawCadGraph.layers.map(l => l.name) ?? []), 'A-OPENING', 'A-ROOM', 'S-COLUMN', 'A-SLAB']));
+  const names = Array.from(new Set([
+    ...(data?.rawCadGraph.layers.map(l => l.name) ?? []),
+    ...(data?.semanticModel.walls.map(w => w.sourceLayer).filter((x): x is string => Boolean(x)) ?? []),
+    ...(data?.semanticModel.columns.map(c => c.sourceLayer).filter((x): x is string => Boolean(x)) ?? []),
+    'A-OPENING',
+    'A-ROOM',
+    'S-COLUMN',
+    'A-SLAB',
+  ]));
   return <section className="space-y-3 p-3" aria-label={t('viewport.layers')}>
     <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">{t('viewport.layers')}</h2><Badge variant="secondary">{names.filter(n => !hidden.includes(n)).length} / {names.length}</Badge></div>
-    {names.map(name => <label key={name} className="flex items-center justify-between gap-3 rounded-md bg-muted p-2 text-sm"><span className="font-mono">{name}</span><Checkbox checked={!hidden.includes(name)} onCheckedChange={() => toggle(name)} aria-label={name}/></label>)}
+    {names.map(name => <label key={name} onMouseEnter={() => useViewportStore.getState().focusLayer(name)} onMouseLeave={() => useViewportStore.getState().focusLayer(null)} onFocus={() => useViewportStore.getState().focusLayer(name)} onBlur={() => useViewportStore.getState().focusLayer(null)} className="flex items-center justify-between gap-3 rounded-md bg-muted p-2 text-sm"><span className="font-mono">{name}</span><Checkbox checked={!hidden.includes(name)} onCheckedChange={() => toggle(name)} aria-label={name}/></label>)}
     <label className="flex items-center justify-between gap-3 p-2 text-sm">{t('viewport.grid')}<Checkbox checked={grid} onCheckedChange={toggleGrid}/></label>
     <label className="flex items-center justify-between gap-3 p-2 text-sm">{t('viewport.xref')}<Checkbox checked={xref} onCheckedChange={toggleXref}/></label>
   </section>;

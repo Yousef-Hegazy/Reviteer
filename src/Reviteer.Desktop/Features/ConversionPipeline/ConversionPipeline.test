@@ -16,6 +16,15 @@ namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
 public sealed class ConversionPipelineTests
 {
     [Fact]
+    public async Task RevitStatusReportsDisconnectedWhenPipeIsAbsent()
+    {
+        var options = new RevitIpcOptions { PipeName = "reviteer-test-" + Guid.NewGuid().ToString("N"), ConnectTimeout = TimeSpan.FromMilliseconds(100) };
+        var handler = new RevitStatusHandler(options, Microsoft.Extensions.Logging.Abstractions.NullLogger<RevitIpcClient>.Instance);
+        var result = await handler.HandleAsync(new IpcRequestEnvelope("status", "revit.status", null), TestContext.Current.CancellationToken);
+        Assert.True(result.Ok);
+        Assert.Contains("\"connected\":false", result.PayloadJson);
+    }
+    [Fact]
     public async Task StreamsOrderedStagesAndUsesGuardedPaths()
     {
         using var fixture = new Fixture();
@@ -95,6 +104,7 @@ public sealed class ConversionPipelineTests
         Assert.Equal(2800, wall.HeightMm);
         Assert.Equal(250, wall.ThicknessMm);
         Assert.Equal("Custom Wall", wall.TypeName);
+        Assert.Equal("wall", wall.SourceLayer);
         Assert.All(diagnostics, x => Assert.Equal(PreflightSeverity.Green, x.Severity));
     }
 
@@ -156,7 +166,7 @@ public sealed class ConversionPipelineTests
             return [new RawCadGraph()];
         }
         public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides overrides, CancellationToken token) =>
-            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel(), [], []));
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Walls = [new WallElement("wall", "level", new Point2(0, 0), new Point2(1000, 0), 200, 3000)] }, [], []));
         public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, ConversionOverrides settings, CancellationToken token)
         {
             Output = output;

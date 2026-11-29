@@ -9,12 +9,14 @@ import { useFirmProfilesQuery } from '@/features/project-import/api/useFirmProfi
 import { BuildProgressSection } from '@/features/project-import/components/BuildProgressSection';
 import { CadIntakeSection } from '@/features/project-import/components/CadIntakeSection';
 import { FirmProfileSection } from '@/features/project-import/components/FirmProfileSection';
+import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { usePreflightDiagnosticsQuery } from '@/features/preflight-exceptions/api/usePreflightExceptions';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import type { ConversionStartRequest, SidebarTab } from '@/features/project-import/types';
 import { LayerControls } from '@/features/viewport-3d/components/LayerControls';
 import { Button } from '@/shared/ui/button';
-import { ScrollArea } from '@/shared/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 
@@ -27,6 +29,7 @@ export function ProjectImportSidebar() {
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
   const outputPath = useProjectImportStore((s) => s.outputPath);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const error = useProjectImportStore((s) => s.error);
 
   const setActiveTab = useProjectImportStore((s) => s.setActiveTab);
   const toggleCollapsed = useProjectImportStore((s) => s.toggleCollapsed);
@@ -34,6 +37,7 @@ export function ProjectImportSidebar() {
   const { data: profiles = [] } = useFirmProfilesQuery();
   const validateMutation = useValidateConversionMutation();
   const startMutation = useStartConversionMutation();
+  const {data: diagnostics} = usePreflightDiagnosticsQuery();
   useConversionPollQuery();
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
@@ -54,6 +58,20 @@ export function ProjectImportSidebar() {
 
   const handleConvert = () => {
     const request = buildRequest();
+    if (
+      diagnostics &&
+      diagnostics.readyCount === 0 &&
+      (jobStatus === 'completed' || error === 'NO_MAPPED_ELEMENTS' || diagnostics.items.length > 0)
+    ) {
+      if (diagnostics.items.length === 0 && request) {
+        void validateMutation.mutateAsync(request).then(() => {
+          usePreflightStore.getState().setDrawerOpen(true);
+        });
+      } else {
+        usePreflightStore.getState().setDrawerOpen(true);
+      }
+      return;
+    }
     if (request) {
       startMutation.mutate(request);
     }
@@ -93,14 +111,14 @@ export function ProjectImportSidebar() {
   return (
     <aside
       aria-label={t('projectImport.sidebarLabel')}
-      className="flex h-full w-85 shrink-0 flex-col border-e border-border bg-card"
+      className="flex h-full min-h-0 w-[340px] shrink-0 flex-col overflow-x-hidden border-e border-border bg-card"
     >
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as SidebarTab)}
-        className="flex min-h-0 flex-1 flex-col gap-0"
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
       >
-        <div className="flex items-center gap-2 border-b border-border bg-muted px-2.5 py-2">
+        <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-muted px-2.5 py-2">
           <TabsList className="grid flex-1 grid-cols-3">
             <TabsTrigger value="import" className="text-xs">
               {t('projectImport.tabs.import')}
@@ -129,18 +147,18 @@ export function ProjectImportSidebar() {
           </Tooltip>
         </div>
 
-        <TabsContent value="layers" className="overflow-y-auto"><LayerControls /></TabsContent>
+        <TabsContent value="layers" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"><LayerControls /></TabsContent>
 
-        <TabsContent value="import" className="flex min-h-0 flex-1 flex-col">
-          <ScrollArea className="flex-1">
-            <div className="space-y-3 p-3">
+        <TabsContent value="import" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+            <div className="min-w-0 space-y-3 p-3">
               <CadIntakeSection />
               <FirmProfileSection />
 
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <Button
                   type="button"
-                  className="flex-1 text-xs"
+                  className="min-w-0 flex-1 text-xs"
                   disabled={!canExecute || startMutation.isPending}
                   onClick={handleConvert}
                 >
@@ -151,7 +169,7 @@ export function ProjectImportSidebar() {
                 <Button
                   type="button"
                   variant="outline"
-                  className="text-xs"
+                  className="shrink-0 text-xs"
                   disabled={!canExecute || validateMutation.isPending}
                   onClick={handleValidate}
                 >
@@ -160,9 +178,12 @@ export function ProjectImportSidebar() {
                 </Button>
               </div>
 
-              <BuildProgressSection />
+              {jobStatus === 'completed' && diagnostics?.readyCount === 0 && error !== 'NO_MAPPED_ELEMENTS' && (
+                <NoMappedLayersAlert />
+              )}
+              <BuildProgressSection onRetry={handleConvert} />
             </div>
-          </ScrollArea>
+          </div>
         </TabsContent>
       </Tabs>
 

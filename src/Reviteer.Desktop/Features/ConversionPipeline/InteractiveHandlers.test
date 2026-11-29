@@ -46,6 +46,7 @@ public sealed class InteractiveHandlersTests
         var tier2 = new Tier2Override("", true, true, true, true, 20, 450, 1);
         var tier3 = new Tier3Override("Wall", "Custom", 250, "Test");
         await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", tier1), token);
+        await new ApplyOverridesHandler(session, store).HandleAsync(Payload("preflight.applyOverrides", new[] { new Tier1Override("entity", "layer", true, "Stairs", "Assembled Stair", "Level 1", 3000, 0), tier1 }), token);
         await new Tier2Handler(session, store).HandleAsync(Payload("preflight.updateTolerances", tier2), token);
         await new Tier3Handler(session, store).HandleAsync(Payload("preflight.duplicateWallType", tier3), token);
         Assert.Equal(tier1, Assert.Single(stages.Settings.Tier1));
@@ -74,7 +75,7 @@ public sealed class InteractiveHandlersTests
         public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
         {
             Settings = settings;
-            return Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Levels = [new BuildingLevel("1", "Level 1", 0)] }, [], []));
+            return Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Levels = [new BuildingLevel("1", "Level 1", 0)], Walls = [new WallElement("wall", "1", new Point2(0, 0), new Point2(1000, 0), 200, 3000)] }, [], []));
         }
         public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) => Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0));
     }

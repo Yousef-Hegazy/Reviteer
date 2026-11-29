@@ -1,26 +1,49 @@
 import '@/shared/i18n/i18n';
+import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
+import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { createQueryClient } from '@/shared/query/queryClient';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
-function renderSidebar() {
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+function renderSidebar(withDrawer = false) {
   const client = createQueryClient();
   return render(
-    <QueryClientProvider client={client}>
-      <TooltipProvider>
-        <ProjectImportSidebar />
-      </TooltipProvider>
-    </QueryClientProvider>,
+    <DirectionProvider dir="ltr">
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <ProjectImportSidebar />
+          {withDrawer && (
+            <>
+              <PreflightStatusTrigger />
+              <AmberExceptionDrawer />
+            </>
+          )}
+        </TooltipProvider>
+      </QueryClientProvider>
+    </DirectionProvider>,
   );
 }
 
 describe('ProjectImportSidebar', () => {
   beforeEach(() => {
+    usePreflightStore.getState().resetAll();
+    usePreflightStore.setState({ drawerOpen: false, activeTier: 'tier1' });
     useProjectImportStore.setState({
       activeTab: 'import',
       isCollapsed: false,
@@ -101,5 +124,173 @@ describe('ProjectImportSidebar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(screen.getByTestId('cad-dropzone')).toBeInTheDocument();
+  });
+
+  it('explains how to connect Revit instead of showing the pipe error', () => {
+    useProjectImportStore.setState({jobStatus: 'failed', error: 'REVIT_NOT_CONNECTED'});
+    renderSidebar();
+    expect(screen.getByText('Revit 2027 isn’t connected yet')).toBeInTheDocument();
+    expect(screen.getByText('Open Autodesk Revit 2027 on this PC.')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Check Connection / Retry'})).toBeInTheDocument();
+    expect(screen.queryByText(/pipe/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps sidebar 340px wide with wrapping inline banner and opens right-hand drawer from all triggers', async () => {
+    let mapped = false;
+    const validateSpy = vi.fn(() => ({
+      valid: true,
+      warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP', 'Unmapped layer: S-COLM'],
+      errors: [],
+    }));
+    const startSpy = vi.fn(() => ({ id: 'job-unlocked' }));
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      if (method === 'conversion.validate') {
+        return validateSpy();
+      }
+      if (method === 'conversion.getPreview') {
+        return previewFixture;
+      }
+      if (method === 'preflight.getDiagnostics') {
+        return mapped
+          ? {
+              readyCount: 2,
+              amberCount: 0,
+              redCount: 0,
+              items: [
+                {
+                  id: 'w-1-0',
+                  elementId: 'w-1',
+                  cadLayer: 'A-WALL-TEMP',
+                  severity: 'green',
+                  reasonCode: 'READY',
+                  suggestedCategory: 'Walls',
+                  suggestedFamily: 'Basic Wall: Exterior 200mm',
+                  levelName: 'Level 01 Ground',
+                  defaultHeightMm: 3200,
+                  defaultSillMm: 0,
+                },
+                {
+                  id: 'c-1-1',
+                  elementId: 'c-1',
+                  cadLayer: 'S-COLM',
+                  severity: 'green',
+                  reasonCode: 'READY',
+                  suggestedCategory: 'Columns',
+                  suggestedFamily: 'Concrete-Rectangular-Column 400x400',
+                  levelName: 'Level 01 Ground',
+                  defaultHeightMm: 3200,
+                  defaultSillMm: 0,
+                },
+              ],
+            }
+          : {
+              readyCount: 0,
+              amberCount: 2,
+              redCount: 0,
+              items: [
+                {
+                  id: 'w-1-0',
+                  elementId: 'w-1',
+                  cadLayer: 'A-WALL-TEMP',
+                  severity: 'amber',
+                  reasonCode: 'UNMAPPED_LAYER',
+                  suggestedCategory: 'Walls',
+                  suggestedFamily: '',
+                  levelName: 'Level 01 Ground',
+                  defaultHeightMm: 3200,
+                  defaultSillMm: 0,
+                },
+                {
+                  id: 'c-1-1',
+                  elementId: 'c-1',
+                  cadLayer: 'S-COLM',
+                  severity: 'amber',
+                  reasonCode: 'UNMAPPED_LAYER',
+                  suggestedCategory: 'Columns',
+                  suggestedFamily: '',
+                  levelName: 'Level 01 Ground',
+                  defaultHeightMm: 3200,
+                  defaultSillMm: 0,
+                },
+              ],
+            };
+      }
+      if (method === 'preflight.applyOverrides') {
+        mapped = true;
+        return true;
+      }
+      if (method === 'conversion.start') {
+        return startSpy();
+      }
+      if (method === 'conversion.poll') {
+        return {
+          id: 'job-unlocked',
+          status: 'completed',
+          progress: [{ stage: 'Complete', percent: 100 }],
+          result: {
+            build: { succeeded: true, outputRvtPath: 'output/test.rvt', passes: [], warnings: [], errors: [], elapsedMs: 50 },
+            warnings: [],
+          },
+          error: null,
+        };
+      }
+      return true;
+    });
+
+    renderSidebar(true);
+
+    const sidebar = screen.getByLabelText('Project import');
+    expect(sidebar.className).toContain('w-[340px]');
+    expect(sidebar.className).toContain('shrink-0');
+    expect(sidebar.className).toContain('overflow-x-hidden');
+
+    fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+      dataTransfer: {
+        files: [new File(['dwg'], 'MultiLayer.dwg', { type: 'application/octet-stream' })],
+      },
+    });
+    expect(await screen.findByText('MultiLayer.dwg')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Validate/i }));
+
+    const noMappedText = await screen.findByText(/No layers are mapped to Revit elements yet/i);
+    expect(noMappedText.className).toContain('whitespace-normal');
+    expect(noMappedText.className).toContain('break-words');
+
+    const reviewBtn = screen.getByRole('button', { name: /2 unmapped layers — Review & Map/i });
+    const openMapperBtn = screen.getByRole('button', { name: 'Open Layer Mapper' });
+    expect(openMapperBtn).toBeInTheDocument();
+
+    // 1. Clicking Review & Map opens right-hand drawer
+    fireEvent.click(reviewBtn);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className).toContain('right-0');
+
+    // Close drawer and verify Convert & Build (when Ready === 0) also opens drawer instead of starting job
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(startSpy).not.toHaveBeenCalled();
+
+    // Close drawer and verify top-right Exceptions badge opens drawer
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /2 Exceptions/i }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    // Bulk-apply suggested mappings -> Ready > 0 and Convert & Build proceeds
+    fireEvent.click(screen.getByRole('button', { name: 'Accept Suggested Mappings' }));
+    await waitFor(() => expect(screen.getByText('2 Ready')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
   });
 });
