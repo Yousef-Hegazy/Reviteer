@@ -1,3 +1,4 @@
+using System.Text;
 using Reviteer.Contracts;
 
 namespace Reviteer.RevitBridge.Features.ModelBuilder;
@@ -26,9 +27,62 @@ public static class ElementNameResolver
 {
     public const double DefaultElevationToleranceFeet = 0.001;
 
+    private static readonly char[] ForbiddenCharacters =
+        ['\\', ':', '{', '}', '[', ']', '|', ';', '<', '>', '?', '`', '~'];
+
     /// <summary>
-    /// Returns a guaranteed-unique name against <paramref name="existingNames"/> (case-insensitive),
-    /// generating a deterministic suffix when blank or already taken, and reserves it when <paramref name="reserve"/> is true.
+    /// Checks whether <paramref name="name"/> satisfies Revit's <c>NamingUtils.IsValidName</c> rules
+    /// (non-empty, trimmed, no control characters, and none of <c>\ : { } [ ] | ; &lt; &gt; ? ` ~</c>).
+    /// </summary>
+    public static bool IsValidRevitName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        if (name.Length != name.Trim().Length)
+        {
+            return false;
+        }
+
+        foreach (var ch in name)
+        {
+            if (char.IsControl(ch) || Array.IndexOf(ForbiddenCharacters, ch) >= 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Strips/replaces all Revit-forbidden characters (<c>\ : { } [ ] | ; &lt; &gt; ? ` ~</c>),
+    /// control characters, and newlines, trims whitespace, and returns <paramref name="fallbackPrefix"/>
+    /// if provided and the sanitized name is empty.
+    /// </summary>
+    public static string SanitizeRevitName(string? rawName, string? fallbackPrefix = null)
+    {
+        var cleaned = CleanCharacters(rawName);
+        if (cleaned.Length > 0)
+        {
+            return cleaned;
+        }
+
+        if (fallbackPrefix is null)
+        {
+            return string.Empty;
+        }
+
+        var cleanedFallback = CleanCharacters(fallbackPrefix);
+        return cleanedFallback.Length > 0 ? cleanedFallback : "Item";
+    }
+
+    /// <summary>
+    /// Returns a guaranteed-unique, Revit-safe name against <paramref name="existingNames"/> (case-insensitive),
+    /// sanitizing forbidden characters first, generating a deterministic suffix when blank or already taken,
+    /// and reserving it when <paramref name="reserve"/> is true.
     /// </summary>
     public static string ResolveUniqueName(
         string? desiredName,
@@ -37,38 +91,42 @@ public static class ElementNameResolver
         bool reserve = true)
     {
         ArgumentNullException.ThrowIfNull(existingNames);
-        var trimmed = desiredName?.Trim() ?? string.Empty;
 
-        if (string.IsNullOrWhiteSpace(trimmed))
+        var safePrefix = SanitizeRevitName(fallbackPrefix, "Item");
+        var sanitized = SanitizeRevitName(desiredName);
+
+        if (string.IsNullOrWhiteSpace(sanitized))
         {
             var index = 1;
             while (true)
             {
-                var candidate = $"{fallbackPrefix}{index}";
+                var candidate = $"{safePrefix}{index}";
                 if (!existingNames.Contains(candidate))
                 {
                     if (reserve) existingNames.Add(candidate);
                     return candidate;
                 }
+
                 index++;
             }
         }
 
-        if (!existingNames.Contains(trimmed))
+        if (!existingNames.Contains(sanitized))
         {
-            if (reserve) existingNames.Add(trimmed);
-            return trimmed;
+            if (reserve) existingNames.Add(sanitized);
+            return sanitized;
         }
 
         var suffix = 2;
         while (true)
         {
-            var candidate = $"{trimmed}-{suffix}";
+            var candidate = $"{sanitized}-{suffix}";
             if (!existingNames.Contains(candidate))
             {
                 if (reserve) existingNames.Add(candidate);
                 return candidate;
             }
+
             suffix++;
         }
     }
@@ -89,12 +147,12 @@ public static class ElementNameResolver
         ArgumentNullException.ThrowIfNull(usedNames);
         ArgumentNullException.ThrowIfNull(claimedLevelIds);
 
-        var trimmed = desiredName?.Trim() ?? string.Empty;
+        var sanitized = SanitizeRevitName(desiredName);
 
-        if (trimmed.Length > 0)
+        if (sanitized.Length > 0)
         {
             var byName = existingLevels.FirstOrDefault(
-                l => string.Equals(l.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+                l => string.Equals(l.Name, sanitized, StringComparison.OrdinalIgnoreCase));
             if (byName is not null)
             {
                 claimedLevelIds.Add(byName.ElementId);
@@ -116,15 +174,15 @@ public static class ElementNameResolver
         if (byElevation is not null)
         {
             claimedLevelIds.Add(byElevation.ElementId);
-            var canRename = trimmed.Length > 0 && !usedNames.Contains(trimmed);
+            var canRename = sanitized.Length > 0 && !usedNames.Contains(sanitized);
             if (canRename)
             {
                 usedNames.Remove(byElevation.Name);
-                usedNames.Add(trimmed);
+                usedNames.Add(sanitized);
                 return new LevelResolution(
                     LevelResolutionKind.ReuseByElevation,
                     byElevation.ElementId,
-                    trimmed,
+                    sanitized,
                     ShouldUpdateElevation: false,
                     ShouldRename: true,
                     Warning: null);
@@ -140,10 +198,10 @@ public static class ElementNameResolver
                 Warning: $"Level '{desiredName}' matches elevation of existing '{byElevation.Name}'; reusing '{byElevation.Name}'.");
         }
 
-        var resolvedName = ResolveUniqueName(trimmed, usedNames, fallbackPrefix: "Level");
-        var warning = string.Equals(resolvedName, trimmed, StringComparison.Ordinal)
+        var resolvedName = ResolveUniqueName(sanitized, usedNames, fallbackPrefix: "Level");
+        var warning = string.Equals(resolvedName, desiredName?.Trim(), StringComparison.Ordinal)
             ? null
-            : $"Level '{desiredName}' renamed to '{resolvedName}' to avoid duplicate or blank level name.";
+            : $"Level '{desiredName}' renamed to '{resolvedName}' to ensure a valid unique level name.";
 
         return new LevelResolution(
             LevelResolutionKind.CreateNew,
@@ -153,6 +211,18 @@ public static class ElementNameResolver
             ShouldRename: true,
             Warning: warning);
     }
+
+    public static string GetElementId(object item) => item switch
+    {
+        BuildingLevel x => x.Id,
+        GridLine x => x.Id,
+        WallElement x => x.Id,
+        FloorSlab x => x.Id,
+        ColumnElement x => x.Id,
+        OpeningElement x => x.Id,
+        RoomElement x => x.Id,
+        _ => item.GetType().Name
+    };
 
     public static string DescribeElement(object item) => item switch
     {
@@ -171,5 +241,48 @@ public static class ElementNameResolver
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(ex);
         return $"[{pass}] Failed on {DescribeElement(item)}: {ex.Message}";
+    }
+
+    public static string FormatPassSkip(ModelBuildPass pass, object item, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return $"[{pass}] Skipped {GetElementId(item)}: {reason}";
+    }
+
+    private static string CleanCharacters(string? rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(rawName.Length);
+        var pendingSpace = false;
+
+        foreach (var ch in rawName)
+        {
+            var isForbidden = char.IsControl(ch)
+                              || char.IsWhiteSpace(ch)
+                              || Array.IndexOf(ForbiddenCharacters, ch) >= 0;
+            if (isForbidden)
+            {
+                if (sb.Length > 0)
+                {
+                    pendingSpace = true;
+                }
+
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                sb.Append(' ');
+                pendingSpace = false;
+            }
+
+            sb.Append(ch);
+        }
+
+        return sb.ToString().Trim();
     }
 }

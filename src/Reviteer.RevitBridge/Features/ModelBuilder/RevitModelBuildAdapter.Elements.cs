@@ -1,0 +1,383 @@
+#if REVIT_API_AVAILABLE
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using Reviteer.Contracts;
+
+namespace Reviteer.RevitBridge.Features.ModelBuilder;
+
+internal sealed partial class LiveModelBuildDocument
+{
+    private (string Key, Element Element)? CreateLevelItem(BuildingLevel x)
+    {
+        var elevCheck = RevitGeometrySanitizer.ValidateElevationMm(x.ElevationMm, $"level '{x.Name}' ({x.Id})");
+        if (!elevCheck.IsValid)
+        {
+            _warnings.Add($"[Levels] {elevCheck.Warning}");
+            return null;
+        }
+
+        var level = CreateOrReuseLevel(x, elevCheck.Point.Z);
+        return (x.Id, level);
+    }
+
+    private Level CreateOrReuseLevel(BuildingLevel x, double targetElevationFt)
+    {
+        _existingLevels ??= new FilteredElementCollector(_doc).OfClass(typeof(Level)).Cast<Level>()
+            .OrderBy(l => l.Elevation).ThenBy(l => l.Id.Value).ToList();
+        _usedLevelNames ??= _existingLevels.Select(l => l.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _claimedLevelIds ??= [];
+
+        var snapshots = _existingLevels
+            .Select(l => new ExistingLevelSnapshot(l.Id.Value, l.Name, l.Elevation))
+            .ToArray();
+        var resolution = ElementNameResolver.ResolveLevel(x.Name, targetElevationFt, snapshots, _usedLevelNames, _claimedLevelIds);
+
+        if (resolution.Warning is not null) _warnings.Add(resolution.Warning);
+
+        Level level;
+        if (resolution.ExistingElementId is { } existingId)
+        {
+            level = _existingLevels.First(l => l.Id.Value == existingId);
+            if (resolution.ShouldUpdateElevation) level.Elevation = targetElevationFt;
+            if (resolution.ShouldRename && !string.Equals(level.Name, resolution.ResolvedName, StringComparison.Ordinal))
+            {
+                RevitParameterHelper.TrySetName(level, resolution.ResolvedName, "Level", $"Level {x.Id}", _warnings);
+            }
+        }
+        else
+        {
+            level = Level.Create(_doc, targetElevationFt);
+            RevitParameterHelper.TrySetName(level, resolution.ResolvedName, "Level", $"Level {x.Id}", _warnings);
+            _existingLevels.Add(level);
+            _claimedLevelIds.Add(level.Id.Value);
+        }
+
+        _levelElevationsFeet[x.Id] = level.Elevation;
+        return level;
+    }
+
+    private (string Key, Element Element)? CreateGridItem(GridLine x)
+    {
+        var line = _sanitizer.SanitizeLine(x.Start, x.End, targetElevationFeet: 0.0, $"grid {x.Id}");
+        if (!line.IsValid)
+        {
+            _warnings.Add($"[Grids] {line.Warning}");
+            return null;
+        }
+
+        _usedGridNames ??= new FilteredElementCollector(_doc).OfClass(typeof(Grid)).Cast<Grid>()
+            .Select(g => g.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var resolvedName = ElementNameResolver.ResolveUniqueName(x.Name, _usedGridNames, fallbackPrefix: "G");
+        if (!string.Equals(resolvedName, x.Name?.Trim(), StringComparison.Ordinal))
+        {
+            _warnings.Add($"Grid {x.Id}: renamed '{x.Name}' to '{resolvedName}' to avoid invalid, duplicate, or blank grid name.");
+        }
+
+        var grid = Grid.Create(_doc, Line.CreateBound(ToXyz(line.Start), ToXyz(line.End)));
+        RevitParameterHelper.TrySetName(grid, resolvedName, "G", $"Grid {x.Id}", _warnings);
+        return (x.Id, grid);
+    }
+
+    private (string Key, Element Element)? CreateWallItem(WallElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Walls, x.Id, out var baseLevel))
+        {
+            return null;
+        }
+
+        var line = _sanitizer.SanitizeLine(x.Start, x.End, baseLevel.Elevation, $"wall {x.Id}");
+        if (!line.IsValid)
+        {
+            _warnings.Add($"[Walls] {line.Warning}");
+            return null;
+        }
+
+        var wallPlan = LevelConstraintPlanner.PlanWallSafe(
+            _levelElevationsFeet, x.LevelId, x.TopLevelId, x.HeightMm, _sanitizer.MinCurveLengthFeet, x.Id);
+        if (wallPlan.Warning is not null)
+        {
+            _warnings.Add(wallPlan.Warning);
+        }
+
+        var baseZ = baseLevel.Elevation + wallPlan.BaseOffsetFeet;
+        var topZ = baseZ + wallPlan.UnconnectedHeightFeet;
+        if (!_sanitizer.TryRegisterWall(x.Id, line.Start, line.End, baseZ, topZ, _acceptedWalls, out var dupWarning))
+        {
+            _warnings.Add($"[Walls] {dupWarning}");
+            return null;
+        }
+
+        var wallType = _typeLookup.ResolveWallType(x);
+        if (wallType is null)
+        {
+            return null;
+        }
+
+        var wall = Wall.Create(
+            _doc,
+            Line.CreateBound(ToXyz(line.Start), ToXyz(line.End)),
+            wallType.Id,
+            baseLevel.Id,
+            wallPlan.UnconnectedHeightFeet,
+            wallPlan.BaseOffsetFeet,
+            false,
+            false);
+
+        RevitParameterHelper.TrySetElementId(wall, BuiltInParameter.WALL_BASE_CONSTRAINT, baseLevel.Id, $"Wall {x.Id}", _warnings);
+        RevitParameterHelper.TrySetDouble(wall, BuiltInParameter.WALL_BASE_OFFSET, wallPlan.BaseOffsetFeet, $"Wall {x.Id}", _warnings);
+
+        if (wallPlan.UseTopConstraint
+            && wallPlan.TopLevelId is not null
+            && TryGetLevelElement(ids, wallPlan.TopLevelId, out var topLevel)
+            && topLevel.Elevation + wallPlan.TopOffsetFeet > baseLevel.Elevation + wallPlan.BaseOffsetFeet + _sanitizer.MinCurveLengthFeet)
+        {
+            RevitParameterHelper.TrySetElementId(wall, BuiltInParameter.WALL_HEIGHT_TYPE, topLevel.Id, $"Wall {x.Id}", _warnings);
+            RevitParameterHelper.TrySetDouble(wall, BuiltInParameter.WALL_TOP_OFFSET, wallPlan.TopOffsetFeet, $"Wall {x.Id}", _warnings);
+        }
+        else
+        {
+            RevitParameterHelper.TrySetDouble(wall, BuiltInParameter.WALL_USER_HEIGHT_PARAM, wallPlan.UnconnectedHeightFeet, $"Wall {x.Id}", _warnings);
+        }
+
+        _createdWalls.Add(wall);
+        return (x.Id, wall);
+    }
+
+    private (string Key, Element Element)? CreateFloorItem(FloorSlab x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Floors, x.Id, out var baseLevel))
+        {
+            return null;
+        }
+
+        var loops = _sanitizer.SanitizeFloorLoops(x.Boundary, innerOpeningsMm: null, $"floor {x.Id}");
+        foreach (var w in loops.Warnings)
+        {
+            _warnings.Add($"[Floors] {w}");
+        }
+
+        if (!loops.IsValid)
+        {
+            return null;
+        }
+
+        var floorType = _typeLookup.ResolveFloorType(x);
+        if (floorType is null)
+        {
+            return null;
+        }
+
+        var curveLoop = BuildCurveLoop(loops.OuterLoop.Vertices);
+        var floor = Floor.Create(_doc, [curveLoop], floorType.Id, baseLevel.Id);
+        if (double.IsFinite(x.HeightOffsetMm))
+        {
+            RevitParameterHelper.TrySetDouble(
+                floor,
+                BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM,
+                RevitGeometrySanitizer.MillimetresToFeet(x.HeightOffsetMm),
+                $"Floor {x.Id}",
+                _warnings,
+                "Height Offset From Level");
+        }
+
+        return (x.Id, floor);
+    }
+
+    private (string Key, Element Element)? CreateColumnItem(ColumnElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Columns, x.Id, out var baseLevel))
+        {
+            return null;
+        }
+
+        var point = RevitGeometrySanitizer.SanitizePointMm(x.Position, targetElevationFeet: 0.0, $"column {x.Id}");
+        if (!point.IsValid)
+        {
+            _warnings.Add($"[Columns] {point.Warning}");
+            return null;
+        }
+
+        var columnSymbol = _typeLookup.ResolvePreActivatedSymbol(RevitElementCategoryKind.Column, x.FamilyName, x.WidthMm, x.DepthMm, x.Id);
+        if (columnSymbol is null)
+        {
+            return null;
+        }
+
+        var colPlan = LevelConstraintPlanner.PlanColumnSafe(
+            _levelElevationsFeet, x.LevelId, x.TopLevelId, x.HeightMm, _sanitizer.MinCurveLengthFeet, x.Id);
+        if (colPlan.Warning is not null)
+        {
+            _warnings.Add(colPlan.Warning);
+        }
+
+        var structuralType = columnSymbol.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns
+            ? StructuralType.Column
+            : StructuralType.NonStructural;
+
+        var instance = _doc.Create.NewFamilyInstance(
+            new XYZ(point.Point.X, point.Point.Y, baseLevel.Elevation),
+            columnSymbol,
+            baseLevel,
+            structuralType);
+
+        RevitParameterHelper.TrySetElementId(instance, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, baseLevel.Id, $"Column {x.Id}", _warnings);
+        RevitParameterHelper.TrySetDouble(instance, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, colPlan.BaseOffsetFeet, $"Column {x.Id}", _warnings);
+
+        if (colPlan.HasTopConstraint
+            && colPlan.TopLevelId is not null
+            && TryGetLevelElement(ids, colPlan.TopLevelId, out var topLevel)
+            && topLevel.Elevation > baseLevel.Elevation + _sanitizer.MinCurveLengthFeet)
+        {
+            RevitParameterHelper.TrySetElementId(instance, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, topLevel.Id, $"Column {x.Id}", _warnings);
+            RevitParameterHelper.TrySetDouble(instance, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, colPlan.TopOffsetFeet, $"Column {x.Id}", _warnings);
+        }
+
+        if (double.IsFinite(x.RotationDeg) && Math.Abs(x.RotationDeg % 360.0) > 1e-6)
+        {
+            var axis = Line.CreateBound(new XYZ(point.Point.X, point.Point.Y, 0), new XYZ(point.Point.X, point.Point.Y, 1));
+            ElementTransformUtils.RotateElement(_doc, instance.Id, axis, x.RotationDeg * Math.PI / 180.0);
+        }
+
+        return (x.Id, instance);
+    }
+
+    private (string Key, Element Element)? CreateOpeningItem(OpeningElement x, IDictionary<string, long> ids)
+    {
+        var openingTag = x.Kind == OpeningKind.Door ? "Doors" : "Windows";
+        var hostWall = ids.TryGetValue(x.WallId, out var hostWallId)
+            ? _doc.GetElement(new ElementId(hostWallId)) as Wall
+            : null;
+        var hostExists = hostWall is not null;
+        var isHostValid = hostWall?.IsValidObject ?? false;
+        var isCurtain = isHostValid && (hostWall!.WallType.Kind == WallKind.Curtain || hostWall.CurtainGrid is not null);
+        var wallCurve = isHostValid ? (hostWall!.Location as LocationCurve)?.Curve : null;
+        var hasBoundedCurve = wallCurve is not null && wallCurve.IsBound;
+
+        var hostCheck = RevitGeometrySanitizer.ValidateOpeningHost(
+            openingTag, x.Id, x.WallId, hostExists, isHostValid, isCurtain, hasBoundedCurve);
+        if (!hostCheck.IsValid)
+        {
+            if (hostCheck.Warning is not null) _warnings.Add(hostCheck.Warning);
+            return null;
+        }
+
+        var host = hostWall!;
+
+        var categoryKind = x.Kind == OpeningKind.Door ? RevitElementCategoryKind.Door : RevitElementCategoryKind.Window;
+        var symbol = _typeLookup.ResolvePreActivatedSymbol(categoryKind, x.FamilyName, x.WidthMm, x.HeightMm, x.Id);
+        if (symbol is null)
+        {
+            return null;
+        }
+
+        if (symbol.Family?.FamilyPlacementType != FamilyPlacementType.OneLevelBasedHosted)
+        {
+            _warnings.Add($"[{openingTag}] Skipped {x.Id}: Family '{symbol.FamilyName}: {symbol.Name}' is not wall-hosted (OneLevelBasedHosted).");
+            return null;
+        }
+
+        var p0 = wallCurve.GetEndPoint(0);
+        var p1 = wallCurve.GetEndPoint(1);
+        var wallHeightParam = host.get_Parameter(BuiltInParameter.WALL_USER_HEIGHT_PARAM);
+        var wallHeightFeet = wallHeightParam is { StorageType: StorageType.Double } && wallHeightParam.AsDouble() > _sanitizer.MinCurveLengthFeet
+            ? wallHeightParam.AsDouble()
+            : RevitGeometrySanitizer.MillimetresToFeet(LevelConstraintPlanner.DefaultFallbackHeightMm);
+
+        var placement = _sanitizer.SanitizeOpeningPlacement(
+            x.Position,
+            x.WidthMm,
+            x.SillHeightMm,
+            p0.X,
+            p0.Y,
+            p1.X,
+            p1.Y,
+            wallHeightFeet,
+            x.Id);
+
+        if (placement.Warning is not null)
+        {
+            _warnings.Add($"[{openingTag}] {placement.Warning}");
+        }
+
+        if (!placement.IsValid)
+        {
+            return null;
+        }
+
+        var baseElevation = (_doc.GetElement(host.LevelId) as Level)?.Elevation ?? 0.0;
+        var point = new XYZ(placement.ProjectedXFeet, placement.ProjectedYFeet, baseElevation + placement.SillHeightFeet);
+        var opening = _doc.Create.NewFamilyInstance(point, symbol, host, StructuralType.NonStructural);
+
+        if (x.Kind == OpeningKind.Window)
+        {
+            RevitParameterHelper.TrySetDouble(
+                opening,
+                BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM,
+                placement.SillHeightFeet,
+                $"Window {x.Id}",
+                _warnings,
+                "Sill Height");
+        }
+
+        return (x.Id, opening);
+    }
+
+    private (string Key, Element Element)? CreateRoomItem(RoomElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Rooms, x.Id, out var level))
+        {
+            return null;
+        }
+
+        var loop = _sanitizer.SanitizePolygonLoop(x.Boundary, targetElevationFeet: 0.0, $"room {x.Id}");
+        if (!loop.IsValid)
+        {
+            _warnings.Add($"[Rooms] {loop.Warning}");
+            return null;
+        }
+
+        var location = InteriorPointFeet(loop.Vertices);
+        var room = _doc.Create.NewRoom(level, new UV(location.X, location.Y));
+        _doc.Regenerate();
+        if (room is null)
+        {
+            throw new InvalidOperationException($"Room {x.Id} could not be created.");
+        }
+
+        if (room.Area <= 0)
+        {
+            using var boundaryTransaction = new SubTransaction(_doc);
+            if (boundaryTransaction.Start() == TransactionStatus.Started)
+            {
+                try
+                {
+                    RevitDocumentationHelper.AddRoomBoundaries(_doc, level, loop.Vertices, _sanitizer.MinCurveLengthFeet, x.Id, _warnings);
+                    _doc.Regenerate();
+                    boundaryTransaction.Commit();
+                }
+                catch (Exception ex)
+                {
+                    if (boundaryTransaction.GetStatus() == TransactionStatus.Started) boundaryTransaction.RollBack();
+                    _warnings.Add($"Room {x.Id}: could not create separation lines: {ex.Message}");
+                }
+            }
+
+            if (room.Area <= 0)
+            {
+                _warnings.Add($"Room {x.Id} remains unenclosed after adding separation lines.");
+            }
+        }
+
+        var safeName = ElementNameResolver.SanitizeRevitName(x.Name, "Room");
+        RevitParameterHelper.TrySetName(room, safeName, "Room", $"Room {x.Id}", _warnings);
+        var safeNumber = ElementNameResolver.SanitizeRevitName(x.Id, "Room");
+        RevitParameterHelper.TrySetString(room, BuiltInParameter.ROOM_NUMBER, safeNumber, $"Room {x.Id}", _warnings, "Number");
+        return (x.Id, room);
+    }
+}
+#endif
