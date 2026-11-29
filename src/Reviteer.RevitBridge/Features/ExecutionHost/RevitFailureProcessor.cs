@@ -143,7 +143,7 @@ public sealed partial class RevitFailureProcessor
     [LoggerMessage(Level = LogLevel.Debug, Message = "Suppressed Revit warning {DefinitionId}: {Description}")]
     private static partial void LogWarningSuppressed(ILogger logger, Guid definitionId, string description);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Resolved Revit error {DefinitionId} using '{Resolution}': {Description}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resolved Revit error {DefinitionId} using '{Resolution}': {Description}")]
     private static partial void LogErrorResolved(ILogger logger, Guid definitionId, string resolution, string description);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Rolling back transaction due to {Severity} {DefinitionId}: {Description}")]

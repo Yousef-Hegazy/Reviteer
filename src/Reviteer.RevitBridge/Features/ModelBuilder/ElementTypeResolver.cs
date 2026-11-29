@@ -39,7 +39,8 @@ public sealed record FamilySymbolSnapshot(
     string Name,
     double? WidthFeet,
     double? SecondaryDimensionFeet,
-    bool IsPrimaryCategory = true);
+    bool IsPrimaryCategory = true,
+    bool IsHosted = true);
 
 public sealed record WallTypeResolution(
     TypeResolutionKind Kind,
@@ -65,6 +66,8 @@ public sealed record FamilySymbolResolution(
 public static class ElementTypeResolver
 {
     public const double DefaultThicknessToleranceFeet = 0.001;
+    public const double MinWallWidthMm = 10.0;
+    public const double MinWallWidthFeet = MinWallWidthMm / 304.8;
 
     public static double MillimetresToFeet(double millimetres) => millimetres / 304.8;
 
@@ -104,7 +107,10 @@ public static class ElementTypeResolver
         ArgumentNullException.ThrowIfNull(availableWallTypes);
         ArgumentNullException.ThrowIfNull(usedWallTypeNames);
 
-        var targetWidthFeet = MillimetresToFeet(requestedThicknessMm);
+        var effectiveThicknessMm = double.IsFinite(requestedThicknessMm)
+            ? Math.Max(requestedThicknessMm, MinWallWidthMm)
+            : 200.0;
+        var targetWidthFeet = MillimetresToFeet(effectiveThicknessMm);
         var idLabel = string.IsNullOrWhiteSpace(elementId) ? "wall" : elementId;
 
         if (availableWallTypes.Count == 0)
@@ -163,12 +169,12 @@ public static class ElementTypeResolver
 
         var desiredName = !string.IsNullOrEmpty(trimmedRequest)
             ? StripTypePrefix(trimmedRequest) ?? trimmedRequest
-            : $"Reviteer_Wall_{Math.Round(requestedThicknessMm)}mm";
+            : $"Reviteer_Wall_{Math.Round(effectiveThicknessMm)}mm";
         var duplicatedName = ElementNameResolver.ResolveUniqueName(desiredName, usedWallTypeNames, fallbackPrefix: "WallType");
 
         var dupWarning = !string.IsNullOrEmpty(trimmedRequest)
-            ? $"Wall type '{trimmedRequest}' not found; created '{duplicatedName}' ({requestedThicknessMm:0.##}mm) from '{closest.Name}'."
-            : $"No wall type with {requestedThicknessMm:0.##}mm thickness found; created '{duplicatedName}' from '{closest.Name}'.";
+            ? $"Wall type '{trimmedRequest}' not found; created '{duplicatedName}' ({effectiveThicknessMm:0.##}mm) from '{closest.Name}'."
+            : $"No wall type with {effectiveThicknessMm:0.##}mm thickness found; created '{duplicatedName}' from '{closest.Name}'.";
 
         return new(TypeResolutionKind.DuplicateRequested, null, closest, duplicatedName, targetWidthFeet, dupWarning);
     }
@@ -264,7 +270,22 @@ public static class ElementTypeResolver
                 Warning: $"[{passTag}] Skipped {idLabel}: No {categoryNoun} families loaded in active Revit template.");
         }
 
-        var ordered = availableSymbols
+        var pool = availableSymbols;
+        if (categoryKind is RevitElementCategoryKind.Door or RevitElementCategoryKind.Window)
+        {
+            var hostedSymbols = availableSymbols.Where(s => s.IsHosted).ToArray();
+            if (hostedSymbols.Length == 0)
+            {
+                return new FamilySymbolResolution(
+                    TypeResolutionKind.SkippedNoCategory,
+                    MatchedSymbol: null,
+                    Warning: $"[{passTag}] Skipped {idLabel}: No wall-hosted (OneLevelBasedHosted) {categoryNoun} families loaded in active Revit template.");
+            }
+
+            pool = hostedSymbols;
+        }
+
+        var ordered = pool
             .OrderByDescending(s => s.IsPrimaryCategory)
             .ThenBy(s => s.FamilyName, StringComparer.Ordinal)
             .ThenBy(s => s.Name, StringComparer.Ordinal)

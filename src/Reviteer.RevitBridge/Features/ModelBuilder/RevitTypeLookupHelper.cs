@@ -6,7 +6,8 @@ namespace Reviteer.RevitBridge.Features.ModelBuilder;
 
 /// <summary>
 /// Revit API adapter over <see cref="ElementTypeResolver"/> that caches per-pass type/symbol catalogs,
-/// duplicates missing wall types safely, and activates <see cref="FamilySymbol"/> instances once per symbol.
+/// duplicates missing Basic wall types safely with clamped widths, and activates each unique
+/// <see cref="FamilySymbol"/> once per pass with at most one <c>Document.Regenerate()</c>.
 /// </summary>
 internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
 {
@@ -23,6 +24,7 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
 
     private readonly Dictionary<RevitElementCategoryKind, Dictionary<long, FamilySymbol>> _symbolsByCategory = [];
     private readonly Dictionary<RevitElementCategoryKind, List<FamilySymbolSnapshot>> _symbolSnapshotsByCategory = [];
+    private readonly Dictionary<string, (FamilySymbol? Symbol, string? Warning)> _preResolvedPassSymbols = new(StringComparer.Ordinal);
 
     public void ResetPassCaches()
     {
@@ -33,6 +35,68 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         _floorTypeSnapshots = null;
         _symbolsByCategory.Clear();
         _symbolSnapshotsByCategory.Clear();
+        _preResolvedPassSymbols.Clear();
+    }
+
+    public void PreActivateSymbolsForPass(ModelBuildPass pass, IEnumerable<object> elements)
+    {
+        _preResolvedPassSymbols.Clear();
+        if (pass is not (ModelBuildPass.Columns or ModelBuildPass.Openings))
+        {
+            return;
+        }
+
+        var activatedAny = false;
+
+        foreach (var item in elements)
+        {
+            var (elementId, categoryKind, familyName, widthMm, secondaryMm) = item switch
+            {
+                ColumnElement col => (col.Id, RevitElementCategoryKind.Column, col.FamilyName, col.WidthMm, col.DepthMm),
+                OpeningElement op => (
+                    op.Id,
+                    op.Kind == OpeningKind.Door ? RevitElementCategoryKind.Door : RevitElementCategoryKind.Window,
+                    op.FamilyName,
+                    op.WidthMm,
+                    op.HeightMm),
+                _ => default
+            };
+
+            if (string.IsNullOrEmpty(elementId))
+            {
+                continue;
+            }
+
+            EnsureSymbolCache(categoryKind);
+            var snapshots = _symbolSnapshotsByCategory[categoryKind];
+            var resolution = ElementTypeResolver.ResolveFamilySymbol(
+                categoryKind,
+                familyName,
+                widthMm,
+                secondaryMm,
+                snapshots,
+                elementId);
+
+            if (resolution.Kind == TypeResolutionKind.SkippedNoCategory || resolution.MatchedSymbol is null)
+            {
+                _preResolvedPassSymbols[elementId] = (null, resolution.Warning);
+                continue;
+            }
+
+            var symbol = _symbolsByCategory[categoryKind][resolution.MatchedSymbol.ElementId];
+            if (!symbol.IsActive && _activatedSymbolIds.Add(symbol.Id.Value))
+            {
+                symbol.Activate();
+                activatedAny = true;
+            }
+
+            _preResolvedPassSymbols[elementId] = (symbol, resolution.Warning);
+        }
+
+        if (activatedAny)
+        {
+            _doc.Regenerate();
+        }
     }
 
     public WallType? ResolveWallType(WallElement wall)
@@ -61,8 +125,18 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
             && resolution.SourceTypeForDuplication is { } sourceSnapshot
             && resolution.DuplicatedTypeName is { } duplicatedName)
         {
-            var sourceType = _wallTypesById![sourceSnapshot.ElementId];
-            var duplicated = (WallType)sourceType.Duplicate(duplicatedName);
+            if (!_wallTypesById!.TryGetValue(sourceSnapshot.ElementId, out var sourceType) || !sourceType.IsValidObject)
+            {
+                ResetWallTypeCache();
+                EnsureWallTypeCache();
+                if (!_wallTypesById!.TryGetValue(sourceSnapshot.ElementId, out sourceType) || !sourceType.IsValidObject)
+                {
+                    return null;
+                }
+            }
+
+            var safeDuplicatedName = ElementNameResolver.SanitizeRevitName(duplicatedName, "WallType");
+            var duplicated = (WallType)sourceType.Duplicate(safeDuplicatedName);
             TryApplyWallWidth(duplicated, resolution.TargetWidthFeet, forceSingleLayer: wall.SourceTypeName is null, wall.Id);
 
             _wallTypesById[duplicated.Id.Value] = duplicated;
@@ -75,9 +149,19 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
             return duplicated;
         }
 
-        return resolution.MatchedType is { } matched
-            ? _wallTypesById![matched.ElementId]
-            : null;
+        if (resolution.MatchedType is { } matched)
+        {
+            if (!_wallTypesById!.TryGetValue(matched.ElementId, out var found) || !found.IsValidObject)
+            {
+                ResetWallTypeCache();
+                EnsureWallTypeCache();
+                _wallTypesById!.TryGetValue(matched.ElementId, out found);
+            }
+
+            return found;
+        }
+
+        return null;
     }
 
     public FloorType? ResolveFloorType(FloorSlab floor)
@@ -103,13 +187,23 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         return _floorTypesById![resolution.MatchedType.ElementId];
     }
 
-    public FamilySymbol? ResolveAndActivateSymbol(
+    public FamilySymbol? ResolvePreActivatedSymbol(
         RevitElementCategoryKind categoryKind,
         string? requestedFamilyName,
         double widthMm,
         double secondaryMm,
         string elementId)
     {
+        if (_preResolvedPassSymbols.TryGetValue(elementId, out var cached))
+        {
+            if (cached.Warning is not null)
+            {
+                _warnings.Add(cached.Warning);
+            }
+
+            return cached.Symbol;
+        }
+
         EnsureSymbolCache(categoryKind);
         var snapshots = _symbolSnapshotsByCategory[categoryKind];
 
@@ -131,23 +225,15 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
             return null;
         }
 
-        var symbol = _symbolsByCategory[categoryKind][resolution.MatchedSymbol.ElementId];
-        EnsureSymbolActivated(symbol);
-        return symbol;
+        return _symbolsByCategory[categoryKind][resolution.MatchedSymbol.ElementId];
     }
 
-    public void EnsureSymbolActivated(FamilySymbol symbol)
+    private void ResetWallTypeCache()
     {
-        if (!symbol.IsActive && _activatedSymbolIds.Add(symbol.Id.Value))
-        {
-            symbol.Activate();
-            _doc.Regenerate();
-        }
+        _wallTypesById = null;
+        _wallTypeSnapshots = null;
+        _usedWallTypeNames = null;
     }
-
-    public static Parameter? FindParameter(Element element, BuiltInParameter builtin, string name)
-        => element.get_Parameter(builtin)
-           ?? element.Parameters.Cast<Parameter>().FirstOrDefault(p => string.Equals(p.Definition?.Name, name, StringComparison.OrdinalIgnoreCase));
 
     private void EnsureWallTypeCache()
     {
@@ -232,6 +318,8 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
                     continue;
                 }
 
+                var isHosted = categoryKind is not (RevitElementCategoryKind.Door or RevitElementCategoryKind.Window)
+                               || symbol.Family?.FamilyPlacementType == FamilyPlacementType.OneLevelBasedHosted;
                 var (widthFeet, secondaryFeet) = ExtractSymbolDimensions(categoryKind, symbol);
                 snapshots.Add(new FamilySymbolSnapshot(
                     symbol.Id.Value,
@@ -239,7 +327,8 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
                     symbol.Name,
                     widthFeet,
                     secondaryFeet,
-                    isPrimary));
+                    isPrimary,
+                    isHosted));
             }
         }
 
@@ -298,6 +387,21 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
 
     private void TryApplyWallWidth(WallType wallType, double targetWidthFeet, bool forceSingleLayer, string elementId)
     {
+        if (wallType.Kind != WallKind.Basic)
+        {
+            _warnings.Add($"Wall {elementId}: type '{wallType.Name}' is {wallType.Kind}; CompoundStructure width edit skipped.");
+            return;
+        }
+
+        var clampedWidthFeet = double.IsFinite(targetWidthFeet)
+            ? Math.Max(targetWidthFeet, ElementTypeResolver.MinWallWidthFeet)
+            : ElementTypeResolver.MillimetresToFeet(200.0);
+
+        if (double.IsFinite(targetWidthFeet) && targetWidthFeet < ElementTypeResolver.MinWallWidthFeet)
+        {
+            _warnings.Add($"Wall {elementId}: thickness clamped to minimum {ElementTypeResolver.MinWallWidthMm:0} mm ({ElementTypeResolver.MinWallWidthFeet:F3} ft).");
+        }
+
         try
         {
             var structure = wallType.GetCompoundStructure();
@@ -311,7 +415,7 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
             if (layers.Count == 0)
             {
                 var emptySingle = CompoundStructure.CreateSimpleCompoundStructure(
-                    [new CompoundStructureLayer(targetWidthFeet, MaterialFunctionAssignment.Structure, ElementId.InvalidElementId)]);
+                    [new CompoundStructureLayer(clampedWidthFeet, MaterialFunctionAssignment.Structure, ElementId.InvalidElementId)]);
                 wallType.SetCompoundStructure(emptySingle);
                 return;
             }
@@ -319,8 +423,8 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
             var widestIndex = Enumerable.Range(0, layers.Count).OrderByDescending(i => layers[i].Width).First();
             if (!forceSingleLayer && layers.Count > 1)
             {
-                var adjustedWidth = layers[widestIndex].Width + targetWidthFeet - wallType.Width;
-                if (adjustedWidth > 0)
+                var adjustedWidth = layers[widestIndex].Width + clampedWidthFeet - wallType.Width;
+                if (adjustedWidth >= ElementTypeResolver.MinWallWidthFeet)
                 {
                     structure.SetLayerWidth(widestIndex, adjustedWidth);
                     wallType.SetCompoundStructure(structure);
@@ -330,13 +434,13 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
 
             if (layers.Count == 1)
             {
-                structure.SetLayerWidth(0, targetWidthFeet);
+                structure.SetLayerWidth(0, clampedWidthFeet);
                 wallType.SetCompoundStructure(structure);
                 return;
             }
 
             var singleLayer = CompoundStructure.CreateSimpleCompoundStructure(
-                [new CompoundStructureLayer(targetWidthFeet, MaterialFunctionAssignment.Structure, layers[widestIndex].MaterialId)]);
+                [new CompoundStructureLayer(clampedWidthFeet, MaterialFunctionAssignment.Structure, layers[widestIndex].MaterialId)]);
             wallType.SetCompoundStructure(singleLayer);
         }
         catch (Exception ex)

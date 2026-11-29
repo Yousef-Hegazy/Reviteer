@@ -56,12 +56,14 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
             }
             token.ThrowIfCancellationRequested();
             document.Save(request.OutputRvtPath);
-            return new(true, request.OutputRvtPath, passes, passes.SelectMany(p => p.Warnings).ToArray(), [], watch.ElapsedMilliseconds);
+            var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
+            return new(true, request.OutputRvtPath, passes, aggregatedWarnings, [], watch.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            return new(false, null, passes, passes.SelectMany(p => p.Warnings).ToArray(), [ex.Message], watch.ElapsedMilliseconds);
+            var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
+            return new(false, null, passes, aggregatedWarnings, [ex.Message], watch.ElapsedMilliseconds);
         }
     }
 }
@@ -82,8 +84,16 @@ public static class ModelBuildPlan
         var levelIds = levels.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var wallIds = walls.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var levelsById = levels.ToDictionary(x => x.Id, StringComparer.Ordinal);
-        foreach (var wall in walls) LevelConstraintPlanner.Create(levelsById, wall.LevelId, wall.TopLevelId, wall.HeightMm);
-        foreach (var column in columns) LevelConstraintPlanner.Create(levelsById, column.LevelId, column.TopLevelId, column.HeightMm);
+        foreach (var wall in walls)
+        {
+            if (wall.TopLevelId is not null && !levelIds.Contains(wall.TopLevelId))
+                throw new ArgumentException($"Unknown level '{wall.TopLevelId}'.", nameof(model));
+        }
+        foreach (var column in columns)
+        {
+            if (column.TopLevelId is not null && !levelIds.Contains(column.TopLevelId))
+                throw new ArgumentException($"Unknown level '{column.TopLevelId}'.", nameof(model));
+        }
         foreach (var id in walls.Select(x => x.LevelId).Concat(columns.Select(x => x.LevelId))
                      .Concat(floors.Select(x => x.LevelId)).Concat(rooms.Select(x => x.LevelId)))
             if (!levelIds.Contains(id)) throw new ArgumentException($"Unknown level '{id}'.", nameof(model));

@@ -20,18 +20,20 @@ public sealed class RevitModelBuildAdapter(RevitFailureProcessor processor) : IR
     }
 }
 
-internal sealed class LiveModelBuildDocument : IModelBuildDocument
+internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
 {
     private readonly Document _doc;
     private readonly RevitFailureProcessor _processor;
     private readonly IFailureCaptureSink _failures;
     private readonly TransactionGroup _group;
     private readonly DocumentGenerationOptions? _documentOptions;
+    private readonly RevitGeometrySanitizer _sanitizer;
     private readonly List<Wall> _createdWalls = [];
+    private readonly List<WallSegmentRecord> _acceptedWalls = [];
     private bool _finished;
     private readonly List<string> _warnings = [];
     private readonly RevitTypeLookupHelper _typeLookup;
-    private readonly Dictionary<string, BuildingLevel> _levels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _levelElevationsFeet = new(StringComparer.Ordinal);
     private List<Level>? _existingLevels;
     private HashSet<string>? _usedLevelNames;
     private HashSet<long>? _claimedLevelIds;
@@ -39,10 +41,22 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
 
     public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures, DocumentGenerationOptions? documentOptions)
     {
+        ArgumentNullException.ThrowIfNull(doc);
+        if (doc.IsFamilyDocument)
+        {
+            throw new InvalidOperationException("Active Revit document is a family document (.rfa). Open or create a project document (.rvt) before building the model.");
+        }
+
+        if (doc.IsReadOnly)
+        {
+            throw new InvalidOperationException("Active Revit document is read-only and cannot be modified or saved.");
+        }
+
         _doc = doc;
         _processor = processor;
         _failures = failures;
         _documentOptions = documentOptions;
+        _sanitizer = new RevitGeometrySanitizer(doc.Application.ShortCurveTolerance);
         _typeLookup = new RevitTypeLookupHelper(doc, _warnings);
         _group = new TransactionGroup(doc, "Reviteer model build");
         if (_group.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start model transaction group.");
@@ -62,29 +76,55 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         tx.SetFailureHandlingOptions(options);
         try
         {
+            _typeLookup.PreActivateSymbolsForPass(pass.Pass, pass.Elements);
+
             var createdCount = 0;
             foreach (var item in pass.Elements)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                using var sub = new SubTransaction(_doc);
+                if (sub.Start() != TransactionStatus.Started)
+                {
+                    _warnings.Add(ElementNameResolver.FormatPassSkip(pass.Pass, item, "Could not start sub-transaction."));
+                    continue;
+                }
+
                 try
                 {
                     if (Create(item, ids) is { } created)
                     {
-                        ids.Add(created.Key, created.Element.Id.Value);
-                        createdCount++;
+                        var subStatus = sub.Commit();
+                        if (subStatus == TransactionStatus.Committed)
+                        {
+                            ids.Add(created.Key, created.Element.Id.Value);
+                            createdCount++;
+                        }
+                        else
+                        {
+                            _warnings.Add(ElementNameResolver.FormatPassSkip(pass.Pass, item, $"Sub-transaction ended with status {subStatus}."));
+                        }
+                    }
+                    else if (sub.GetStatus() == TransactionStatus.Started)
+                    {
+                        sub.RollBack();
                     }
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException)
+                {
+                    if (sub.GetStatus() == TransactionStatus.Started) sub.RollBack();
+                    throw;
+                }
                 catch (Exception ex)
                 {
-                    throw new InvalidOperationException(ElementNameResolver.FormatPassError(pass.Pass, item, ex), ex);
+                    if (sub.GetStatus() == TransactionStatus.Started) sub.RollBack();
+                    _warnings.Add(ElementNameResolver.FormatPassSkip(pass.Pass, item, ex.Message));
                 }
             }
+
             var status = tx.Commit();
             if (status != TransactionStatus.Committed) throw new InvalidOperationException($"{pass.Pass} transaction rolled back ({status}).");
             var records = _failures.GetRecords().Skip(before).ToArray();
-            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds,
-                records.Where(x => x.Severity == RevitFailureSeverity.Warning).Select(x => x.Description).Concat(_warnings).ToArray(),
+            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records),
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).ToArray());
         }
         catch (OperationCanceledException)
@@ -96,93 +136,60 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         {
             if (tx.GetStatus() == TransactionStatus.Started) tx.RollBack();
             var records = _failures.GetRecords().Skip(before).ToArray();
-            return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds,
-                records.Where(x => x.Severity == RevitFailureSeverity.Warning).Select(x => x.Description).Concat(_warnings).ToArray(),
+            return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds, CollectPassWarnings(records),
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).Append(ex.Message).ToArray());
         }
     }
 
-    private (string Key, Element Element)? Create(object item, IDictionary<string, long> ids)
+    public void Save(string outputPath)
     {
-        switch (item)
+        if (_doc.IsFamilyDocument)
         {
-            case BuildingLevel x:
-                return (x.Id, CreateOrReuseLevel(x));
-            case GridLine x:
-                return (x.Id, CreateGrid(x));
-            case WallElement x:
-                var wallType = _typeLookup.ResolveWallType(x);
-                if (wallType is null) return null;
-                var wall = Wall.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End)), wallType.Id, Id(ids, x.LevelId), Feet(x.HeightMm), 0, false, false);
-                var wallPlan = LevelConstraintPlanner.Create(_levels, x.LevelId, x.TopLevelId, x.HeightMm);
-                SetLevel(wall, BuiltInParameter.WALL_BASE_CONSTRAINT, wallPlan.BaseLevelId, ids);
-                SetLevel(wall, BuiltInParameter.WALL_HEIGHT_TYPE, wallPlan.TopLevelId, ids);
-                SetRequiredLength(wall, BuiltInParameter.WALL_BASE_OFFSET, wallPlan.BaseOffsetMm);
-                SetRequiredLength(wall, BuiltInParameter.WALL_TOP_OFFSET, wallPlan.TopOffsetMm);
-                _createdWalls.Add(wall);
-                return (x.Id, wall);
-            case FloorSlab x:
-                var floorType = _typeLookup.ResolveFloorType(x);
-                if (floorType is null) return null;
-                var floor = Floor.Create(_doc, [Loop(x.Boundary)], floorType.Id, Id(ids, x.LevelId));
-                SetLength(floor, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM, "Height Offset From Level", x.HeightOffsetMm, x.Id);
-                return (x.Id, floor);
-            case ColumnElement x:
-                var column = _typeLookup.ResolveAndActivateSymbol(RevitElementCategoryKind.Column, x.FamilyName, x.WidthMm, x.DepthMm, x.Id);
-                if (column is null) return null;
-                var structuralType = column.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns
-                    ? StructuralType.Column
-                    : StructuralType.NonStructural;
-                var instance = _doc.Create.NewFamilyInstance(Point(x.Position), column, (Level)_doc.GetElement(Id(ids, x.LevelId)), structuralType);
-                var columnPlan = LevelConstraintPlanner.Create(_levels, x.LevelId, x.TopLevelId, x.HeightMm);
-                SetLevel(instance, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, columnPlan.BaseLevelId, ids);
-                SetLevel(instance, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, columnPlan.TopLevelId, ids);
-                SetRequiredLength(instance, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, columnPlan.BaseOffsetMm);
-                SetRequiredLength(instance, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, columnPlan.TopOffsetMm);
-                ElementTransformUtils.RotateElement(_doc, instance.Id, Line.CreateBound(Point(x.Position), Point(x.Position) + XYZ.BasisZ), x.RotationDeg * Math.PI / 180);
-                return (x.Id, instance);
-            case OpeningElement x:
-                var openingTag = x.Kind == OpeningKind.Door ? "Doors" : "Windows";
-                if (!ids.TryGetValue(x.WallId, out var hostWallId) || _doc.GetElement(new ElementId(hostWallId)) is not Wall host)
-                {
-                    _warnings.Add($"[{openingTag}] Skipped {x.Id}: Host wall '{x.WallId}' was not created.");
-                    return null;
-                }
-                var categoryKind = x.Kind == OpeningKind.Door ? RevitElementCategoryKind.Door : RevitElementCategoryKind.Window;
-                var symbol = _typeLookup.ResolveAndActivateSymbol(categoryKind, x.FamilyName, x.WidthMm, x.HeightMm, x.Id);
-                if (symbol is null) return null;
-                var z = ((Level)_doc.GetElement(host.LevelId)).Elevation + Feet(x.SillHeightMm);
-                var opening = _doc.Create.NewFamilyInstance(new XYZ(Feet(x.Position.X), Feet(x.Position.Y), z), symbol, host, StructuralType.NonStructural);
-                if (x.Kind == OpeningKind.Window) SetLength(opening, BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM, "Sill Height", x.SillHeightMm, x.Id);
-                return (x.Id, opening);
-            case RoomElement x:
-                var p = x.Boundary; if (p.Count < 3) throw new InvalidOperationException($"Room {x.Id} has no boundary.");
-                var location = InteriorPoint(p);
-                var room = _doc.Create.NewRoom((Level)_doc.GetElement(Id(ids, x.LevelId)), new UV(Feet(location.X), Feet(location.Y)));
-                _doc.Regenerate();
-                if (room is null) throw new InvalidOperationException($"Room {x.Id} could not be created.");
-                if (room.Area <= 0)
-                {
-                    using var boundaryTransaction = new SubTransaction(_doc);
-                    boundaryTransaction.Start();
-                    try
-                    {
-                        AddRoomBoundaries((Level)_doc.GetElement(Id(ids, x.LevelId)), p);
-                        _doc.Regenerate();
-                        boundaryTransaction.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        if (boundaryTransaction.GetStatus() == TransactionStatus.Started) boundaryTransaction.RollBack();
-                        _warnings.Add($"Room {x.Id}: could not create separation lines: {ex.Message}");
-                    }
-                    if (room.Area <= 0) _warnings.Add($"Room {x.Id} remains unenclosed after adding separation lines.");
-                }
-                if (!string.IsNullOrWhiteSpace(x.Name)) room.Name = x.Name;
-                room.Number = x.Id;
-                return (x.Id, room);
-            default: throw new InvalidOperationException("Unsupported model element.");
+            throw new InvalidOperationException("Cannot save a family document as a project (.rvt) model.");
         }
+
+        if (_doc.IsReadOnly)
+        {
+            throw new InvalidOperationException("Active Revit document is read-only and cannot be saved.");
+        }
+
+        RevitDocumentationHelper.CreateRequestedDocuments(_doc, _documentOptions, _createdWalls, _warnings);
+        if (_group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Model transaction group failed.");
+        _finished = true;
+
+        var fullOutputPath = Path.GetFullPath(outputPath);
+        var parentDir = Path.GetDirectoryName(fullOutputPath);
+        if (!string.IsNullOrWhiteSpace(parentDir))
+        {
+            Directory.CreateDirectory(parentDir);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_doc.PathName)
+            && string.Equals(Path.GetFullPath(_doc.PathName), fullOutputPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _doc.Save();
+        }
+        else
+        {
+            _doc.SaveAs(fullOutputPath, new SaveAsOptions { OverwriteExistingFile = true, Compact = true });
+        }
+    }
+
+    public void Dispose()
+    {
+        if (!_finished && _group.GetStatus() == TransactionStatus.Started) _group.RollBack();
+        _group.Dispose();
+        _doc.Close(false);
+    }
+
+    private IReadOnlyList<string> CollectPassWarnings(FailureEventRecord[] records)
+    {
+        var failureWarnings = records
+            .Where(x => x.Severity == RevitFailureSeverity.Warning || x.Disposition == FailureDisposition.ResolvedError)
+            .Select(x => x.Disposition == FailureDisposition.ResolvedError
+                ? $"[Revit Resolved] {x.Description} ({x.ResolutionCaption ?? "auto-resolved"})"
+                : x.Description);
+        return BuildWarningAggregator.Aggregate(failureWarnings.Concat(_warnings));
     }
 
     private void ResetPassNamingCaches()
@@ -194,129 +201,57 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
         _typeLookup.ResetPassCaches();
     }
 
-    private Level CreateOrReuseLevel(BuildingLevel x)
+    private (string Key, Element Element)? Create(object item, IDictionary<string, long> ids) => item switch
     {
-        _existingLevels ??= new FilteredElementCollector(_doc).OfClass(typeof(Level)).Cast<Level>()
-            .OrderBy(l => l.Elevation).ThenBy(l => l.Id.Value).ToList();
-        _usedLevelNames ??= _existingLevels.Select(l => l.Name)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        _claimedLevelIds ??= [];
+        BuildingLevel level => CreateLevelItem(level),
+        GridLine grid => CreateGridItem(grid),
+        WallElement wall => CreateWallItem(wall, ids),
+        FloorSlab floor => CreateFloorItem(floor, ids),
+        ColumnElement column => CreateColumnItem(column, ids),
+        OpeningElement opening => CreateOpeningItem(opening, ids),
+        RoomElement room => CreateRoomItem(room, ids),
+        _ => throw new InvalidOperationException("Unsupported model element.")
+    };
 
-        var snapshots = _existingLevels
-            .Select(l => new ExistingLevelSnapshot(l.Id.Value, l.Name, l.Elevation))
-            .ToArray();
-        var targetElevationFt = Feet(x.ElevationMm);
-        var resolution = ElementNameResolver.ResolveLevel(
-            x.Name,
-            targetElevationFt,
-            snapshots,
-            _usedLevelNames,
-            _claimedLevelIds);
-
-        if (resolution.Warning is not null) _warnings.Add(resolution.Warning);
-
-        Level level;
-        if (resolution.ExistingElementId is { } existingId)
+    private bool TryGetLevel(IDictionary<string, long> ids, string levelId, ModelBuildPass pass, string elementId, out Level level)
+    {
+        if (TryGetLevelElement(ids, levelId, out level))
         {
-            level = _existingLevels.First(l => l.Id.Value == existingId);
-            if (resolution.ShouldUpdateElevation) level.Elevation = targetElevationFt;
-            if (resolution.ShouldRename && !string.Equals(level.Name, resolution.ResolvedName, StringComparison.Ordinal))
-            {
-                level.Name = resolution.ResolvedName;
-            }
-        }
-        else
-        {
-            level = Level.Create(_doc, targetElevationFt);
-            level.Name = resolution.ResolvedName;
-            _existingLevels.Add(level);
-            _claimedLevelIds.Add(level.Id.Value);
+            return true;
         }
 
-        _levels[x.Id] = x;
-        return level;
+        _warnings.Add($"[{pass}] Skipped {elementId}: Level '{levelId}' was not created.");
+        return false;
     }
 
-    private Grid CreateGrid(GridLine x)
+    private bool TryGetLevelElement(IDictionary<string, long> ids, string levelId, out Level level)
     {
-        _usedGridNames ??= new FilteredElementCollector(_doc).OfClass(typeof(Grid)).Cast<Grid>()
-            .Select(g => g.Name)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var resolvedName = ElementNameResolver.ResolveUniqueName(x.Name, _usedGridNames, fallbackPrefix: "G");
-        if (!string.Equals(resolvedName, x.Name?.Trim(), StringComparison.Ordinal))
+        if (ids.TryGetValue(levelId, out var rawId)
+            && _doc.GetElement(new ElementId(rawId)) is Level found
+            && found.IsValidObject)
         {
-            _warnings.Add($"Grid {x.Id}: renamed '{x.Name}' to '{resolvedName}' to avoid duplicate or blank grid name.");
+            level = found;
+            return true;
         }
 
-        var grid = Grid.Create(_doc, Line.CreateBound(Point(x.Start), Point(x.End)));
-        grid.Name = resolvedName;
-        return grid;
+        level = null!;
+        return false;
     }
 
-    private static void SetLevel(Element element, BuiltInParameter parameter, string levelId, IDictionary<string, long> ids)
+    private static XYZ ToXyz(SanitizedPoint3Feet pt) => new(pt.X, pt.Y, pt.Z);
+
+    private static CurveLoop BuildCurveLoop(IReadOnlyList<SanitizedPoint3Feet> vertices)
     {
-        var value = element.get_Parameter(parameter);
-        if (value is null || value.IsReadOnly || !value.Set(Id(ids, levelId)))
-            throw new InvalidOperationException($"Element {element.Id}: could not set level constraint {parameter}.");
-    }
-
-    private static void SetRequiredLength(Element element, BuiltInParameter parameter, double millimetres)
-    {
-        var value = element.get_Parameter(parameter);
-        if (value is null || value.IsReadOnly || !value.Set(Feet(millimetres)))
-            throw new InvalidOperationException($"Element {element.Id}: could not set offset {parameter}.");
-    }
-
-    private void SetLength(Element element, BuiltInParameter builtin, string name, double mm, string id)
-    {
-        var parameter = RevitTypeLookupHelper.FindParameter(element, builtin, name);
-        if (parameter is null || parameter.IsReadOnly || parameter.StorageType != StorageType.Double || !parameter.Set(Feet(mm)))
-            _warnings.Add($"Element {id}: {name} parameter unavailable or read-only.");
-    }
-    private ViewPlan GetOrCreateFloorPlan(Level level, ViewFamilyType? planType = null)
-    {
-        var existing = new FilteredElementCollector(_doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
-            .Where(v => !v.IsTemplate && v.GenLevel?.Id == level.Id && v.ViewType == ViewType.FloorPlan)
-            .OrderBy(v => v.Id.Value).FirstOrDefault();
-        if (existing is not null) return existing;
-
-        planType ??= new FilteredElementCollector(_doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
-            .Where(t => t.ViewFamily == ViewFamily.FloorPlan).OrderBy(t => t.Id.Value).FirstOrDefault()
-            ?? throw new InvalidOperationException("No floor plan view type in template.");
-
-        var usedViewNames = new FilteredElementCollector(_doc).OfClass(typeof(View)).Cast<View>()
-            .Select(v => v.Name)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var view = ViewPlan.Create(_doc, planType.Id, level.Id);
-        if (usedViewNames.Contains(view.Name))
+        var loop = new CurveLoop();
+        for (var i = 0; i < vertices.Count; i++)
         {
-            var resolved = ElementNameResolver.ResolveUniqueName(view.Name, usedViewNames, fallbackPrefix: "FloorPlan");
-            if (!string.Equals(view.Name, resolved, StringComparison.Ordinal)) view.Name = resolved;
+            loop.Append(Line.CreateBound(ToXyz(vertices[i]), ToXyz(vertices[(i + 1) % vertices.Count])));
         }
-        return view;
+
+        return loop;
     }
 
-    private void AddRoomBoundaries(Level level, IReadOnlyList<Point2> points)
-    {
-        var view = GetOrCreateFloorPlan(level);
-        var curves = new CurveArray();
-        var count = points.Count > 1 && points[0] == points[^1] ? points.Count - 1 : points.Count;
-        for (var i = 0; i < count; i++)
-        {
-            var a = points[i]; var b = points[(i + 1) % count];
-            curves.Append(Line.CreateBound(new XYZ(Feet(a.X), Feet(a.Y), level.Elevation), new XYZ(Feet(b.X), Feet(b.Y), level.Elevation)));
-        }
-        var plane = SketchPlane.Create(_doc, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, level.Elevation)));
-        _doc.Create.NewRoomBoundaryLines(plane, curves, view);
-    }
-    private static double Feet(double mm) => mm / 304.8;
-    private static XYZ Point(Point2 p) => new(Feet(p.X), Feet(p.Y), 0);
-    private static Point2 InteriorPoint(IReadOnlyList<Point2> polygon)
+    private static SanitizedPoint3Feet InteriorPointFeet(IReadOnlyList<SanitizedPoint3Feet> polygon)
     {
         var ys = polygon.Select(p => p.Y).Distinct().Order().ToArray();
         for (var i = 1; i < ys.Length; i++)
@@ -325,79 +260,22 @@ internal sealed class LiveModelBuildDocument : IModelBuildDocument
             var intersections = new List<double>();
             for (var j = 0; j < polygon.Count; j++)
             {
-                var a = polygon[j]; var b = polygon[(j + 1) % polygon.Count];
-                if ((a.Y > y) != (b.Y > y)) intersections.Add(a.X + (y - a.Y) * (b.X - a.X) / (b.Y - a.Y));
+                var a = polygon[j];
+                var b = polygon[(j + 1) % polygon.Count];
+                if ((a.Y > y) != (b.Y > y))
+                {
+                    intersections.Add(a.X + (y - a.Y) * (b.X - a.X) / (b.Y - a.Y));
+                }
             }
+
             intersections.Sort();
-            if (intersections.Count >= 2) return new Point2((intersections[0] + intersections[1]) / 2, y);
+            if (intersections.Count >= 2)
+            {
+                return new SanitizedPoint3Feet((intersections[0] + intersections[1]) / 2, y, 0);
+            }
         }
+
         throw new InvalidOperationException("Room boundary has no interior.");
-    }
-    private static ElementId Id(IDictionary<string, long> ids, string key) => new(ids[key]);
-    private static CurveLoop Loop(IReadOnlyList<Point2> points)
-    {
-        if (points.Count < 3) throw new InvalidOperationException("A floor requires at least three points.");
-        var loop = new CurveLoop();
-        for (var i = 0; i < points.Count; i++) loop.Append(Line.CreateBound(Point(points[i]), Point(points[(i + 1) % points.Count])));
-        return loop;
-    }
-    private void CreateRequestedDocuments()
-    {
-        var options = _documentOptions;
-        if (options is null || !(options.GenerateFloorPlans || options.GenerateElevations || options.GenerateSchedules || options.GenerateAnnotations)) return;
-        using var tx = new Transaction(_doc, "Reviteer documentation");
-        if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start documentation transaction.");
-        var levels = new FilteredElementCollector(_doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(x => x.Elevation).ThenBy(x => x.Id.Value).ToArray();
-        var planType = new FilteredElementCollector(_doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().FirstOrDefault(x => x.ViewFamily == ViewFamily.FloorPlan);
-        var plans = new List<ViewPlan>();
-        if (options.GenerateFloorPlans || options.GenerateElevations || options.GenerateAnnotations)
-        {
-            if (planType is null) throw new InvalidOperationException("No floor plan view type in template.");
-            foreach (var level in levels)
-            {
-                var plan = options.GenerateFloorPlans
-                    ? GetOrCreateFloorPlan(level, planType)
-                    : new FilteredElementCollector(_doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().FirstOrDefault(x => !x.IsTemplate && x.ViewType == ViewType.FloorPlan && x.GenLevel?.Id == level.Id);
-                if (plan is not null) plans.Add(plan);
-            }
-            if (plans.Count == 0 && (options.GenerateElevations || options.GenerateAnnotations)) throw new InvalidOperationException("A floor plan is required to create elevations or annotations.");
-        }
-        if (options.GenerateElevations)
-        {
-            var type = new FilteredElementCollector(_doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().FirstOrDefault(x => x.ViewFamily == ViewFamily.Elevation)
-                ?? throw new InvalidOperationException("No elevation view type in template.");
-            foreach (var plan in plans)
-            {
-                var marker = ElevationMarker.CreateElevationMarker(_doc, type.Id, XYZ.Zero, 100);
-                for (var i = 0; i < 4; i++) marker.CreateElevation(_doc, plan.Id, i);
-            }
-        }
-        if (options.GenerateSchedules) ViewSchedule.CreateSchedule(_doc, new ElementId(BuiltInCategory.OST_Walls));
-        if (options.GenerateAnnotations)
-        {
-            foreach (var wall in _createdWalls)
-            {
-                var plan = plans.FirstOrDefault(x => x.GenLevel?.Id == wall.LevelId);
-                if (plan is null) continue;
-                var curve = (wall.Location as LocationCurve)?.Curve;
-                if (curve is null) continue;
-                IndependentTag.Create(_doc, plan.Id, new Reference(wall), false, TagMode.TM_ADDBY_CATEGORY, TagOrientation.Horizontal, curve.Evaluate(0.5, true));
-            }
-        }
-        if (tx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Documentation transaction failed.");
-    }
-    public void Save(string outputPath)
-    {
-        CreateRequestedDocuments();
-        if (_group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Model transaction group failed.");
-        _finished = true;
-        _doc.SaveAs(outputPath);
-    }
-    public void Dispose()
-    {
-        if (!_finished && _group.GetStatus() == TransactionStatus.Started) _group.RollBack();
-        _group.Dispose();
-        _doc.Close(false);
     }
 }
 #else
