@@ -84,10 +84,23 @@ try {
     $m.Add('# Reviteer MASTER'); $m.Add(''); $m.Add("Progress: [$('█' * $filled)$('░' * (10 - $filled))] $percent% ($($closed.Count)/$($stories.Count) stories)"); $m.Add(''); $m.Add('| Sprint Milestone | Epic Issue | Stories Done / Total | Gate 2 Status | State |'); $m.Add('| --- | --- | --- | --- | --- |')
     $sprintNames = @(@($milestones | ForEach-Object title) + @($rows | ForEach-Object Sprint) + @($epics | ForEach-Object { Sprint $_ }) | Sort-Object -Unique)
     foreach ($sprint in $sprintNames) {
-        $sprintStories = @($rows | Where-Object Sprint -eq $sprint); $done = @($sprintStories | Where-Object { $_.Issue.state -eq 'closed' }).Count
+        $sprintStories = @($rows | Where-Object Sprint -eq $sprint); $done = @($sprintStories | Where-Object { $_.Issue.state -ieq 'closed' }).Count; $total = $sprintStories.Count
+        $allStoriesClosed = ($total -gt 0) -and ($done -eq $total)
+        $sprintMilestone = @($milestones | Where-Object { $_.title -eq $sprint } | Select-Object -First 1)
+        $milestoneOpen = ($sprintMilestone.Count -gt 0) -and (([string]$sprintMilestone[0].state) -ieq 'open')
         $sprintEpics = @($epics | Where-Object { (Sprint $_) -eq $sprint })
-        if (!$sprintEpics.Count) { $m.Add("| $(Cell $sprint) | None | $done / $($sprintStories.Count) | Not recorded | No epic |") }
-        foreach ($epic in $sprintEpics) { $gate = Field $epic.body 'Gate 2 Status'; if (!$gate) { $gate = 'Not recorded' }; $m.Add("| $(Cell $sprint) | $(IssueLink $epic) | $done / $($sprintStories.Count) | $(Cell $gate) | $($epic.state) |") }
+        if (!$sprintEpics.Count) { $m.Add("| $(Cell $sprint) | None | $done / $total | Pending | No epic |") }
+        foreach ($epic in $sprintEpics) {
+            $epicClosed = ([string]$epic.state) -ieq 'closed'
+            $gate = if ($epicClosed -and $allStoriesClosed) {
+                if ($milestoneOpen) { 'PASS (Milestone Open)' } else { 'PASS' }
+            } elseif (-not $epicClosed -and $allStoriesClosed) {
+                'Ready for Gate 2'
+            } else {
+                'Pending'
+            }
+            $m.Add("| $(Cell $sprint) | $(IssueLink $epic) | $done / $total | $(Cell $gate) | $($epic.state) |")
+        }
     }
     $m.Add(''); $m.Add('## Last 5 completed stories')
     foreach ($r in @($closed | Sort-Object { $_.Issue.closed_at } -Descending | Select-Object -First 5)) { $m.Add("- $(IssueLink $r.Issue) $(Cell $r.Issue.title) — $($r.Model); Requirements: $($r.Requirements); Parallel conflict: $($r.Conflict)") }
