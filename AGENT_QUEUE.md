@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-11-29 02:44:13 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 5 | Figma Gate: 6 | Blocked: 17 | Done: 8/36
+Updated UTC: 2026-11-29 02:49:55 | Active: Sprint 0: Foundation & De-Risking Spikes | Ready: 4 | Figma Gate: 6 | Blocked: 17 | Done: 9/36
 
-## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (8/10 Done)
+## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (9/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ Updated UTC: 2026-11-29 02:44:13 | Active: Sprint 0: Foundation & De-Risking Spi
 | [#14](https://github.com/Yousef-Hegazy/Reviteer/issues/14) | S0-07 / Spike C1 — ACL-Restricted Named Pipe IPC (Current-User SID) & Photino Async Client | DONE | Codex · Med | FR-13, SEC-02, NFR-01 | #15 | Reviteer.Desktop/Features/RevitIpc/, Reviteer.RevitBridge/Features/NamedPipeServer/ |
 | [#15](https://github.com/Yousef-Hegazy/Reviteer/issues/15) | S0-08 / Spike C2 — Multi-Targeted RevitBridge (net8.0-windows;net10.0-windows), ExternalEvent & IFailuresPreprocessor | DONE | Codex · Med | FR-13, FR-14, NFR-05 | #14, #17 | Reviteer.RevitBridge/Features/ExecutionHost/, tests/Reviteer.Tests.Revit/ |
 | [#16](https://github.com/Yousef-Hegazy/Reviteer/issues/16) | S0-09 / Spike D1 — Local PdfPig + RapidOcrNet Benchmark Harness on KSA Office PDFs | READY | Codex · Med | FR-10, NFR-01 | None | Reviteer.Standards/Features/PdfOcrBenchmark/, tests/Reviteer.Tests.Golden/ |
-| [#17](https://github.com/Yousef-Hegazy/Reviteer/issues/17) | S0-10 / Spike D2 — Revit Chained ReferenceArray Dimensions & Collision-Checked Tag Prototype | READY | Codex · Med | FR-15, NFR-04 | #15 | Reviteer.RevitBridge/Features/AnnotationPrototype/, tests/Reviteer.Tests.Revit/ |
+| [#17](https://github.com/Yousef-Hegazy/Reviteer/issues/17) | S0-10 / Spike D2 — Revit Chained ReferenceArray Dimensions & Collision-Checked Tag Prototype | DONE | Codex · Med | FR-15, NFR-04 | #15 | Reviteer.RevitBridge/Features/AnnotationPrototype/, tests/Reviteer.Tests.Revit/ |
 
 ## Sprint 1: Single-Floor Vertical Slice — Epic [#3](https://github.com/Yousef-Hegazy/Reviteer/issues/3) (0/7 Done)
 
@@ -54,7 +54,7 @@ Updated UTC: 2026-11-29 02:44:13 | Active: Sprint 0: Foundation & De-Risking Spi
 | --- | --- | --- | --- | --- | --- | --- |
 | [#34](https://github.com/Yousef-Hegazy/Reviteer/issues/34) | S4-01 / Automated Floor Plans, Roof Plan, 4 Elevations, Cross Sections & View Templates | BLOCKED (#20) | Codex · Med | FR-15, NFR-04 | #37 | Reviteer.RevitBridge/Features/ViewGeneration/ |
 | [#35](https://github.com/Yousef-Hegazy/Reviteer/issues/35) | S4-02 / Automated Door, Window, Room & Wall Schedules Generation | BLOCKED (#20) | Codex · Med | FR-15, NFR-04 | #37 | Reviteer.RevitBridge/Features/ScheduleGeneration/ |
-| [#36](https://github.com/Yousef-Hegazy/Reviteer/issues/36) | S4-03 / Deterministic Chained Dimensioning & Collision-Avoiding Tag Placement Engine | BLOCKED (#17, #34) | Codex · Med | FR-15, NFR-04, NFR-07 | None | Reviteer.RevitBridge/Features/DimensionAndTag/ |
+| [#36](https://github.com/Yousef-Hegazy/Reviteer/issues/36) | S4-03 / Deterministic Chained Dimensioning & Collision-Avoiding Tag Placement Engine | BLOCKED (#34) | Codex · Med | FR-15, NFR-04, NFR-07 | None | Reviteer.RevitBridge/Features/DimensionAndTag/ |
 | [#37](https://github.com/Yousef-Hegazy/Reviteer/issues/37) | S4-04 / Automated A1/A3 Titleblock Sheet Viewport Packing | BLOCKED (#34, #35) | Codex · Med | FR-15, NFR-04 | #34, #35 | Reviteer.RevitBridge/Features/SheetPacking/ |
 | [#38](https://github.com/Yousef-Hegazy/Reviteer/issues/38) | S4-05 / Interactive Round-Trip QA & Compliance Report Viewer + PDF/HTML/JSON Export Slice | NEEDS FIGMA | Gemini · Med | FR-16, NFR-01, NFR-09 | None | UI/features/qa-reports/ |
 
