@@ -1,0 +1,107 @@
+import type { BuildingLevel, CadEntity, OpeningElement, WallElement } from '@/shared/contracts/generated';
+
+/** Coordinates are millimetres: CAD X/Y maps to Three X/Z, elevation to Y. */
+export interface GeometryRequest {
+  id: string;
+  entities: readonly CadEntity[];
+  walls: readonly WallElement[];
+  openings: readonly OpeningElement[];
+  levels: readonly BuildingLevel[];
+}
+
+export interface GeometryBatch {
+  positions: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface GeometryResponse {
+  id: string;
+  /** Independent line-segment batches preserve CAD layer toggles. */
+  cad: Record<string, GeometryBatch>;
+  walls: GeometryBatch;
+}
+
+interface MutableBatch { positions: number[]; indices: number[] }
+const batch = (): MutableBatch => ({ positions: [], indices: [] });
+const freeze = (b: MutableBatch): GeometryBatch => ({ positions: new Float32Array(b.positions), indices: new Uint32Array(b.indices) });
+
+function line(b: MutableBatch, a: readonly number[], c: readonly number[]) {
+  const i = b.positions.length / 3;
+  b.positions.push(...a, ...c);
+  b.indices.push(i, i + 1);
+}
+
+function cadEntity(b: MutableBatch, entity: CadEntity) {
+  const points = entity.points;
+  const point = (index: number) => [points[index].x, points[index].z, points[index].y];
+  const arc = (cx: number, cy: number, radius: number, start: number, sweep: number, z0: number, z1: number) => {
+    const count = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 18)));
+    const at = (t: number) => [cx + radius * Math.cos(start + sweep * t), z0 + (z1 - z0) * t, cy + radius * Math.sin(start + sweep * t)];
+    for (let i = 0; i < count; i++) line(b, at(i / count), at((i + 1) / count));
+  };
+  const type = entity.type.toUpperCase();
+  if ((type === 'CIRCLE' || type === 'ARC') && points.length && entity.radiusMm && entity.radiusMm > 0) {
+    const start = (entity.startAngleDeg ?? 0) * Math.PI / 180;
+    const end = (entity.endAngleDeg ?? 0) * Math.PI / 180;
+    const sweep = type === 'CIRCLE' ? 2 * Math.PI : ((end - start) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    if (sweep > 0) arc(points[0].x, points[0].y, entity.radiusMm, start, sweep, points[0].z, points[0].z);
+    return;
+  }
+  const segment = (i: number, j: number) => {
+    const a = points[i], c = points[j], bulge = entity.vertexBulges?.[i] ?? 0;
+    const dx = c.x - a.x, dy = c.y - a.y, chord = Math.hypot(dx, dy);
+    if (!bulge || !chord) { line(b, point(i), point(j)); return; }
+    const offset = chord * (1 - bulge * bulge) / (4 * bulge);
+    const cx = (a.x + c.x) / 2 - dy / chord * offset;
+    const cy = (a.y + c.y) / 2 + dx / chord * offset;
+    arc(cx, cy, Math.hypot(a.x - cx, a.y - cy), Math.atan2(a.y - cy, a.x - cx), 4 * Math.atan(bulge), a.z, c.z);
+  };
+  for (let i = 1; i < points.length; i++) segment(i - 1, i);
+  if (entity.isClosed && points.length > 2) segment(points.length - 1, 0);
+}
+
+type Cut = { left: number; right: number; bottom: number; top: number };
+function wallGeometry(b: MutableBatch, wall: WallElement, openings: readonly OpeningElement[], elevation: number) {
+  const dx = wall.end.x - wall.start.x, dz = wall.end.y - wall.start.y;
+  const length = Math.hypot(dx, dz), height = wall.heightMm, half = wall.thicknessMm / 2;
+  if (!(length > 0 && height > 0 && half > 0)) return;
+  const ux = dx / length, uz = dz / length;
+  const cuts: Cut[] = openings.filter(o => o.wallId === wall.id && o.widthMm > 0 && o.heightMm > 0).map(o => {
+    const center = (o.position.x - wall.start.x) * ux + (o.position.y - wall.start.y) * uz;
+    return { left: Math.max(0, center - o.widthMm / 2), right: Math.min(length, center + o.widthMm / 2), bottom: Math.max(0, o.sillHeightMm), top: Math.min(height, o.sillHeightMm + o.heightMm) };
+  }).filter(c => c.left < c.right && c.bottom < c.top);
+  const xs = [...new Set([0, length, ...cuts.flatMap(c => [c.left, c.right])])].sort((a, c) => a - c);
+  const ys = [...new Set([0, height, ...cuts.flatMap(c => [c.bottom, c.top])])].sort((a, c) => a - c);
+  const solid = (i: number, j: number) => i >= 0 && j >= 0 && i < xs.length - 1 && j < ys.length - 1 && !cuts.some(c => (xs[i] + xs[i + 1]) / 2 > c.left && (xs[i] + xs[i + 1]) / 2 < c.right && (ys[j] + ys[j + 1]) / 2 > c.bottom && (ys[j] + ys[j + 1]) / 2 < c.top);
+  const vertex = (x: number, y: number, side: number) => [wall.start.x + ux * x - uz * side, elevation + y, wall.start.y + uz * x + ux * side];
+  const quad = (a: number[], c: number[], d: number[], e: number[]) => {
+    const i = b.positions.length / 3;
+    b.positions.push(...a, ...c, ...d, ...e);
+    b.indices.push(i, i + 2, i + 1, i, i + 3, i + 2);
+  };
+  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+    if (!solid(i, j)) continue;
+    const [x0, x1, y0, y1] = [xs[i], xs[i + 1], ys[j], ys[j + 1]];
+    const v = (x: number, y: number, s: number) => vertex(x, y, s);
+    quad(v(x0,y0,half),v(x0,y1,half),v(x1,y1,half),v(x1,y0,half));
+    quad(v(x1,y0,-half),v(x1,y1,-half),v(x0,y1,-half),v(x0,y0,-half));
+    if (!solid(i - 1,j)) quad(v(x0,y0,-half),v(x0,y1,-half),v(x0,y1,half),v(x0,y0,half));
+    if (!solid(i + 1,j)) quad(v(x1,y0,half),v(x1,y1,half),v(x1,y1,-half),v(x1,y0,-half));
+    if (!solid(i,j - 1)) quad(v(x0,y0,half),v(x1,y0,half),v(x1,y0,-half),v(x0,y0,-half));
+    if (!solid(i,j + 1)) quad(v(x0,y1,-half),v(x1,y1,-half),v(x1,y1,half),v(x0,y1,half));
+  }
+}
+
+export function buildGeometry(request: GeometryRequest): GeometryResponse {
+  const layers = new Map<string, MutableBatch>();
+  for (const entity of request.entities) {
+    let layer = layers.get(entity.layer);
+    if (!layer) { layer = batch(); layers.set(entity.layer, layer); }
+    cadEntity(layer, entity);
+  }
+  const walls = batch();
+  const elevations = new Map(request.levels.map(level => [level.id, level.elevationMm]));
+  for (const wall of request.walls) wallGeometry(walls, wall, request.openings, elevations.get(wall.levelId) ?? 0);
+  return { id: request.id, cad: Object.fromEntries([...layers].map(([name, data]) => [name, freeze(data)])), walls: freeze(walls) };
+}
+
