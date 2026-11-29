@@ -109,5 +109,75 @@
     "zoomIn": "Zoom in",
     "sample": "Sample preview",
     "selection": "Selection"
+  },
+  "preflight": {
+    "summaryLabel": "Pre-flight summary",
+    "readyCount": "{{count}} Ready",
+    "exceptionsCount": "{{count}} Exceptions",
+    "amberCount": "{{count}} Amber",
+    "blockingCount": "{{count}} Blocking",
+    "drawerTitle": "Pre-Flight Exceptions",
+    "drawerSubtitle": "Review amber CAD deviations before building in Revit",
+    "searchPlaceholder": "Search layer or element ID...",
+    "filterGroupLabel": "Exception reason filter",
+    "emptyResults": "No matching exceptions.",
+    "selectPrompt": "Select an exception row to remap or override.",
+    "elementLabel": "Element {{id}} · {{layer}}",
+    "instanceCount": "{{count}} instances",
+    "resetOverrides": "Reset Overrides",
+    "acceptAndBuild": "Accept & Build in Revit",
+    "filters": {
+      "all": "All ({{count}})",
+      "unmapped": "Unmapped ({{count}})",
+      "fallback": "Fallback ({{count}})",
+      "ambiguous": "Ambiguous ({{count}})",
+      "deviation": "Deviation ({{count}})"
+    },
+    "reasons": {
+      "ready": "Ready",
+      "unmapped": "Unmapped",
+      "fallback": "Fallback",
+      "ambiguous": "Ambiguous",
+      "deviation": "Deviation"
+    },
+    "columns": {
+      "element": "Element",
+      "layer": "CAD Layer",
+      "reason": "Reason",
+      "fix": "Suggested Fix"
+    },
+    "tiers": {
+      "tier1": "Tier 1: Remap",
+      "tier2": "Tier 2: Tolerance",
+      "tier3": "Tier 3: Wall Type"
+    },
+    "tier1": {
+      "category": "Revit Category",
+      "family": "Revit Family / Type",
+      "level": "Level",
+      "heightMm": "Height (mm)",
+      "sillMm": "Sill (mm)",
+      "applyElement": "Apply to Element",
+      "applyLayer": "Apply to {{layer}} ({{count}})"
+    },
+    "tier2": {
+      "templatePath": "Revit Template (.rte)",
+      "floorPlans": "Floor Plans",
+      "elevations": "Elevations",
+      "schedules": "Schedules",
+      "annotations": "Annotations",
+      "gapTolerance": "Gap Healing Tolerance",
+      "wallPairingMax": "Wall Pairing Max Thickness",
+      "saveSettings": "Save Tolerance Settings"
+    },
+    "tier3": {
+      "heading": "Non-Standard Wall Thickness",
+      "sourceType": "Base Wall Type",
+      "newTypeName": "New Wall Type Name",
+      "thicknessMm": "Thickness (mm)",
+      "profileName": "Firm Profile",
+      "duplicateAndSave": "Duplicate & Save to Profile",
+      "savedMessage": "Saved {{detail}} to profile."
+    }
   }
 }

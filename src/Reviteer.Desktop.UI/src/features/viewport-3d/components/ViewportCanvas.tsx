@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { useTranslation } from 'react-i18next';
+import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
+import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
 import { useViewportModelQuery } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { ViewportScene } from '@/features/viewport-3d/components/ViewportScene';
@@ -32,10 +34,12 @@ export function ViewportCanvas() {
       <span>{preview === previewFixture ? t('viewport.level') : (preview?.semanticModel.levels[0]?.name ?? t('viewport.level'))} · 1:50 · {t('viewport.units')}</span>
       <span className="font-mono tabular-nums" dir="ltr">{t('viewport.coords')} X: {coords.x.toFixed(0)} Y: {coords.y.toFixed(0)} Z: {coords.z.toFixed(0)}</span>
       <span className="font-mono tabular-nums">{selected ? `${t('viewport.selection')}: ${selected}` : preview === previewFixture ? t('viewport.sample') : ''}</span>
+      <PreflightStatusTrigger />
     </div>
     <Canvas frameloop="demand" dpr={[1, 2]} onPointerMissed={() => useViewportStore.getState().select(null)}>
       {geometry && preview && <ViewportScene data={geometry} preview={preview}/>}
     </Canvas>
+    <AmberExceptionDrawer />
     <div role="group" aria-label={t('viewport.projection')} className="absolute bottom-4 start-1/2 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-lg border bg-card p-1 shadow-md rtl:translate-x-1/2">
       <Button type="button" size="sm" variant={mode === '2d' ? 'default' : 'ghost'} aria-pressed={mode === '2d'} onClick={() => setMode('2d')}>{t('viewport.plan')}</Button>
       <Button type="button" size="sm" variant={mode === '3d' ? 'default' : 'ghost'} aria-pressed={mode === '3d'} onClick={() => setMode('3d')}>{t('viewport.bim')}</Button>

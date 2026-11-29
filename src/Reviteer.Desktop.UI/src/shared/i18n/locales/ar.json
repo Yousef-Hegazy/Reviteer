@@ -109,5 +109,75 @@
     "zoomIn": "تكبير",
     "sample": "معاينة نموذجية",
     "selection": "العنصر المحدد"
+  },
+  "preflight": {
+    "summaryLabel": "ملخص ما قبل البناء",
+    "readyCount": "{{count}} جاهز",
+    "exceptionsCount": "{{count}} استثناء",
+    "amberCount": "{{count}} تحذير",
+    "blockingCount": "{{count}} حرج",
+    "drawerTitle": "استثناءات ما قبل البناء",
+    "drawerSubtitle": "مراجعة الانحرافات قبل البناء في ريفيت",
+    "searchPlaceholder": "بحث بالطبقة أو العنصر...",
+    "filterGroupLabel": "تصفية أسباب الاستثناء",
+    "emptyResults": "لا توجد استثناءات مطابقة.",
+    "selectPrompt": "اختر صف استثناء لإعادة التعيين أو التعديل.",
+    "elementLabel": "العنصر {{id}} · {{layer}}",
+    "instanceCount": "{{count}} عناصر",
+    "resetOverrides": "إعادة تعيين",
+    "acceptAndBuild": "اعتماد والبناء في ريفيت",
+    "filters": {
+      "all": "الكل ({{count}})",
+      "unmapped": "غير معيّن ({{count}})",
+      "fallback": "بديل ({{count}})",
+      "ambiguous": "غامض ({{count}})",
+      "deviation": "انحراف ({{count}})"
+    },
+    "reasons": {
+      "ready": "جاهز",
+      "unmapped": "غير معيّن",
+      "fallback": "بديل",
+      "ambiguous": "غامض",
+      "deviation": "انحراف"
+    },
+    "columns": {
+      "element": "العنصر",
+      "layer": "طبقة CAD",
+      "reason": "السبب",
+      "fix": "الإصلاح المقترح"
+    },
+    "tiers": {
+      "tier1": "المستوى 1: تعيين",
+      "tier2": "المستوى 2: التسامح",
+      "tier3": "المستوى 3: الجدار"
+    },
+    "tier1": {
+      "category": "فئة ريفيت",
+      "family": "عائلة / نوع ريفيت",
+      "level": "الطابق",
+      "heightMm": "الارتفاع (مم)",
+      "sillMm": "الجلسة (مم)",
+      "applyElement": "تطبيق على العنصر",
+      "applyLayer": "تطبيق على {{layer}} ({{count}})"
+    },
+    "tier2": {
+      "templatePath": "قالب ريفيت (.rte)",
+      "floorPlans": "المساقط الأفقية",
+      "elevations": "الواجهات",
+      "schedules": "الجداول",
+      "annotations": "الأبعاد والوسوم",
+      "gapTolerance": "تسامح إغلاق الفجوات",
+      "wallPairingMax": "أقصى سماكة لازدواج الجدران",
+      "saveSettings": "حفظ إعدادات التسامح"
+    },
+    "tier3": {
+      "heading": "سماكة جدار غير قياسية",
+      "sourceType": "نوع الجدار الأساسي",
+      "newTypeName": "اسم النوع الجديد",
+      "thicknessMm": "السماكة (مم)",
+      "profileName": "ملف المكتب",
+      "duplicateAndSave": "نسخ وحفظ في الملف",
+      "savedMessage": "تم حفظ {{detail}} في الملف."
+    }
   }
 }
