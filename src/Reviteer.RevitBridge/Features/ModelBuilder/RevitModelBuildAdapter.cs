@@ -124,8 +124,9 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
             var status = tx.Commit();
             if (status != TransactionStatus.Committed) throw new InvalidOperationException($"{pass.Pass} transaction rolled back ({status}).");
             var records = _failures.GetRecords().Skip(before).ToArray();
-            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records),
-                records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).ToArray());
+            var passErrors = BuildWarningAggregator.AggregateErrors(
+                records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description));
+            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors);
         }
         catch (OperationCanceledException)
         {
@@ -136,8 +137,9 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         {
             if (tx.GetStatus() == TransactionStatus.Started) tx.RollBack();
             var records = _failures.GetRecords().Skip(before).ToArray();
-            return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds, CollectPassWarnings(records),
-                records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).Append(ex.Message).ToArray());
+            var passErrors = BuildWarningAggregator.AggregateErrors(
+                records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).Append(ex.Message));
+            return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors);
         }
     }
 

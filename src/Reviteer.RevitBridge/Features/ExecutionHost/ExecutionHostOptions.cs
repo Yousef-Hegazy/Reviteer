@@ -24,7 +24,7 @@ public sealed class ExecutionHostOptions
     /// <summary>
     /// Default maximum number of failure resolution passes allowed per transaction before rolling back.
     /// </summary>
-    public const int DefaultMaxResolutionPasses = 3;
+    public const int DefaultMaxResolutionPasses = 5;
 
     /// <summary>
     /// Default Win32 / Revit TaskDialog override result (1 = OK).

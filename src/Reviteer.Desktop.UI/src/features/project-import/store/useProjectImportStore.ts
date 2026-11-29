@@ -28,6 +28,19 @@ function dedupeStrings(items: readonly string[]): string[] {
   return Array.from(new Set(items.map((item) => item.trim()).filter(Boolean)));
 }
 
+function summarizeErrors(items: readonly string[]): string | null {
+  const counts = new Map<string, number>();
+  for (const raw of items) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    counts.set(trimmed, (counts.get(trimmed) ?? 0) + 1);
+  }
+  if (counts.size === 0) return null;
+  return Array.from(counts.entries())
+    .map(([msg, count]) => (count > 1 ? `${msg} (${count} total)` : msg))
+    .join('; ');
+}
+
 function deriveOutputPath(files: readonly QueuedCadFile[]): string {
   const primary = files.find((f) => f.role === 'primary') ?? files[0];
   if (!primary) {
@@ -259,7 +272,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
           : (latestProgress?.percent ?? state.percent);
 
       const isTerminal = snapshot.status !== 'running';
-      const buildError = snapshot.result?.build.errors[0] ?? null;
+      const buildError = summarizeErrors(snapshot.result?.build.errors ?? []);
 
       return {
         jobId: isTerminal ? null : state.jobId,

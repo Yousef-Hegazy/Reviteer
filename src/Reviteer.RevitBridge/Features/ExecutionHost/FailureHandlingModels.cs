@@ -33,6 +33,24 @@ public enum FailureDisposition
 }
 
 /// <summary>
+/// Resolution types mirroring Revit's <c>FailureResolutionType</c> enumeration.
+/// </summary>
+public enum RevitFailureResolutionType
+{
+    Default = 0,
+    DetachElements = 1,
+    UnlockConstraints = 2,
+    FixElements = 3,
+    MoveElements = 4,
+    SetValue = 5,
+    SkipElements = 6,
+    CreateElements = 7,
+    QuitEditMode = 8,
+    DeleteElements = 9,
+    Others = 10
+}
+
+/// <summary>
 /// Revit-agnostic descriptor of a single <c>FailureMessageAccessor</c>.
 /// </summary>
 public sealed record FailureMessageDescriptor(
@@ -41,7 +59,8 @@ public sealed record FailureMessageDescriptor(
     string Description,
     IReadOnlyList<long> FailingElementIds,
     bool HasResolutions,
-    string? DefaultResolutionCaption = null);
+    string? DefaultResolutionCaption = null,
+    IReadOnlyList<RevitFailureResolutionType>? PermittedResolutionTypes = null);
 
 /// <summary>
 /// Structured diagnostic record emitted for every warning/error seen during transaction preprocessing.
@@ -74,6 +93,21 @@ public interface IFailureOperations
     /// Applies the default resolution to the specified error message.
     /// </summary>
     void ResolveFailure(FailureMessageDescriptor failure);
+
+    /// <summary>
+    /// Applies a specific resolution type (or default if <see langword="null"/>) to the specified error message,
+    /// returning <see langword="false"/> if Revit rejects the resolution attempt.
+    /// </summary>
+    bool TryResolveFailure(FailureMessageDescriptor failure, RevitFailureResolutionType? resolutionType = null)
+    {
+        ResolveFailure(failure);
+        return true;
+    }
+
+    /// <summary>
+    /// Deletes the specified failing elements from the transaction as a last-resort non-fatal recovery.
+    /// </summary>
+    bool DeleteElements(IReadOnlyList<long> elementIds) => false;
 }
 
 /// <summary>

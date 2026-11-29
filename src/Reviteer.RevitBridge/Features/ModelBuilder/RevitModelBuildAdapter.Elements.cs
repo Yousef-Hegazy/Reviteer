@@ -128,6 +128,9 @@ internal sealed partial class LiveModelBuildDocument
             false,
             false);
 
+        WallUtils.DisallowWallJoinAtEnd(wall, 0);
+        WallUtils.DisallowWallJoinAtEnd(wall, 1);
+
         RevitParameterHelper.TrySetElementId(wall, BuiltInParameter.WALL_BASE_CONSTRAINT, baseLevel.Id, $"Wall {x.Id}", _warnings);
         RevitParameterHelper.TrySetDouble(wall, BuiltInParameter.WALL_BASE_OFFSET, wallPlan.BaseOffsetFeet, $"Wall {x.Id}", _warnings);
 

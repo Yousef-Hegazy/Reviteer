@@ -51,19 +51,26 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
                 progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "started"));
                 var result = document.ExecutePass(pass, ids, token);
                 passes.Add(result);
-                if (result.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", result.Errors));
+                if (result.Errors.Count > 0)
+                {
+                    var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
+                    var aggregatedErrors = BuildWarningAggregator.AggregateErrors(result.Errors);
+                    return new(false, null, passes, aggregatedWarnings, aggregatedErrors, watch.ElapsedMilliseconds);
+                }
                 progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "completed"));
             }
             token.ThrowIfCancellationRequested();
             document.Save(request.OutputRvtPath);
-            var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
-            return new(true, request.OutputRvtPath, passes, aggregatedWarnings, [], watch.ElapsedMilliseconds);
+            var finalWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
+            return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
-            return new(false, null, passes, aggregatedWarnings, [ex.Message], watch.ElapsedMilliseconds);
+            var aggregatedErrors = BuildWarningAggregator.AggregateErrors(
+                passes.SelectMany(p => p.Errors).Append(ex.Message));
+            return new(false, null, passes, aggregatedWarnings, aggregatedErrors, watch.ElapsedMilliseconds);
         }
     }
 }
