@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 17:44:10 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 8 | Figma Gate: 2 | Blocked: 4 | Done: 22/36
+Updated UTC: 2026-11-29 17:56:45 | Active: Sprint 2: Unified 2D/3D R3F Viewer & Exception UX | Ready: 7 | Figma Gate: 2 | Blocked: 4 | Done: 23/36
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -38,11 +38,11 @@ Updated UTC: 2026-11-29 17:44:10 | Active: Sprint 2: Unified 2D/3D R3F Viewer & 
 | [#27](https://github.com/Yousef-Hegazy/Reviteer/issues/27) | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | DONE | Gemini · Med | FR-12, NFR-01, NFR-09 | #28 | UI/features/preflight-exceptions/ |
 | [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | DONE | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
 
-## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (0/5 Done)
+## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (1/5 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
-| [#29](https://github.com/Yousef-Hegazy/Reviteer/issues/29) | S3-01 / Multi-Floor Stacking, Basepoint Alignment, Shafts, Roofs & Najdi Parapet Solver | READY | Codex · Med | FR-06, FR-09, NFR-02 | None | Reviteer.GeometryEngine/Features/MultiStoryStacking/ |
+| [#29](https://github.com/Yousef-Hegazy/Reviteer/issues/29) | S3-01 / Multi-Floor Stacking, Basepoint Alignment, Shafts, Roofs & Najdi Parapet Solver | DONE | Codex · Med | FR-06, FR-09, NFR-02 | None | Reviteer.GeometryEngine/Features/MultiStoryStacking/ |
 | [#30](https://github.com/Yousef-Hegazy/Reviteer/issues/30) | S3-02 / 3-Tier Height Resolution Cascade (Elevation/Schedule Extract -> Profile Defaults -> Level Binding) | READY | Codex · Med | FR-07, NFR-07 | #31 | Reviteer.Enrichment/Features/HeightCascade/ |
 | [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | READY | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
 | [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | READY | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
