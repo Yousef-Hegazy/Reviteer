@@ -10,7 +10,7 @@
 | --- | --- | --- | --- | --- | --- |
 | #22 | S1-05 / Minimal Photino React UX Slice — Drag-and-Drop DWG, Profile Picker, TanStack Query Pipeline & Live Progress | `UI/features/project-import/` | Approved | [Project Import](https://www.figma.com/design/OqF02Eg5sjADgewZK6sps6/Reviteer?node-id=6-5&m=dev) | — |
 | #24 | S2-01 / Web Worker Batched Float32Array Geometry Builder for CAD & Extruded 3D Walls/Openings | `UI/features/viewport-3d/workers/` | N/A (Worker) | — | Consumes 3D Viewport Material Tokens only |
-| #25 | S2-02 / Unified R3F 2D Orthographic + 3D Perspective Viewport (frameloop=demand, 60 FPS, Layer Toggles) | `UI/features/viewport-3d/` | Pending | — | — |
+| #25 | S2-02 / Unified R3F 2D Orthographic + 3D Perspective Viewport (frameloop=demand, 60 FPS, Layer Toggles) | `UI/features/viewport-3d/` | Approved | [English LTR](https://www.figma.com/design/OqF02Eg5sjADgewZK6sps6/Reviteer?node-id=15-1547&m=dev), [Arabic RTL](https://www.figma.com/design/OqF02Eg5sjADgewZK6sps6/Reviteer?node-id=15-2041&m=dev) | Developer prefers the bottom bar in the RTL design. |
 | #27 | S2-04 / Interactive Amber Exception Drawer + Tier 1/2/3 Visual Remapping & Override Controls | `UI/features/preflight-exceptions/` | Pending | — | — |
 | #28 | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | `UI/shared/i18n/`, `UI/shared/theme/` | Pending | — | — |
 | #33 | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | `UI/features/standards-profiles/` | Pending | — | — |
