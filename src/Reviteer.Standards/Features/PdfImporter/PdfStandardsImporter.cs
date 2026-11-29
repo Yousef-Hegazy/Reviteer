@@ -1,0 +1,75 @@
+using Reviteer.Standards.Features.PdfOcrBenchmark;
+
+namespace Reviteer.Standards.Features.PdfImporter;
+
+public enum PdfImportSource { Digital, LocalOcr, CloudOcr }
+
+public sealed record PdfImportPage(int Number, PdfImportSource Source, string Text,
+    IReadOnlyList<IReadOnlyList<string>> Rows, double? Confidence, string? Limitation);
+public sealed record PdfImportResult(IReadOnlyList<PdfImportPage> Pages);
+public sealed record PdfImportOptions(bool CloudConsent = false, double MinimumConfidence = 0.8);
+
+/// <summary>The implementation must call the authenticated Reviteer HTTPS proxy, never an OCR provider directly.</summary>
+public interface ICloudOcrProxy
+{
+    Task<OcrText> RecognizePageAsync(string pdfPath, int pageNumber, CancellationToken cancellationToken);
+}
+
+/// <summary>Extracts local digital text first, then offline OCR; cloud access requires explicit consent.</summary>
+public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy? cloudProxy = null)
+{
+    public async Task<PdfImportResult> ImportAsync(string path, PdfImportOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (!string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("A PDF standards document is required.", nameof(path));
+        options ??= new PdfImportOptions();
+        if (!double.IsFinite(options.MinimumConfidence) || options.MinimumConfidence is < 0 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(options));
+
+        var input = await PdfTextExtractor.ExtractAsync(path, cancellationToken).ConfigureAwait(false);
+        var pages = new List<PdfImportPage>(input.Count);
+        foreach (var page in input)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!string.IsNullOrWhiteSpace(page.Text))
+            {
+                pages.Add(new(page.Number, PdfImportSource.Digital, page.Text, page.Rows, null, null));
+                continue;
+            }
+
+            var texts = new List<OcrText>();
+            string? limitation = page.Images.Count == 0 || page.UndecodableImages > 0
+                ? "Page rendering unavailable or images could not be decoded; OCR may be incomplete." : null;
+            if (page.Images.Count > 1) limitation = "OCR used separate images without reconstructing page layout.";
+            try
+            {
+                foreach (var image in page.Images)
+                    texts.Add(await localOcr.RecognizeAsync(image, cancellationToken).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                limitation = "Local OCR failed; the page requires review.";
+            }
+            var text = string.Join('\n', texts.Select(item => item.Text));
+            var scored = texts.Where(item => item.Confidence.HasValue).ToArray();
+            double? confidence = scored.Length == 0 ? null : scored.Average(item => item.Confidence!.Value);
+            var degraded = string.IsNullOrWhiteSpace(text) || limitation is not null ||
+                confidence is null || confidence < options.MinimumConfidence;
+            var source = PdfImportSource.LocalOcr;
+            if (degraded && options.CloudConsent && cloudProxy is not null)
+            {
+                var cloud = await cloudProxy.RecognizePageAsync(path, page.Number, cancellationToken).ConfigureAwait(false);
+                text = cloud.Text;
+                confidence = cloud.Confidence;
+                source = PdfImportSource.CloudOcr;
+                limitation = string.IsNullOrWhiteSpace(text) ? "Cloud OCR returned no text; the page requires review." : null;
+            }
+            else if (degraded && limitation is null) limitation = "Local OCR confidence is below the threshold; the page requires review.";
+            pages.Add(new(page.Number, source, text, page.Rows, confidence, limitation));
+        }
+        return new(pages);
+    }
+}
