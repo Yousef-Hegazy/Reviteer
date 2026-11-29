@@ -54,5 +54,22 @@
     "doorHead": "Door Head Height",
     "windowSill": "Window Sill Height",
     "fallbackFamily": "Fallback Family"
+  },
+  "environmentHealth": {
+    "settings": "Settings",
+    "tools": "Converter tools",
+    "missing": "No AutoCAD or ODA converter was found. Some drawings may require a converter.",
+    "dismiss": "Dismiss",
+    "installed": "Installed",
+    "notInstalled": "Not installed",
+    "install": "Install ODA Converter",
+    "uac": "Installing the third-party ODA converter may require Windows administrator approval (UAC).",
+    "bootstrap": "Preparing Windows Package Manager…",
+    "installing": "Installing ODA Converter…",
+    "failed": "Installation could not be completed. Download ODA File Converter from its official website.",
+    "download": "Official ODA download",
+    "checking": "Checking tools…",
+    "error": "Could not check tools. Try again.",
+    "retry": "Retry"
   }
 }

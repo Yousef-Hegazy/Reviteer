@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Photino.NET;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.EnvironmentHealth;
 using Reviteer.Desktop.Features.RevitIpc;
 
 namespace Reviteer.Desktop;
@@ -183,6 +184,7 @@ internal static partial class Program
             if (!string.IsNullOrWhiteSpace(root)) roots[role] = [root];
         }
         services.AddConversionPipeline(roots);
+        services.AddEnvironmentHealth();
         services.AddSingleton<IpcDispatcher>();
     }
 

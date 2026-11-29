@@ -91,6 +91,18 @@ export interface ColumnElement {
 
 export type ColumnShape = 'Rectangular' | 'Circular';
 
+export interface EnvironmentHealthStatus {
+  readonly autoCad: boolean;
+  readonly oda: boolean;
+  readonly winget: boolean;
+}
+
+export interface EnvironmentInstallSnapshot {
+  readonly status: string;
+  readonly progress: ReadonlyArray<string>;
+  readonly health?: EnvironmentHealthStatus | null;
+}
+
 export interface FirmProfile {
   readonly name: string;
   readonly defaults: FirmProfileDefaults;

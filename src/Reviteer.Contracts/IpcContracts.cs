@@ -37,6 +37,9 @@ public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int 
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors);
 public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPath, IReadOnlyList<RevitBuildPassSummary> Passes, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, long ElapsedMs);
 
+public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
+public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
+
 /// <summary>
 /// Compile-time System.Text.Json source generation context for Reviteer contracts.
 /// </summary>
@@ -50,6 +53,8 @@ public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPa
 [JsonSerializable(typeof(IpcResponseEnvelope))]
 [JsonSerializable(typeof(PingPayload))]
 [JsonSerializable(typeof(PongResponse))]
+[JsonSerializable(typeof(EnvironmentHealthStatus))]
+[JsonSerializable(typeof(EnvironmentInstallSnapshot))]
 [JsonSerializable(typeof(BuildRevitModelRequest))]
 [JsonSerializable(typeof(BuildRevitModelResponse))]
 [JsonSerializable(typeof(RevitBuildPassProgress))]
