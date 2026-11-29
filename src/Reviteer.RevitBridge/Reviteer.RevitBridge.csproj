@@ -1,9 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>net8.0-windows;net10.0-windows</TargetFrameworks>
+    <Revit2025Dir Condition="'$(Revit2025Dir)' == ''">C:\Program Files\Autodesk\Revit 2025</Revit2025Dir>
+    <Revit2026Dir Condition="'$(Revit2026Dir)' == ''">C:\Program Files\Autodesk\Revit 2026</Revit2026Dir>
+    <RevitApiDir Condition="'$(TargetFramework)' == 'net8.0-windows' And Exists('$(Revit2025Dir)\RevitAPI.dll')">$(Revit2025Dir)</RevitApiDir>
+    <RevitApiDir Condition="'$(TargetFramework)' == 'net8.0-windows' And '$(RevitApiDir)' == '' And Exists('$(Revit2026Dir)\RevitAPI.dll')">$(Revit2026Dir)</RevitApiDir>
+    <RevitApiDir Condition="'$(TargetFramework)' == 'net10.0-windows' And Exists('$(Revit2027Dir)\RevitAPI.dll')">$(Revit2027Dir)</RevitApiDir>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows' And Exists('$(Revit2027Dir)\RevitAPI.dll')">
+  <PropertyGroup Condition="'$(RevitApiDir)' != '' And Exists('$(RevitApiDir)\RevitAPIUI.dll')">
     <DefineConstants>$(DefineConstants);REVIT_API_AVAILABLE</DefineConstants>
   </PropertyGroup>
 
@@ -16,13 +21,13 @@
     <PackageReference Include="Microsoft.Extensions.Logging" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows' And Exists('$(Revit2027Dir)\RevitAPI.dll')">
+  <ItemGroup Condition="'$(RevitApiDir)' != '' And Exists('$(RevitApiDir)\RevitAPIUI.dll')">
     <Reference Include="RevitAPI">
-      <HintPath>$(Revit2027Dir)\RevitAPI.dll</HintPath>
+      <HintPath>$(RevitApiDir)\RevitAPI.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="RevitAPIUI">
-      <HintPath>$(Revit2027Dir)\RevitAPIUI.dll</HintPath>
+      <HintPath>$(RevitApiDir)\RevitAPIUI.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

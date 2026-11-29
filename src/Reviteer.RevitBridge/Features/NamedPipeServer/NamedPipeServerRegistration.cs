@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Reviteer.RevitBridge.Features.ExecutionHost;
+using Reviteer.RevitBridge.Features.ModelBuilder;
 
 namespace Reviteer.RevitBridge.Features.NamedPipeServer;
 
@@ -22,8 +24,12 @@ public static class NamedPipeServerRegistration
         options.Validate();
 
         services.AddLogging();
+        services.AddExecutionHost();
+        services.TryAddTransient<IRevitModelBuildAdapter, RevitModelBuildAdapter>();
+        services.TryAddTransient<ModelBuilder.ModelBuilder>();
         services.TryAddSingleton(options);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipePingCommandHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipeBuildModelCommandHandler>());
         services.TryAddSingleton<RevitNamedPipeServer>();
 
         return services;

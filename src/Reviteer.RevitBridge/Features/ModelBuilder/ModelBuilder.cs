@@ -1,0 +1,106 @@
+using System.Diagnostics;
+using Reviteer.Contracts;
+using Reviteer.RevitBridge.Features.ExecutionHost;
+
+namespace Reviteer.RevitBridge.Features.ModelBuilder;
+
+public enum ModelBuildPass { Levels, Grids, Walls, Columns, Floors, Openings, Rooms }
+public sealed record PlannedModelPass(ModelBuildPass Pass, IReadOnlyList<object> Elements);
+
+/// <summary>Runs on Revit's UI thread. Each pass must commit or roll back atomically.</summary>
+public interface IModelBuildDocument : IDisposable
+{
+    RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken);
+    void Save(string outputPath);
+}
+
+public interface IRevitModelBuildAdapter
+{
+    bool IsAvailable => true;
+    IModelBuildDocument Open(IRevitExecutionContext context, BuildRevitModelRequest request);
+}
+
+public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModelBuildAdapter adapter)
+{
+    public Task<BuildRevitModelResponse> BuildAsync(BuildRevitModelRequest request,
+        IProgress<RevitBuildPassProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.OutputRvtPath);
+        var plan = ModelBuildPlan.Create(request.Model);
+        if (!adapter.IsAvailable)
+        {
+            return Task.FromResult(new BuildRevitModelResponse(false, null, [], [], ["Revit API is unavailable for this build."], 0));
+        }
+        return dispatcher.EnqueueAsync("buildModel", context => Execute(request, () => adapter.Open(context, request), plan, progress, cancellationToken), cancellationToken);
+    }
+
+    private static BuildRevitModelResponse Execute(BuildRevitModelRequest request, Func<IModelBuildDocument> documentFactory,
+        IReadOnlyList<PlannedModelPass> plan, IProgress<RevitBuildPassProgress>? progress, CancellationToken token)
+    {
+        var watch = Stopwatch.StartNew();
+        var passes = new List<RevitBuildPassSummary>();
+        try
+        {
+            using var document = documentFactory();
+            var ids = new Dictionary<string, long>(StringComparer.Ordinal);
+            for (var i = 0; i < plan.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var pass = plan[i];
+                progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "started"));
+                var result = document.ExecutePass(pass, ids, token);
+                passes.Add(result);
+                if (result.Errors.Count > 0) throw new InvalidOperationException(string.Join("; ", result.Errors));
+                progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "completed"));
+            }
+            token.ThrowIfCancellationRequested();
+            document.Save(request.OutputRvtPath);
+            return new(true, request.OutputRvtPath, passes, passes.SelectMany(p => p.Warnings).ToArray(), [], watch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return new(false, null, passes, passes.SelectMany(p => p.Warnings).ToArray(), [ex.Message], watch.ElapsedMilliseconds);
+        }
+    }
+}
+
+public static class ModelBuildPlan
+{
+    public static IReadOnlyList<PlannedModelPass> Create(SemanticBuildingModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var allIds = new HashSet<string>(StringComparer.Ordinal);
+        var levels = Validate(model.Levels, x => x.Id, allIds);
+        var grids = Validate(model.Grids, x => x.Id, allIds);
+        var walls = Validate(model.Walls, x => x.Id, allIds);
+        var columns = Validate(model.Columns, x => x.Id, allIds);
+        var floors = Validate(model.FloorSlabs, x => x.Id, allIds);
+        var openings = Validate(model.Openings, x => x.Id, allIds);
+        var rooms = Validate(model.Rooms, x => x.Id, allIds);
+        var levelIds = levels.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        var wallIds = walls.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in walls.Select(x => x.LevelId).Concat(columns.Select(x => x.LevelId))
+                     .Concat(floors.Select(x => x.LevelId)).Concat(rooms.Select(x => x.LevelId)))
+            if (!levelIds.Contains(id)) throw new ArgumentException($"Unknown level '{id}'.", nameof(model));
+        foreach (var opening in openings)
+            if (!wallIds.Contains(opening.WallId)) throw new ArgumentException($"Unknown wall '{opening.WallId}'.", nameof(model));
+        return [Pass(ModelBuildPass.Levels, levels), Pass(ModelBuildPass.Grids, grids), Pass(ModelBuildPass.Walls, walls),
+            Pass(ModelBuildPass.Columns, columns), Pass(ModelBuildPass.Floors, floors), Pass(ModelBuildPass.Openings, openings), Pass(ModelBuildPass.Rooms, rooms)];
+    }
+
+    private static T[] Validate<T>(IReadOnlyList<T> items, Func<T, string> id, HashSet<string> allIds)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var result = items.OrderBy(id, StringComparer.Ordinal).ToArray();
+        foreach (var item in result)
+        {
+            var key = id(item);
+            if (string.IsNullOrWhiteSpace(key) || !allIds.Add(key))
+                throw new ArgumentException($"Missing or duplicate element ID '{key}'.");
+        }
+        return result;
+    }
+    private static PlannedModelPass Pass<T>(ModelBuildPass pass, T[] elements) => new(pass, elements.Cast<object>().ToArray());
+}

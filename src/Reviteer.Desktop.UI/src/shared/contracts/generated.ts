@@ -10,6 +10,22 @@ export interface BeamElement {
   readonly depthMm: number;
 }
 
+export interface BuildRevitModelRequest {
+  readonly model: SemanticBuildingModel;
+  readonly templatePath?: string | null;
+  readonly outputRvtPath: string;
+  readonly jobId?: string | null;
+}
+
+export interface BuildRevitModelResponse {
+  readonly succeeded: boolean;
+  readonly outputRvtPath?: string | null;
+  readonly passes: ReadonlyArray<RevitBuildPassSummary>;
+  readonly warnings: ReadonlyArray<string>;
+  readonly errors: ReadonlyArray<string>;
+  readonly elapsedMs: number;
+}
+
 export interface BuildingLevel {
   readonly id: string;
   readonly name: string;
@@ -224,6 +240,21 @@ export interface RawCadGraph {
   readonly layers: ReadonlyArray<CadLayer>;
   readonly entities: ReadonlyArray<CadEntity>;
   readonly blocks: ReadonlyArray<CadBlock>;
+}
+
+export interface RevitBuildPassProgress {
+  readonly passName: string;
+  readonly passIndex: number;
+  readonly totalPasses: number;
+  readonly status: string;
+}
+
+export interface RevitBuildPassSummary {
+  readonly passName: string;
+  readonly createdCount: number;
+  readonly elapsedMs: number;
+  readonly warnings: ReadonlyArray<string>;
+  readonly errors: ReadonlyArray<string>;
 }
 
 export interface RoofElement {

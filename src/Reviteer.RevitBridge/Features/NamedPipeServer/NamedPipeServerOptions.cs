@@ -33,7 +33,7 @@ public sealed class NamedPipeServerOptions
     /// <summary>
     /// Per-request execution timeout applied to command handlers.
     /// </summary>
-    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
     /// <summary>
     /// Grace period when draining active connections during server shutdown.
