@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 07:31:01 | Active: Sprint 1: Single-Floor Vertical Slice | Ready: 11 | Figma Gate: 5 | Blocked: 5 | Done: 15/36
+Updated UTC: 2026-11-29 07:45:34 | Active: Sprint 1: Single-Floor Vertical Slice | Ready: 11 | Figma Gate: 5 | Blocked: 4 | Done: 16/36
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -16,7 +16,7 @@ Updated UTC: 2026-11-29 07:31:01 | Active: Sprint 1: Single-Floor Vertical Slice
 | [#16](https://github.com/Yousef-Hegazy/Reviteer/issues/16) | S0-09 / Spike D1 — Local PdfPig + RapidOcrNet Benchmark Harness on KSA Office PDFs | DONE | Codex · Med | FR-10, NFR-01 | None | Reviteer.Standards/Features/PdfOcrBenchmark/, tests/Reviteer.Tests.Golden/ |
 | [#17](https://github.com/Yousef-Hegazy/Reviteer/issues/17) | S0-10 / Spike D2 — Revit Chained ReferenceArray Dimensions & Collision-Checked Tag Prototype | DONE | Codex · Med | FR-15, NFR-04 | #15 | Reviteer.RevitBridge/Features/AnnotationPrototype/, tests/Reviteer.Tests.Revit/ |
 
-## Sprint 1: Single-Floor Vertical Slice — Epic [#3](https://github.com/Yousef-Hegazy/Reviteer/issues/3) (5/7 Done)
+## Sprint 1: Single-Floor Vertical Slice — Epic [#3](https://github.com/Yousef-Hegazy/Reviteer/issues/3) (6/7 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Updated UTC: 2026-11-29 07:31:01 | Active: Sprint 1: Single-Floor Vertical Slice
 | [#20](https://github.com/Yousef-Hegazy/Reviteer/issues/20) | S1-03 / Multi-Pass Revit Builder Commands (Levels, Grids, Walls, Columns, Floors, Openings, Rooms) | DONE | Codex · Med | FR-14, NFR-04, NFR-05 | #23 | Reviteer.RevitBridge/Features/ModelBuilder/ |
 | [#21](https://github.com/Yousef-Hegazy/Reviteer/issues/21) | S1-04 / Photino Async Pipeline Facade + Channel<T> Progress Streaming & Allowlisted Path Guard | DONE | Codex · Med | FR-01, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/ |
 | [#22](https://github.com/Yousef-Hegazy/Reviteer/issues/22) | S1-05 / Minimal Photino React UX Slice — Drag-and-Drop DWG, Profile Picker, TanStack Query Pipeline & Live Progress | DONE | Gemini · Med | FR-01, FR-13, NFR-01, NFR-09 | None | UI/features/project-import/ |
-| [#23](https://github.com/Yousef-Hegazy/Reviteer/issues/23) | S1-06 / Bundled Starter .rte Template Verification & Single-Floor End-to-End Smoke Test | READY | Codex · Med | FR-14, NFR-04, NFR-07 | #20 | templates/, tests/Reviteer.Tests.Revit/Features/SingleFloorSmoke/ |
+| [#23](https://github.com/Yousef-Hegazy/Reviteer/issues/23) | S1-06 / Bundled Starter .rte Template Verification & Single-Floor End-to-End Smoke Test | DONE | Codex · Med | FR-14, NFR-04, NFR-07 | #20 | templates/, tests/Reviteer.Tests.Revit/Features/SingleFloorSmoke/ |
 | [#43](https://github.com/Yousef-Hegazy/Reviteer/issues/43) | S1-07: Environment Health Check — Startup ODA Alert & Async winget Bootstrap/Installer | READY | Codex · Med | FR-03, NFR-01, NFR-09, SEC-05 | None | Reviteer.Desktop/Features/EnvironmentHealth/, UI/features/environment-health/ |
 
 ## Sprint 2: Unified 2D/3D R3F Viewer & Exception UX — Epic [#4](https://github.com/Yousef-Hegazy/Reviteer/issues/4) (0/5 Done)
@@ -63,7 +63,7 @@ Updated UTC: 2026-11-29 07:31:01 | Active: Sprint 1: Single-Floor Vertical Slice
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#39](https://github.com/Yousef-Hegazy/Reviteer/issues/39) | S5-01 / Revit Process Watchdog, Heartbeat Crash Recovery & Anonymized Diagnostic Zip Exporter | READY | Codex · Med | NFR-07, SEC-02 | None | Reviteer.Desktop/Features/ProcessWatchdog/ |
-| [#40](https://github.com/Yousef-Hegazy/Reviteer/issues/40) | S5-02 / Zero-Admin Per-User Installer (Inno Setup) with Revit 2025-2027 .NET 8/.NET 10 Auto-Detection | BLOCKED (#23) | Codex · Med | NFR-04, NFR-05, NFR-06 | None | installer/ |
+| [#40](https://github.com/Yousef-Hegazy/Reviteer/issues/40) | S5-02 / Zero-Admin Per-User Installer (Inno Setup) with Revit 2025-2027 .NET 8/.NET 10 Auto-Detection | READY | Codex · Med | NFR-04, NFR-05, NFR-06 | None | installer/ |
 | [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | BLOCKED (#32, #39) | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
 | [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | BLOCKED (#37, #38, #40, #41) | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
 
