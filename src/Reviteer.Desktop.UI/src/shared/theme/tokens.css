@@ -40,6 +40,8 @@
   --viewport-opening: #286a48;
   --viewport-selection: #155e63;
   --viewport-exception: #875206;
+  --viewport-success: var(--status-green);
+  --viewport-error: var(--status-red);
   --radius: 0.5rem;
   --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;

@@ -1,4 +1,4 @@
-import type { BuildingLevel, CadEntity, OpeningElement, WallElement } from '@/shared/contracts/generated';
+import type { BuildingLevel, CadEntity, OpeningElement, WallElement, RoomElement, ColumnElement, FloorSlab } from '@/shared/contracts/generated';
 
 /** Coordinates are millimetres: CAD X/Y maps to Three X/Z, elevation to Y. */
 export interface GeometryRequest {
@@ -7,23 +7,31 @@ export interface GeometryRequest {
   walls: readonly WallElement[];
   openings: readonly OpeningElement[];
   levels: readonly BuildingLevel[];
+  rooms?: readonly RoomElement[];
+  columns?: readonly ColumnElement[];
+  slabs?: readonly FloorSlab[];
 }
 
 export interface GeometryBatch {
   positions: Float32Array;
   indices: Uint32Array;
+  ranges: GeometryRange[];
 }
+
+export interface GeometryRange { id: string; start: number; count: number }
 
 export interface GeometryResponse {
   id: string;
   /** Independent line-segment batches preserve CAD layer toggles. */
   cad: Record<string, GeometryBatch>;
   walls: GeometryBatch;
+  columns: GeometryBatch;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
-interface MutableBatch { positions: number[]; indices: number[] }
-const batch = (): MutableBatch => ({ positions: [], indices: [] });
-const freeze = (b: MutableBatch): GeometryBatch => ({ positions: new Float32Array(b.positions), indices: new Uint32Array(b.indices) });
+interface MutableBatch { positions: number[]; indices: number[]; ranges: GeometryRange[] }
+const batch = (): MutableBatch => ({ positions: [], indices: [], ranges: [] });
+const freeze = (b: MutableBatch): GeometryBatch => ({ positions: new Float32Array(b.positions), indices: new Uint32Array(b.indices), ranges: b.ranges });
 
 function line(b: MutableBatch, a: readonly number[], c: readonly number[]) {
   const i = b.positions.length / 3;
@@ -95,13 +103,57 @@ function wallGeometry(b: MutableBatch, wall: WallElement, openings: readonly Ope
 export function buildGeometry(request: GeometryRequest): GeometryResponse {
   const layers = new Map<string, MutableBatch>();
   for (const entity of request.entities) {
-    let layer = layers.get(entity.layer);
-    if (!layer) { layer = batch(); layers.set(entity.layer, layer); }
+    const layerName = entity.xrefPath ? `${entity.layer}::xref` : entity.layer;
+    let layer = layers.get(layerName);
+    if (!layer) { layer = batch(); layers.set(layerName, layer); }
+    const start = layer.indices.length;
     cadEntity(layer, entity);
+    layer.ranges.push({ id: entity.id, start, count: layer.indices.length - start });
+  }
+  const addOutline = (layerName: string, id: string, pts: readonly {x: number; y: number}[]) => {
+    let target = layers.get(layerName);
+    if (!target) { target = batch(); layers.set(layerName, target); }
+    const start = target.indices.length;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      line(target, [a.x, 10, a.y], [b.x, 10, b.y]);
+    }
+    target.ranges.push({id, start, count: target.indices.length - start});
+  };
+  for (const slab of request.slabs ?? []) addOutline('A-SLAB', slab.id, slab.boundary);
+  for (const room of request.rooms ?? []) addOutline('A-ROOM', room.id, room.boundary);
+  for (const column of request.columns ?? []) {
+    const {x, y} = column.position, w = column.widthMm / 2, d = column.depthMm / 2;
+    addOutline('S-COLUMN', column.id, [{x:x-w,y:y-d},{x:x+w,y:y-d},{x:x+w,y:y+d},{x:x-w,y:y+d}]);
+  }
+  for (const opening of request.openings) {
+    const wall = request.walls.find(w => w.id === opening.wallId);
+    if (!wall) continue;
+    const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y, length = Math.hypot(dx, dy);
+    if (!length) continue;
+    const x = dx / length * opening.widthMm / 2, y = dy / length * opening.widthMm / 2;
+    addOutline('A-OPENING', opening.id, [{x: opening.position.x-x, y: opening.position.y-y}, {x: opening.position.x+x, y: opening.position.y+y}]);
   }
   const walls = batch();
   const elevations = new Map(request.levels.map(level => [level.id, level.elevationMm]));
-  for (const wall of request.walls) wallGeometry(walls, wall, request.openings, elevations.get(wall.levelId) ?? 0);
-  return { id: request.id, cad: Object.fromEntries([...layers].map(([name, data]) => [name, freeze(data)])), walls: freeze(walls) };
+  for (const wall of request.walls) {
+    const start = walls.indices.length;
+    wallGeometry(walls, wall, request.openings, elevations.get(wall.levelId) ?? 0);
+    walls.ranges.push({ id: wall.id, start, count: walls.indices.length - start });
+  }
+  const columns = batch();
+  for (const column of request.columns ?? []) {
+    const start = columns.indices.length;
+    const angle = column.rotationDeg * Math.PI / 180, dx = Math.cos(angle) * column.widthMm / 2, dy = Math.sin(angle) * column.widthMm / 2;
+    wallGeometry(columns, {id: column.id, levelId: column.levelId, start: {x: column.position.x-dx, y: column.position.y-dy}, end: {x: column.position.x+dx, y: column.position.y+dy}, thicknessMm: column.depthMm, heightMm: column.heightMm, role: 'Interior'}, [], elevations.get(column.levelId) ?? 0);
+    columns.ranges.push({id: column.id, start, count: columns.indices.length - start});
+  }
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const b of [...layers.values(), walls, columns]) for (let i = 0; i < b.positions.length; i += 3) {
+    minX = Math.min(minX, b.positions[i]); maxX = Math.max(maxX, b.positions[i]);
+    minZ = Math.min(minZ, b.positions[i + 2]); maxZ = Math.max(maxZ, b.positions[i + 2]);
+  }
+  const bounds = Number.isFinite(minX) ? {minX, maxX, minZ, maxZ} : {minX: -5000, maxX: 5000, minZ: -5000, maxZ: 5000};
+  return { id: request.id, cad: Object.fromEntries([...layers].map(([name, data]) => [name, freeze(data)])), walls: freeze(walls), columns: freeze(columns), bounds };
 }
 

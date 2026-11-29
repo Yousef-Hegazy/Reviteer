@@ -12,6 +12,7 @@ import { FirmProfileSection } from '@/features/project-import/components/FirmPro
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { ConversionStartRequest, SidebarTab } from '@/features/project-import/types';
+import { LayerControls } from '@/features/viewport-3d/components/LayerControls';
 import { Button } from '@/shared/ui/button';
 import { ScrollArea } from '@/shared/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
@@ -104,7 +105,7 @@ export function ProjectImportSidebar() {
             <TabsTrigger value="import" className="text-xs">
               {t('projectImport.tabs.import')}
             </TabsTrigger>
-            <TabsTrigger value="layers" className="text-xs" disabled>
+            <TabsTrigger value="layers" className="text-xs">
               {t('projectImport.tabs.layers')}
             </TabsTrigger>
             <TabsTrigger value="audit" className="text-xs" disabled>
@@ -127,6 +128,8 @@ export function ProjectImportSidebar() {
             <TooltipContent side="right">{t('projectImport.collapseSidebar')}</TooltipContent>
           </Tooltip>
         </div>
+
+        <TabsContent value="layers" className="overflow-y-auto"><LayerControls /></TabsContent>
 
         <TabsContent value="import" className="flex min-h-0 flex-1 flex-col">
           <ScrollArea className="flex-1">

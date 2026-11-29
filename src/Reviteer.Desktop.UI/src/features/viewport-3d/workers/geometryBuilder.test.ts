@@ -47,7 +47,7 @@ describe('geometry builder', () => {
     try {
       await import('./geometryWorker');
       worker.onmessage({ data: request({ walls: [wall] }) } as MessageEvent<GeometryRequest>);
-      expect(transferred).toHaveLength(2);
+      expect(transferred).toHaveLength(4);
       expect(transferred.every(buffer => buffer instanceof ArrayBuffer)).toBe(true);
     } finally { vi.unstubAllGlobals(); }
   });

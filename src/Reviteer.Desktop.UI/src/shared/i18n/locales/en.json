@@ -93,5 +93,21 @@
     "checking": "Checking tools…",
     "error": "Could not check tools. Try again.",
     "retry": "Retry"
+  },
+  "viewport": {
+    "projection": "Viewport projection",
+    "plan": "2D Plan",
+    "bim": "3D BIM",
+    "fit": "Fit",
+    "grid": "Grid",
+    "xref": "XREF",
+    "layers": "Layer visibility",
+    "coords": "COORDS",
+    "level": "Level 01 Ground",
+    "units": "mm",
+    "zoomOut": "Zoom out",
+    "zoomIn": "Zoom in",
+    "sample": "Sample preview",
+    "selection": "Selection"
   }
 }
