@@ -179,5 +179,70 @@
       "duplicateAndSave": "Duplicate & Save to Profile",
       "savedMessage": "Saved {{detail}} to profile."
     }
+  },
+  "settings": {
+    "title": "Application Settings",
+    "subtitle": "Manage interface language, appearance theme, and local CAD converter tools.",
+    "badge": "Bilingual & Theme Ready",
+    "exportConfig": "Export Configuration (.json)",
+    "exportedToast": "Settings configuration exported.",
+    "languageCard": {
+      "title": "Language & Text Direction",
+      "subtitle": "Configures bidirectional shaping, font stack, and logical layout",
+      "translatedBadge": "100% Translated",
+      "primaryLabel": "Primary Application Language",
+      "activeLocale": "Active locale: {{locale}}",
+      "enTitle": "English (LTR)",
+      "enSubtitle": "Left-to-Right layout · IBM Plex Sans",
+      "arTitle": "العربية (RTL)",
+      "arSubtitle": "Right-to-Left layout · IBM Plex Arabic",
+      "ksaBadge": "KSA",
+      "normalizationTitle": "Automatic Arabic CAD Text Normalization",
+      "normalizationDesc": "Detects legacy AutoCAD SHX shapes, reversed Arabic glyphs, and Windows-1256 MTEXT tags, emitting clean UTF-8 Unicode strings.",
+      "pillReverse": "Auto-reverse fix",
+      "pillLigature": "Ligature reconstruct",
+      "pillEncoding": "CP-1256 / UTF-8",
+      "previewHeading": "Bidirectional & Numeric Precision Preview",
+      "previewPrecision": "Tabular Aligned (ISO 13567)",
+      "previewLtrTag": "EN / LTR",
+      "previewLtrSample": "Exterior Wall — W01 (Thickness: 200 mm)",
+      "previewRtlTag": "AR / RTL",
+      "previewRtlSample": "جدار خارجي رئيسي — W01 (السماكة: 200 ملم)",
+      "previewDimension": "8,400 mm"
+    },
+    "themeCard": {
+      "title": "Appearance & Surface Theme",
+      "subtitle": "Color tokens, canvas contrast, and CAD drafting background",
+      "contrastBadge": "Semantic Tokens",
+      "lightTitle": "Light Mode",
+      "lightDesc": "Warm drafting paper surface",
+      "darkTitle": "Dark Mode",
+      "darkDesc": "Low-glare CAD studio canvas",
+      "systemTitle": "System OS",
+      "systemDesc": "Follow Windows theme",
+      "activeTag": "Active",
+      "highContrastTitle": "High-Contrast Viewport Grid & Hairline Borders",
+      "highContrastDesc": "Strengthens 2D/3D grid lines and panel borders for bright studio environments."
+    },
+    "privacy": {
+      "title": "Local-Only Processing Guarantee",
+      "description": "All DWG/DXF drawings, Arabic text normalization, and BIM geometry hashes run strictly on-device with zero external uploads."
+    },
+    "readiness": {
+      "title": "Shell & Slice Readiness",
+      "subtitle": "Bilingual coverage and semantic theme token verification",
+      "summary": "4 of 4 Verified",
+      "verified": "Verified",
+      "slices": {
+        "shell": "App Shell & Navigation",
+        "shellDetail": "Header tabs · Status indicators · LTR/RTL mirror",
+        "import": "Project Import Sidebar",
+        "importDetail": "Dropzone · Standards profile · Logical spacing",
+        "viewport": "2D/3D R3F Viewport",
+        "viewportDetail": "HUD toolbar · Floor plan grid · Theme tokens",
+        "exceptions": "Pre-Flight Exception Drawer",
+        "exceptionsDetail": "Amber deviation drawer · 3-tier remap · Bilingual"
+      }
+    }
   }
 }

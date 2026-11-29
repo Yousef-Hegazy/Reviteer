@@ -1,12 +1,10 @@
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { FileBarChart2, Layers3 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import {
-  EnvironmentHealthAlert,
-  EnvironmentHealthSettings,
-} from '@/features/environment-health/components/EnvironmentHealth';
+import { EnvironmentHealthAlert } from '@/features/environment-health/components/EnvironmentHealth';
 import { HealthShell } from '@/features/health-shell/components/HealthShell';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
+import { SettingsView } from '@/features/settings/components/SettingsView';
 import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
@@ -103,7 +101,7 @@ export function App() {
                 aria-label={t('nav.settings')}
                 className="flex min-h-0 flex-1 overflow-y-auto bg-background p-6"
               >
-                <EnvironmentHealthSettings />
+                <SettingsView />
               </section>
             )}
           </main>

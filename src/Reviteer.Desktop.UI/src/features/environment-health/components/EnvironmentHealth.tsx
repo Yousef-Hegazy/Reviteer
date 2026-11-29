@@ -35,7 +35,7 @@ export function EnvironmentHealthSettings() {
   const tr = (key: string) => t(`environmentHealth.${key}`);
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-6 text-start">
+    <div className="w-full space-y-6 text-start">
       <Card>
         <CardHeader>
           <CardTitle>{tr('settings')}</CardTitle>
@@ -64,7 +64,14 @@ export function EnvironmentHealthSettings() {
                   <span dir="auto" className="font-medium text-foreground">
                     {name}
                   </span>
-                  <Badge variant={available ? 'secondary' : 'outline'}>
+                  <Badge
+                    variant="outline"
+                    className={
+                      available
+                        ? 'border-status-green-border bg-status-green-bg text-status-green'
+                        : 'border-border bg-muted text-muted-foreground'
+                    }
+                  >
                     {tr(available ? 'installed' : 'notInstalled')}
                   </Badge>
                 </div>

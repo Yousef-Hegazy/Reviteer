@@ -179,5 +179,70 @@
       "duplicateAndSave": "نسخ وحفظ في الملف",
       "savedMessage": "تم حفظ {{detail}} في الملف."
     }
+  },
+  "settings": {
+    "title": "إعدادات التطبيق",
+    "subtitle": "إدارة لغة الواجهة ومظهر العرض وأدوات تحويل CAD المحلية.",
+    "badge": "جاهز ثنائي اللغة والمظهر",
+    "exportConfig": "تصدير الإعدادات (.json)",
+    "exportedToast": "تم تصدير ملف الإعدادات.",
+    "languageCard": {
+      "title": "اللغة واتجاه النص",
+      "subtitle": "يضبط التشكيل ثنائي الاتجاه والخطوط والتخطيط المنطقي",
+      "translatedBadge": "مترجم 100%",
+      "primaryLabel": "لغة التطبيق الأساسية",
+      "activeLocale": "اللغة النشطة: {{locale}}",
+      "enTitle": "English (LTR)",
+      "enSubtitle": "تخطيط من اليسار لليمين · IBM Plex Sans",
+      "arTitle": "العربية (RTL)",
+      "arSubtitle": "تخطيط من اليمين لليسار · IBM Plex Arabic",
+      "ksaBadge": "السعودية",
+      "normalizationTitle": "التوحيد التلقائي لنصوص CAD العربية",
+      "normalizationDesc": "يكتشف خطوط AutoCAD SHX القديمة والأحرف العربية المعكوسة وترميز Windows-1256 في MTEXT ويحولها إلى نصوص UTF-8 سليمة.",
+      "pillReverse": "إصلاح الانعكاس التلقائي",
+      "pillLigature": "إعادة ربط الحروف",
+      "pillEncoding": "CP-1256 / UTF-8",
+      "previewHeading": "معاينة الاتجاهين والدقة الرقمية",
+      "previewPrecision": "محاذاة جدولية (ISO 13567)",
+      "previewLtrTag": "EN / LTR",
+      "previewLtrSample": "Exterior Wall — W01 (Thickness: 200 mm)",
+      "previewRtlTag": "AR / RTL",
+      "previewRtlSample": "جدار خارجي رئيسي — W01 (السماكة: 200 ملم)",
+      "previewDimension": "8,400 مم"
+    },
+    "themeCard": {
+      "title": "المظهر وألوان الواجهة",
+      "subtitle": "متغيرات الألوان وتباين منفذ العرض وخلفية الرسم",
+      "contrastBadge": "متغيرات دلالية",
+      "lightTitle": "الوضع الفاتح",
+      "lightDesc": "سطح ورق رسم دافئ",
+      "darkTitle": "الوضع الداكن",
+      "darkDesc": "لوحة رسم داكنة مريحة للعين",
+      "systemTitle": "مظهر النظام",
+      "systemDesc": "مطابقة إعدادات Windows",
+      "activeTag": "نشط",
+      "highContrastTitle": "تباين عالٍ لشبكة منفذ العرض والحدود",
+      "highContrastDesc": "يعزز وضوح خطوط الشبكة والحدود في بيئات الإضاءة العالية."
+    },
+    "privacy": {
+      "title": "ضمان المعالجة المحلية بالكامل",
+      "description": "تتم معالجة جميع ملفات DWG/DXF وتوحيد النصوص العربية والهندسة محلياً على جهازك دون أي رفع خارجي."
+    },
+    "readiness": {
+      "title": "جاهزية الهيكل والوحدات",
+      "subtitle": "التحقق من التغطية ثنائية اللغة ومتغيرات المظهر الدلالية",
+      "summary": "4 من 4 تم التحقق",
+      "verified": "تم التحقق",
+      "slices": {
+        "shell": "هيكل التطبيق والتنقل",
+        "shellDetail": "تبويبات الرأس · مؤشرات الحالة · عكس LTR/RTL",
+        "import": "شريط استيراد المشروع",
+        "importDetail": "منطقة الإفلات · ملف المعايير · تباعد منطقي",
+        "viewport": "منفذ العرض 2D/3D R3F",
+        "viewportDetail": "شريط الأدوات · شبكة المسقط · متغيرات المظهر",
+        "exceptions": "درج استثناءات ما قبل البناء",
+        "exceptionsDetail": "درج التحذيرات · إعادة التعيين · ثنائي اللغة"
+      }
+    }
   }
 }
