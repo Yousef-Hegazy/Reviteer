@@ -3,6 +3,12 @@ namespace Reviteer.Enrichment.Features.DeterministicMapping;
 /// <summary>Conservative suggestions only; a suggestion never changes a firm's mapping.</summary>
 public static class LayerSuggestions
 {
+    public static IReadOnlyList<string> SupportedRevitCategories { get; } =
+        ["Walls", "Doors", "Windows", "Columns", "Floors", "Rooms"];
+
+    public static bool IsSupportedCategory(string? category) =>
+        category is "Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Rooms";
+
     public static string Classify(string layer)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(layer);
@@ -13,8 +19,8 @@ public static class LayerSuggestions
         if (name.Contains("DOOR") && !name.Contains("3D")) return "Doors";
         if (Has(name, "WIND", "GLAZ", "SILL", "MULL")) return "Windows";
         if (Has(name, "COLM", "COL", "STRU")) return "Columns";
-        if (Has(name, "STAIR", "STEP")) return "Stairs";
-        if (Has(name, "GRID", "AXIS")) return "Grids";
+        if (Has(name, "SLAB", "FLOOR", "DECK")) return "Floors";
+        if (Has(name, "ROOM", "AREA")) return "Rooms";
         return "Review";
     }
 }

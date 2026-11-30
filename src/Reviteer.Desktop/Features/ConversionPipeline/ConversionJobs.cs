@@ -139,6 +139,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<IIpcRequestHandler, Tier1Handler>();
         services.AddSingleton<IIpcRequestHandler, ApplyOverridesHandler>();
         services.AddSingleton<IIpcRequestHandler, IgnoreLayersHandler>();
+        services.AddSingleton<IIpcRequestHandler, RestoreElementsHandler>();
         services.AddSingleton<IIpcRequestHandler, Tier2Handler>();
         services.AddSingleton<IIpcRequestHandler, Tier3Handler>();
         services.AddSingleton<IIpcRequestHandler, ResetOverridesHandler>();

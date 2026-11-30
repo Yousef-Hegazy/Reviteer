@@ -18,14 +18,19 @@ describe('viewport state', () => {
     state.toggleLayer('A-WALL');
     expect(useViewportStore.getState().hiddenLayers).toEqual([]);
   });
-  it('tracks selection, hover and each diagnostic state', () => {
+  it('tracks selection, hover, ambiguous layers and each diagnostic state', () => {
     const state = useViewportStore.getState();
     state.select('w1'); state.hover('w2');
+    state.setAmbiguousLayers(['HH', '4']);
     for (const status of ['green', 'amber', 'red'] as const) {
       state.setHighlight('w1', status);
       expect(useViewportStore.getState().highlights.w1).toBe(status);
     }
-    expect(useViewportStore.getState()).toMatchObject({selected: 'w1', hovered: 'w2'});
+    expect(useViewportStore.getState()).toMatchObject({selected: 'w1', hovered: 'w2', ambiguousLayers: ['HH', '4']});
+    state.replaceHighlights({ w3: 'amber' });
+    expect(useViewportStore.getState().highlights).toEqual({ w3: 'amber' });
+    state.clearPreviewState();
+    expect(useViewportStore.getState()).toMatchObject({ selected: null, hovered: null, ambiguousLayers: [], highlights: {} });
   });
   it('switches projection and resets zoom on fit', () => {
     useShellStore.getState().setCameraMode('2d');

@@ -8,6 +8,7 @@ import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components
 import { buildFallbackPreflightSnapshot, PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { createQueryClient } from '@/shared/query/queryClient';
@@ -46,9 +47,22 @@ describe('PreflightExceptions', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en');
     useShellStore.setState({ locale: 'en' });
+    useProjectImportStore.setState({
+      files: [],
+      selectedProfileId: 'riyadh-villa-sbc1101',
+      outputPath: 'output/Reviteer_Model.rvt',
+      activeInputKey: null,
+      validatedInputKey: null,
+      validationRevision: 0,
+      importRevision: 0,
+      isStartingJob: false,
+      jobId: null,
+      jobStatus: 'idle',
+      error: null,
+    });
     usePreflightStore.getState().resetAll();
     usePreflightStore.setState({ drawerOpen: false, activeTier: 'tier1' });
-    useViewportStore.setState({ selected: null, highlights: {} });
+    useViewportStore.setState({ selected: null, highlights: {}, ambiguousLayers: [] });
     vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('browser fallback'));
   });
 
@@ -129,21 +143,100 @@ describe('PreflightExceptions', () => {
     await waitFor(() => expect(screen.queryByRole('button', {name: /^A-FURN/})).not.toBeInTheDocument());
   });
 
-  it('bulk accepts suggested building-layer mappings with scrollable list and close button', async () => {
-    usePreflightStore.setState({ drawerOpen: true });
-    renderPreflight('en', true);
+  it('reports current semantic model counts across supported categories, keeps ambiguous layers highlighted, and allows intentional partial output', async () => {
+    const startSpy = vi.fn(() => ({ id: 'job-partial' }));
+    const initialSnapshot = buildFallbackPreflightSnapshot();
+    initialSnapshot.items.push({
+      ...initialSnapshot.items[0],
+      id: 'furniture',
+      elementId: 'chair',
+      cadLayer: 'A-FURN',
+      suggestedCategory: 'Ignore',
+    });
+    initialSnapshot.amberCount += 1;
 
-    const scrollList = await screen.findByTestId('exceptions-scroll-list');
-    expect(scrollList.className).toContain('overflow-y-auto');
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      if (method === 'preflight.getDiagnostics') return initialSnapshot;
+      if (method === 'conversion.start') return startSpy();
+      if (method === 'conversion.poll') {
+        return {
+          id: 'job-partial',
+          status: 'completed',
+          progress: [{ stage: 'Complete', percent: 100 }],
+          result: {
+            build: { succeeded: true, outputRvtPath: 'output/Partial.rvt', passes: [], warnings: [], errors: [], elapsedMs: 60, outcome: 'Partial' },
+            warnings: [],
+          },
+          error: null,
+        };
+      }
+      throw new Error('browser fallback');
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Accept Suggested Mappings' }));
+    const cadPath = 'D:/Downloads/Documents/Reviteer/Drawing-.dwg';
+    const inputKey = JSON.stringify({
+      cadPaths: [cadPath],
+      profilePath: 'profiles/riyadh-villa-sbc1101.json',
+      templatePath: 'templates/Starter_Metric.rte',
+      outputPath: 'D:/Downloads/Documents/Reviteer/Drawing-.rvt',
+    });
+    const { useProjectImportStore } = await import('@/features/project-import/store/useProjectImportStore');
+    useProjectImportStore.setState({
+      files: [{
+        id: `${cadPath.toLowerCase()}::1523415`,
+        name: 'Drawing-.dwg',
+        path: cadPath,
+        sizeBytes: 1523415,
+        kind: 'dwg',
+        role: 'primary',
+        status: 'ready',
+      }],
+      selectedProfileId: 'riyadh-villa-sbc1101',
+      outputPath: 'D:/Downloads/Documents/Reviteer/Drawing-.rvt',
+      validatedInputKey: inputKey,
+      jobStatus: 'validated',
+    });
 
-    await waitFor(() => expect(screen.getByText('11 Ready')).toBeInTheDocument());
-    expect(screen.getByText('0 Exceptions')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^A-FURN/ })).toBeInTheDocument();
+    try {
+      usePreflightStore.setState({ drawerOpen: true });
+      renderPreflight('en');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      const scrollList = await screen.findByTestId('exceptions-scroll-list');
+      expect(scrollList.className).toContain('overflow-y-auto');
+
+      // Semantic model summary reflects previewFixture.semanticModel (12 total across supported categories)
+      await waitFor(() => expect(screen.getAllByText('12 Ready').length).toBeGreaterThan(0));
+      expect(screen.getByText('6 Walls')).toBeInTheDocument();
+      expect(screen.getByText('1 Doors')).toBeInTheDocument();
+      expect(screen.getByText('1 Windows')).toBeInTheDocument();
+      expect(screen.getByText('1 Columns')).toBeInTheDocument();
+      expect(screen.getByText('1 Floors')).toBeInTheDocument();
+      expect(screen.getByText('2 Rooms')).toBeInTheDocument();
+
+      // Ambiguous layer S-COLS-MISC is kept visible, listed under unknowns, and highlighted in viewport store
+      expect(screen.getByText('Unknowns needing your choice')).toBeInTheDocument();
+      expect(useViewportStore.getState().ambiguousLayers).toContain('S-COLS-MISC');
+      expect(useViewportStore.getState().highlights['column-1']).toBe('amber');
+
+      // Accepting suggested building-layer mappings maps Walls/Windows while keeping S-COLS-MISC & A-FURN visible
+      fireEvent.click(screen.getByRole('button', { name: 'Accept Suggested Mappings' }));
+
+      await waitFor(() => expect(screen.getByText('1 Exceptions')).toBeInTheDocument());
+      expect(screen.getAllByText('12 Ready').length).toBeGreaterThan(0);
+      expect(screen.getByRole('button', { name: /^S-COLS-MISC/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^A-FURN/ })).toBeInTheDocument();
+
+      // Intentional partial output succeeds even with unresolved ambiguous layer remaining
+      fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
+      await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    } finally {
+      useProjectImportStore.setState({ files: [], validatedInputKey: null, jobStatus: 'idle' });
+      useProjectImportStore.getState().resetProgress();
+    }
   });
 
   it('renders Arabic RTL layout with left-anchored Sheet and logical classes', async () => {
@@ -167,15 +260,31 @@ describe('PreflightExceptions', () => {
     expect(thumb?.className).toContain('rtl:data-[state=checked]:-translate-x-[calc(100%-2px)]');
   });
 
-  it('allows per-element Ignore in Tier 1 and isolates or excludes separated drawing regions', async () => {
+  it('shows selected plan region, excluded summary, missing categories, and allows restoring excluded regions', async () => {
     usePreflightStore.setState({ drawerOpen: true });
     const client = createQueryClient();
     const snapshot = buildFallbackPreflightSnapshot();
+    snapshot.buildSummary = {
+      levels: 2,
+      walls: 10,
+      doors: 0,
+      windows: 0,
+      columns: 4,
+      floors: 0,
+      rooms: 0,
+      totalElements: 14,
+      buildableGeometryCount: 14,
+      missingCategories: ['Doors', 'Windows', 'Floors', 'Rooms'],
+    };
+    snapshot.readyCount = 14;
     snapshot.regions = [
       {
         id: 'region-1',
         boundsMm: { minX: 0, maxX: 20000, minY: 30000, maxY: 50000 },
         elementCount: 2,
+        activeCount: 2,
+        excludedCount: 0,
+        status: 'active',
         elementIds: ['w5', 'w6'],
         layers: ['A-WALL-TEMP'],
         sampleText: 'GROUND FLOOR',
@@ -184,6 +293,9 @@ describe('PreflightExceptions', () => {
         id: 'region-2',
         boundsMm: { minX: 30000, maxX: 40000, minY: 0, maxY: 12000 },
         elementCount: 1,
+        activeCount: 1,
+        excludedCount: 0,
+        status: 'active',
         elementIds: ['w4'],
         layers: ['A-PARAPET'],
         sampleText: 'ELEVATION',
@@ -202,10 +314,17 @@ describe('PreflightExceptions', () => {
     );
 
     expect(await screen.findByText('2 separate drawing regions detected')).toBeInTheDocument();
+    expect(screen.getByText('Missing: Doors, Windows, Floors, Rooms')).toBeInTheDocument();
     const keepOnlyButtons = screen.getAllByRole('button', { name: 'Keep Only This' });
     fireEvent.click(keepOnlyButtons[0]);
 
     await waitFor(() => expect(screen.queryByRole('button', { name: /^A-PARAPET/ })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: /^A-WALL-TEMP/ })).toBeInTheDocument();
+    expect(screen.getByText(/Selected plan: Region 1/i)).toBeInTheDocument();
+    expect(screen.getByText('3 excluded')).toBeInTheDocument();
+    expect(screen.getByText(/Partial output enabled/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(screen.queryByText(/Selected plan: Region 1/i)).not.toBeInTheDocument());
   });
 });

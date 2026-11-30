@@ -42,15 +42,47 @@ export interface PreflightRegionSummary {
   id: string;
   boundsMm: CadBoundsMm;
   elementCount: number;
+  activeCount?: number;
+  excludedCount?: number;
+  status?: 'active' | 'partial' | 'excluded';
   elementIds: string[];
   layers: string[];
   sampleText?: string | null;
+}
+
+export interface BuildCategorySummary {
+  levels: number;
+  walls: number;
+  doors: number;
+  windows: number;
+  columns: number;
+  floors: number;
+  rooms: number;
+  totalElements: number;
+  buildableGeometryCount: number;
+  missingCategories: string[];
+}
+
+export interface ExcludedSummary {
+  elementCount: number;
+  layers: string[];
+  regionCount: number;
+}
+
+export interface UnknownLayerSummary {
+  cadLayer: string;
+  elementCount: number;
+  suggestedCategory: string;
 }
 
 export interface PreflightDiagnosticsSnapshot {
   readyCount: number;
   amberCount: number;
   redCount: number;
+  buildSummary?: BuildCategorySummary;
+  excludedSummary?: ExcludedSummary;
+  unknownLayers?: UnknownLayerSummary[];
+  selectedRegionId?: string | null;
   items: PreflightExceptionItem[];
   regions?: PreflightRegionSummary[];
 }

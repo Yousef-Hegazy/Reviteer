@@ -1,9 +1,14 @@
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { BUILDING_SUGGESTION_CATEGORIES } from '@/features/preflight-exceptions/api/preflightFixtures';
+import { PreflightSummaryCard } from '@/features/preflight-exceptions/components/PreflightSummaryCard';
 import { RegionSelectorAlert } from '@/features/preflight-exceptions/components/RegionSelectorAlert';
 import type {
+  BuildCategorySummary,
+  ExcludedSummary,
   PreflightExceptionItem,
   PreflightRegionSummary,
+  UnknownLayerSummary,
 } from '@/features/preflight-exceptions/types';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
@@ -21,6 +26,12 @@ interface DrawerExceptionsBodyProps {
   isValidatePending: boolean;
   isIgnorePending: boolean;
   isGenuinelyClean: boolean;
+  canBuildModel: boolean;
+  amberCount: number;
+  buildSummary?: BuildCategorySummary;
+  excludedSummary?: ExcludedSummary;
+  unknownLayers?: readonly UnknownLayerSummary[];
+  selectedRegionId?: string | null;
   groups: readonly PreflightExceptionItem[][];
   regions?: readonly PreflightRegionSummary[];
   expanded: string | null;
@@ -32,6 +43,7 @@ interface DrawerExceptionsBodyProps {
   onIgnoreLayer: (layer: string) => void;
   onKeepOnlyRegion: (region: PreflightRegionSummary) => void;
   onExcludeRegion: (region: PreflightRegionSummary) => void;
+  onRestoreRegion: (region: PreflightRegionSummary) => void;
   onSelectElement: (elementId: string) => void;
   onPageChange: (nextPage: number) => void;
 }
@@ -47,6 +59,12 @@ export function DrawerExceptionsBody({
   isValidatePending,
   isIgnorePending,
   isGenuinelyClean,
+  canBuildModel,
+  amberCount,
+  buildSummary,
+  excludedSummary,
+  unknownLayers = [],
+  selectedRegionId,
   groups,
   regions = [],
   expanded,
@@ -58,6 +76,7 @@ export function DrawerExceptionsBody({
   onIgnoreLayer,
   onKeepOnlyRegion,
   onExcludeRegion,
+  onRestoreRegion,
   onSelectElement,
   onPageChange,
 }: DrawerExceptionsBodyProps) {
@@ -117,15 +136,30 @@ export function DrawerExceptionsBody({
                 <span>{t('preflight.loadingDiagnostics')}</span>
               </div>
             )}
+            <PreflightSummaryCard
+              buildSummary={buildSummary}
+              excludedSummary={excludedSummary}
+              unknownLayers={unknownLayers}
+              regions={regions}
+              selectedRegionId={selectedRegionId}
+              amberCount={amberCount}
+              canBuildModel={canBuildModel}
+            />
             <RegionSelectorAlert
               regions={regions}
+              selectedRegionId={selectedRegionId}
               disabled={isIgnorePending}
               onKeepOnly={onKeepOnlyRegion}
               onExclude={onExcludeRegion}
+              onRestore={onRestoreRegion}
             />
             {groups.map((group) => {
               const item = group[0];
               const isExpanded = expanded === item.cadLayer;
+              const isAmbiguousChoice =
+                item.suggestedCategory !== 'Ignore' &&
+                (!BUILDING_SUGGESTION_CATEGORIES.has(item.suggestedCategory) ||
+                  item.reasonCode === 'AMBIGUOUS_MAPPING');
               return (
                 <div
                   key={item.cadLayer}
@@ -147,8 +181,17 @@ export function DrawerExceptionsBody({
                         count: new Set(group.map((x) => x.elementId)).size,
                       })}
                     </Button>
-                    <Badge variant="secondary" className="shrink-0">
-                      {t('preflight.filters.unmapped', { count: group.length })}
+                    <Badge
+                      variant={isAmbiguousChoice ? 'outline' : 'secondary'}
+                      className={
+                        isAmbiguousChoice
+                          ? 'shrink-0 border-status-amber-border bg-status-amber-bg text-status-amber'
+                          : 'shrink-0'
+                      }
+                    >
+                      {isAmbiguousChoice
+                        ? t('preflight.needsChoice')
+                        : t('preflight.filters.unmapped', { count: group.length })}
                     </Badge>
                   </div>
                   <p className="text-muted-foreground">

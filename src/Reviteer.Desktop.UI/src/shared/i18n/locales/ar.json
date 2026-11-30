@@ -229,7 +229,29 @@
       "regionLabel": "المنطقة {{index}}",
       "sizeMeters": "{{width}}×{{height}} م",
       "keepOnly": "إبقاء هذه فقط",
-      "exclude": "استبعاد"
+      "exclude": "استبعاد",
+      "restore": "استعادة",
+      "selectedBadge": "مختارة",
+      "excludedBadge": "مستبعدة"
+    },
+    "needsChoice": "يتطلب اختياراً",
+    "summary": {
+      "selectedRegion": "المسقط المختار: المنطقة {{index}} ({{width}}×{{height}} م · {{count}} عنصراً)",
+      "willBuild": "ما سيتم بناؤه",
+      "missingCategories": "غير متوفر: {{categories}}",
+      "excludedCount": "{{count}} مستبعد",
+      "excludedLayers": "طبقات متجاهلة: {{layers}}",
+      "unknownsHeading": "طبقات غامضة تتطلب قرارك",
+      "partialNotice": "سيتم إنشاء نموذج جزئي — سيتم تخطي الفئات غير المتوفرة و{{unresolved}} عنصراً غير محلول.",
+      "categories": {
+        "Levels": "المناسيب",
+        "Walls": "الجدران",
+        "Doors": "الأبواب",
+        "Windows": "النوافذ",
+        "Columns": "الأعمدة",
+        "Floors": "البلاطات",
+        "Rooms": "الغرف"
+      }
     }
   },
   "settings": {

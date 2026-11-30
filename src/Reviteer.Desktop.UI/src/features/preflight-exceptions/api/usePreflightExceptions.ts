@@ -13,12 +13,14 @@ import {
   buildFallbackPreflightSnapshot,
   DEFAULT_FAMILY_BY_CATEGORY,
   DEFAULT_PREFLIGHT_ITEMS,
+  deriveUnknownLayers,
 } from '@/features/preflight-exceptions/api/preflightFixtures';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import type {
   PreflightDiagnosticsSnapshot,
   PreflightExceptionItem,
+  PreflightRegionSummary,
   Tier1OverrideInput,
   Tier2Settings,
   Tier3WallTypeDuplication,
@@ -66,6 +68,37 @@ function buildActiveValidationRequest(queryClient: QueryClient): ConversionStart
     queryClient.getQueryData<readonly FirmProfileOption[]>(queryKeys.projectImport.profiles()) ??
     DEFAULT_FIRM_PROFILES;
   return buildConversionRequest(files, profiles, selectedProfileId, outputPath);
+}
+
+function updateRegionStatuses(
+  regions: readonly PreflightRegionSummary[] | undefined,
+  excludedIds: ReadonlySet<string>,
+  restoredIds?: ReadonlySet<string>,
+): { regions?: PreflightRegionSummary[]; selectedRegionId: string | null; excludedRegionCount: number } {
+  if (!regions) {
+    return { regions: undefined, selectedRegionId: null, excludedRegionCount: 0 };
+  }
+  const updated = regions.map((region) => {
+    let activeCount = region.activeCount ?? region.elementIds.length;
+    if (excludedIds.size > 0) {
+      const newlyExcluded = region.elementIds.filter((id) => excludedIds.has(id)).length;
+      activeCount = Math.max(0, activeCount - newlyExcluded);
+    }
+    if (restoredIds && restoredIds.size > 0) {
+      const newlyRestored = region.elementIds.filter((id) => restoredIds.has(id)).length;
+      activeCount = Math.min(region.elementCount, activeCount + newlyRestored);
+    }
+    const excludedCount = Math.max(0, region.elementCount - activeCount);
+    const status: PreflightRegionSummary['status'] =
+      activeCount === 0 ? 'excluded' : excludedCount === 0 ? 'active' : 'partial';
+    return { ...region, activeCount, excludedCount, status };
+  });
+  const activeRegions = updated.filter((r) => (r.activeCount ?? 0) > 0);
+  return {
+    regions: updated,
+    selectedRegionId: updated.length > 1 && activeRegions.length === 1 ? activeRegions[0].id : null,
+    excludedRegionCount: updated.filter((r) => (r.activeCount ?? 0) === 0).length,
+  };
 }
 
 async function revalidateAfterOverride(
@@ -122,7 +155,14 @@ export function useExcludeElementsMutation() {
   return useMutation({
     onMutate: () => ({ revision: captureValidationRevision() }),
     mutationFn: async (itemsToExclude: readonly PreflightExceptionItem[]) => {
-      const overrides: Tier1OverrideInput[] = itemsToExclude.map((item) => ({
+      const uniqueByElement = new Map<string, PreflightExceptionItem>();
+      for (const item of itemsToExclude) {
+        if (!uniqueByElement.has(item.elementId)) {
+          uniqueByElement.set(item.elementId, item);
+        }
+      }
+      const uniqueItems = Array.from(uniqueByElement.values());
+      const overrides: Tier1OverrideInput[] = uniqueItems.map((item) => ({
         elementId: item.elementId,
         cadLayer: item.cadLayer,
         applyToLayer: false,
@@ -141,7 +181,7 @@ export function useExcludeElementsMutation() {
           if (!isBrowserFallbackError(error)) throw error;
         }
       }
-      return { excludedIds: new Set(itemsToExclude.map((x) => x.elementId)), overrides, syncedWithHost };
+      return { excludedIds: new Set(uniqueItems.map((x) => x.elementId)), overrides, syncedWithHost };
     },
     onSuccess: async ({ excludedIds, overrides, syncedWithHost }, _vars, context) => {
       if (overrides.length === 0 || !isSameValidationRevision(context?.revision)) return;
@@ -150,14 +190,62 @@ export function useExcludeElementsMutation() {
         (prev) => {
           if (!prev) return prev;
           const items = prev.items.filter((item) => !excludedIds.has(item.elementId));
-          const readyCount = items.filter((i) => i.severity === 'green').length;
-          const nonItemReady = Math.max(0, prev.readyCount - prev.items.filter((i) => i.severity === 'green').length);
+          const regionState = updateRegionStatuses(prev.regions, excludedIds);
+          const readyCount = prev.buildSummary ? prev.buildSummary.totalElements : prev.readyCount;
           return {
             ...prev,
-            readyCount: nonItemReady + readyCount,
+            readyCount,
             amberCount: items.filter((i) => i.severity === 'amber' && i.suggestedCategory !== 'Ignore').length,
+            excludedSummary: {
+              elementCount: (prev.excludedSummary?.elementCount ?? 0) + excludedIds.size,
+              layers: prev.excludedSummary?.layers ?? [],
+              regionCount: regionState.excludedRegionCount,
+            },
+            unknownLayers: deriveUnknownLayers(items),
+            selectedRegionId: regionState.selectedRegionId,
             items,
-            regions: prev.regions?.filter((r) => r.elementIds.some((id) => !excludedIds.has(id))),
+            regions: regionState.regions,
+          };
+        },
+      );
+      await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+    },
+  });
+}
+
+export function useRestoreElementsMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    onMutate: () => ({ revision: captureValidationRevision() }),
+    mutationFn: async (elementIds: readonly string[]) => {
+      const uniqueIds = Array.from(new Set(elementIds.filter(Boolean)));
+      let syncedWithHost = false;
+      if (uniqueIds.length > 0) {
+        try {
+          await photinoBridge.invoke('preflight.restoreElements', uniqueIds, 120_000);
+          syncedWithHost = true;
+        } catch (error) {
+          if (!isBrowserFallbackError(error)) throw error;
+        }
+      }
+      return { restoredIds: new Set(uniqueIds), syncedWithHost };
+    },
+    onSuccess: async ({ restoredIds, syncedWithHost }, _vars, context) => {
+      if (restoredIds.size === 0 || !isSameValidationRevision(context?.revision)) return;
+      client.setQueriesData<PreflightDiagnosticsSnapshot>(
+        { queryKey: PREFLIGHT_QUERY_KEY },
+        (prev) => {
+          if (!prev) return prev;
+          const regionState = updateRegionStatuses(prev.regions, new Set(), restoredIds);
+          return {
+            ...prev,
+            selectedRegionId: regionState.selectedRegionId,
+            regions: regionState.regions,
+            excludedSummary: {
+              elementCount: Math.max(0, (prev.excludedSummary?.elementCount ?? 0) - restoredIds.size),
+              layers: prev.excludedSummary?.layers ?? [],
+              regionCount: regionState.excludedRegionCount,
+            },
           };
         },
       );
@@ -187,13 +275,21 @@ export function useIgnoreLayersMutation() {
         { queryKey: PREFLIGHT_QUERY_KEY },
         (previous) => {
           if (!previous) return previous;
+          const removedCount = previous.items.filter((item) => ignored.has(item.cadLayer.toLowerCase())).length;
           const items = previous.items.filter((item) => !ignored.has(item.cadLayer.toLowerCase()));
+          const mergedLayers = Array.from(new Set([...(previous.excludedSummary?.layers ?? []), ...layers])).sort();
           return {
             ...previous,
             items,
             amberCount: items.filter(
               (item) => item.severity === 'amber' && item.suggestedCategory !== 'Ignore',
             ).length,
+            excludedSummary: {
+              elementCount: (previous.excludedSummary?.elementCount ?? 0) + removedCount,
+              layers: mergedLayers,
+              regionCount: previous.excludedSummary?.regionCount ?? 0,
+            },
+            unknownLayers: deriveUnknownLayers(items),
           };
         },
       );
@@ -214,7 +310,7 @@ export function useAcceptSuggestedMappingsMutation() {
           await photinoBridge.invoke('preflight.applyOverrides', overrides, 120_000);
           syncedWithHost = true;
         } catch (error) {
-          if (isNativeHost()) throw error;
+          if (!isBrowserFallbackError(error)) throw error;
         }
       }
       return { overrides, syncedWithHost };
@@ -248,12 +344,15 @@ export function useAcceptSuggestedMappingsMutation() {
             (i) => i.severity === 'amber' && i.suggestedCategory !== 'Ignore',
           ).length;
           const redCount = nextItems.filter((i) => i.severity === 'red').length;
-          const resolvedCount = nextItems.filter((i) => i.resolved).length;
-          const baseReady = prev.readyCount - prev.items.filter((i) => i.resolved).length;
+          const readyCount = prev.buildSummary
+            ? prev.buildSummary.totalElements
+            : Math.max(prev.readyCount, nextItems.filter((i) => i.severity === 'green').length);
           return {
-            readyCount: Math.max(0, baseReady + resolvedCount),
+            ...prev,
+            readyCount,
             amberCount,
             redCount,
+            unknownLayers: deriveUnknownLayers(nextItems),
             items: nextItems,
           };
         },
@@ -396,16 +495,26 @@ export function useApplyTier1OverrideMutation() {
             (i) => i.severity === 'amber' && i.suggestedCategory !== 'Ignore',
           ).length;
           const redCount = nextItems.filter((i) => i.severity === 'red').length;
-          const readyCount = nextItems.filter((i) => i.severity === 'green').length;
-          const nonItemReady = Math.max(
-            0,
-            prev.readyCount - prev.items.filter((i) => i.severity === 'green').length,
-          );
+          const readyCount = prev.buildSummary
+            ? prev.buildSummary.totalElements
+            : Math.max(prev.readyCount, nextItems.filter((i) => i.severity === 'green').length);
+          const removedCount = prev.items.length - nextItems.length;
           return {
             ...prev,
-            readyCount: nonItemReady + readyCount,
+            readyCount,
             amberCount,
             redCount,
+            excludedSummary:
+              input.category === 'Ignore'
+                ? {
+                    elementCount: (prev.excludedSummary?.elementCount ?? 0) + removedCount,
+                    layers: input.applyToLayer
+                      ? Array.from(new Set([...(prev.excludedSummary?.layers ?? []), input.cadLayer])).sort()
+                      : (prev.excludedSummary?.layers ?? []),
+                    regionCount: prev.excludedSummary?.regionCount ?? 0,
+                  }
+                : prev.excludedSummary,
+            unknownLayers: deriveUnknownLayers(nextItems),
             items: nextItems,
           };
         },
@@ -489,7 +598,7 @@ export function useResetOverridesMutation() {
         queryClient.setQueriesData({ queryKey: PREFLIGHT_QUERY_KEY }, fresh);
         useViewportStore
           .getState()
-          .setHighlights(Object.fromEntries(fresh.items.map((item) => [item.elementId, item.severity])));
+          .replaceHighlights(Object.fromEntries(fresh.items.map((item) => [item.elementId, item.severity])));
         return;
       }
       await revalidateAfterOverride(queryClient, true, undefined, context?.revision);

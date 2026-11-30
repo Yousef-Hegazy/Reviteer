@@ -7,16 +7,20 @@ import { Button } from '@/shared/ui/button';
 
 interface RegionSelectorAlertProps {
   regions: readonly PreflightRegionSummary[];
+  selectedRegionId?: string | null;
   disabled: boolean;
   onKeepOnly: (region: PreflightRegionSummary) => void;
   onExclude: (region: PreflightRegionSummary) => void;
+  onRestore?: (region: PreflightRegionSummary) => void;
 }
 
 export function RegionSelectorAlert({
   regions,
+  selectedRegionId,
   disabled,
   onKeepOnly,
   onExclude,
+  onRestore,
 }: RegionSelectorAlertProps) {
   const { t } = useTranslation();
 
@@ -36,6 +40,8 @@ export function RegionSelectorAlert({
           {regions.map((region, index) => {
             const width = ((region.boundsMm.maxX - region.boundsMm.minX) / 1000).toFixed(1);
             const height = ((region.boundsMm.maxY - region.boundsMm.minY) / 1000).toFixed(1);
+            const isExcluded = region.status === 'excluded';
+            const isSelected = selectedRegionId === region.id;
             return (
               <div
                 key={region.id}
@@ -50,8 +56,18 @@ export function RegionSelectorAlert({
                       {t('preflight.regions.sizeMeters', { width, height })}
                     </Badge>
                     <span className="text-muted-foreground tabular-nums">
-                      {t('preflight.layerElements', { count: region.elementCount })}
+                      {t('preflight.layerElements', { count: region.activeCount ?? region.elementCount })}
                     </span>
+                    {isSelected && (
+                      <Badge variant="outline" className="border-status-green-border bg-status-green-bg text-[10px] text-status-green">
+                        {t('preflight.regions.selectedBadge')}
+                      </Badge>
+                    )}
+                    {isExcluded && (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        {t('preflight.regions.excludedBadge')}
+                      </Badge>
+                    )}
                   </div>
                   {region.sampleText && (
                     <p className="truncate font-mono text-[11px] text-muted-foreground">
@@ -60,24 +76,38 @@ export function RegionSelectorAlert({
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={disabled}
-                    onClick={() => onKeepOnly(region)}
-                  >
-                    {t('preflight.regions.keepOnly')}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={disabled}
-                    onClick={() => onExclude(region)}
-                  >
-                    {t('preflight.regions.exclude')}
-                  </Button>
+                  {isExcluded && onRestore ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={() => onRestore(region)}
+                    >
+                      {t('preflight.regions.restore')}
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={disabled || isSelected}
+                        onClick={() => onKeepOnly(region)}
+                      >
+                        {t('preflight.regions.keepOnly')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={disabled}
+                        onClick={() => onExclude(region)}
+                      >
+                        {t('preflight.regions.exclude')}
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             );

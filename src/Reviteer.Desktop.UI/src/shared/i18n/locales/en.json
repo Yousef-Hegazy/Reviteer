@@ -229,7 +229,29 @@
       "regionLabel": "Region {{index}}",
       "sizeMeters": "{{width}}×{{height}} m",
       "keepOnly": "Keep Only This",
-      "exclude": "Exclude"
+      "exclude": "Exclude",
+      "restore": "Restore",
+      "selectedBadge": "Selected",
+      "excludedBadge": "Excluded"
+    },
+    "needsChoice": "Needs choice",
+    "summary": {
+      "selectedRegion": "Selected plan: Region {{index}} ({{width}}×{{height}} m · {{count}} elements)",
+      "willBuild": "Will build",
+      "missingCategories": "Missing: {{categories}}",
+      "excludedCount": "{{count}} excluded",
+      "excludedLayers": "Ignored layers: {{layers}}",
+      "unknownsHeading": "Unknowns needing your choice",
+      "partialNotice": "Partial output enabled — missing categories and {{unresolved}} unresolved elements will be skipped.",
+      "categories": {
+        "Levels": "Levels",
+        "Walls": "Walls",
+        "Doors": "Doors",
+        "Windows": "Windows",
+        "Columns": "Columns",
+        "Floors": "Floors",
+        "Rooms": "Rooms"
+      }
     }
   },
   "settings": {

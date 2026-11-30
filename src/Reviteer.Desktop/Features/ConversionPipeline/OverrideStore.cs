@@ -107,14 +107,31 @@ public sealed class OverrideStore : IDisposable
     public async Task SetTier1Async(ConversionRequest request, Tier1Override value, CancellationToken token)
     {
         var (project, _, signature) = Check(request);
-        if (value.Category is not ("Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Stairs" or "Grids" or "Ignore") || string.IsNullOrWhiteSpace(value.ElementId) || string.IsNullOrWhiteSpace(value.CadLayer) || string.IsNullOrWhiteSpace(value.Category) || string.IsNullOrWhiteSpace(value.Family) || string.IsNullOrWhiteSpace(value.LevelName) || !double.IsFinite(value.HeightMm) || value.HeightMm <= 0 || !double.IsFinite(value.SillMm) || value.SillMm < 0) throw new ArgumentException("Invalid element override.");
+        if (value.Category is not ("Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Rooms" or "Ignore") || string.IsNullOrWhiteSpace(value.ElementId) || string.IsNullOrWhiteSpace(value.CadLayer) || string.IsNullOrWhiteSpace(value.Category) || string.IsNullOrWhiteSpace(value.Family) || string.IsNullOrWhiteSpace(value.LevelName) || !double.IsFinite(value.HeightMm) || value.HeightMm <= 0 || !double.IsFinite(value.SillMm) || value.SillMm < 0) throw new ArgumentException("Invalid element override.");
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
                 session[project] = entry = new SessionEntry(signature, []);
-            entry.Overrides.RemoveAll(x => x.ElementId == value.ElementId && x.ApplyToLayer == value.ApplyToLayer);
+            if (value.ApplyToLayer)
+                entry.Overrides.RemoveAll(x => x.ApplyToLayer && string.Equals(x.CadLayer, value.CadLayer, StringComparison.OrdinalIgnoreCase));
+            else
+                entry.Overrides.RemoveAll(x => !x.ApplyToLayer && string.Equals(x.ElementId, value.ElementId, StringComparison.Ordinal));
             entry.Overrides.Add(value);
+        }
+        finally { mutex.Release(); }
+    }
+
+    public async Task RemoveElementOverridesAsync(ConversionRequest request, IEnumerable<string> elementIds, CancellationToken token)
+    {
+        var (project, _, signature) = Check(request);
+        var ids = elementIds.Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) return;
+        await mutex.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature)) return;
+            entry.Overrides.RemoveAll(x => !x.ApplyToLayer && ids.Contains(x.ElementId));
         }
         finally { mutex.Release(); }
     }

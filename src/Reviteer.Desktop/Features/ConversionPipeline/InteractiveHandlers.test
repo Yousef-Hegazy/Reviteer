@@ -1,7 +1,13 @@
 using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Enrichment.Features.DeterministicMapping;
 using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
+using Reviteer.GeometryEngine.Features.SingleFloorModel;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
+using Reviteer.Ingestion.Features.AcadSharpImport;
 using Reviteer.Standards.Features.ProfileLoader;
 using Xunit;
 
@@ -60,13 +66,14 @@ public sealed class InteractiveHandlersTests
         var request = new IpcRequestEnvelope("1", "conversion.validate", JsonSerializer.Serialize(fixture.Request));
         Assert.True((await new ValidateConversionHandler(session).HandleAsync(request, token)).Ok);
         var tier1 = new Tier1Override("entity", "layer", false, "Walls", "Wall", "Level 1", 2800, 0);
+        var layerRule = new Tier1Override("entity", "layer", true, "Floors", "Generic 200mm", "Level 1", 3000, 0);
         var tier2 = new Tier2Override("", true, true, true, true, 20, 450, 1);
         var tier3 = new Tier3Override("Wall", "Custom", 250, "Test");
         await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", tier1), token);
-        await new ApplyOverridesHandler(session, store).HandleAsync(Payload("preflight.applyOverrides", new[] { new Tier1Override("entity", "layer", true, "Stairs", "Assembled Stair", "Level 1", 3000, 0), tier1 }), token);
+        await new ApplyOverridesHandler(session, store).HandleAsync(Payload("preflight.applyOverrides", new[] { layerRule, tier1 }), token);
         await new Tier2Handler(session, store).HandleAsync(Payload("preflight.updateTolerances", tier2), token);
         await new Tier3Handler(session, store).HandleAsync(Payload("preflight.duplicateWallType", tier3), token);
-        Assert.Equal(tier1, Assert.Single(stages.Settings.Tier1));
+        Assert.Equal([layerRule, tier1], stages.Settings.Tier1);
         Assert.Equal(tier2, stages.Settings.Tier2);
         Assert.Equal(tier3, Assert.Single(stages.Settings.Tier3));
         Assert.True((await new GetConversionPreviewHandler(session).HandleAsync(new("2", "conversion.getPreview"), token)).Ok);
@@ -142,6 +149,101 @@ public sealed class InteractiveHandlersTests
         Assert.Empty(loaded.Tier1);
         Assert.Equal(tier2, loaded.Tier2);
         Assert.Equal(tier3, Assert.Single(loaded.Tier3));
+    }
+
+    [Fact]
+    public async Task LayerRuleAndEntityExceptionAffectGeneratedModelAndPreflightSummary()
+    {
+        using var fixture = new Fixture();
+        using var store = new OverrideStore(fixture.Guard, fixture.State);
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("WALLG", 7), new CadLayer("HH", 3), new CadLayer("S-SLAB", 2), new CadLayer("TEXT", 1)],
+            Entities =
+            [
+                // Region 1 (upper Y): two wall pairs on WALLG, one slab on S-SLAB, one ambiguous HH line, one TEXT
+                new CadEntity("r1-w1a", "WALLG", "LINE", [new Point3(0, 50000, 0), new Point3(6000, 50000, 0)]),
+                new CadEntity("r1-w1b", "WALLG", "LINE", [new Point3(0, 50200, 0), new Point3(6000, 50200, 0)]),
+                new CadEntity("r1-w2a", "WALLG", "LINE", [new Point3(0, 54000, 0), new Point3(6000, 54000, 0)]),
+                new CadEntity("r1-w2b", "WALLG", "LINE", [new Point3(0, 54200, 0), new Point3(6000, 54200, 0)]),
+                new CadEntity("r1-slab", "S-SLAB", "LWPOLYLINE", [new Point3(0, 50000, 0), new Point3(6000, 50000, 0), new Point3(6000, 54200, 0), new Point3(0, 54200, 0)]) { IsClosed = true },
+                new CadEntity("r1-hh", "HH", "LINE", [new Point3(1000, 51000, 0), new Point3(2000, 51000, 0)]),
+                new CadEntity("r1-txt", "TEXT", "TEXT", [new Point3(2500, 52000, 0)], "GROUND FLOOR"),
+                // Region 2 (lower Y): separate drawing region
+                new CadEntity("r2-w1a", "WALLG", "LINE", [new Point3(0, 10000, 0), new Point3(4000, 10000, 0)]),
+                new CadEntity("r2-w1b", "WALLG", "LINE", [new Point3(0, 10200, 0), new Point3(4000, 10200, 0)]),
+            ]
+        };
+
+        var stages = new ConversionStages(
+            new StaticIngestion(graph),
+            new FirmProfileLoader(),
+            new DeterministicRuleMapper(),
+            new WallCenterlineSolver(),
+            new OpeningsAndJoinsSolver(),
+            new SingleFloorModelBuilder(),
+            new NoopBridge());
+        var session = new PreviewSession(new ConversionPipelineFacade(fixture.Guard, stages, store));
+        var token = TestContext.Current.CancellationToken;
+
+        Assert.True((await new ValidateConversionHandler(session).HandleAsync(new("1", "conversion.validate", JsonSerializer.Serialize(fixture.Request)), token)).Ok);
+
+        // Apply layer rule for WALLG -> Walls (3400mm) and S-SLAB -> Floors, plus entity Ignore on r1-w2a & r1-w2b,
+        // and isolate region-1 by ignoring region-2 entities.
+        var overrides = new[]
+        {
+            new Tier1Override("r1-w1a", "WALLG", true, "Walls", "Basic Wall", "Level 1", 3400, 0),
+            new Tier1Override("r1-slab", "S-SLAB", true, "Floors", "Generic 200mm", "Level 1", 3000, 0),
+            new Tier1Override("r1-w2a", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+            new Tier1Override("r1-w2b", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+            new Tier1Override("r2-w1a", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+            new Tier1Override("r2-w1b", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+        };
+        await new ApplyOverridesHandler(session, store).HandleAsync(Payload("preflight.applyOverrides", overrides), token);
+        await new IgnoreLayersHandler(session, store).HandleAsync(Payload("preflight.ignoreLayers", new[] { "TEXT" }), token);
+
+        // Verify generated SemanticBuildingModel reflects BOTH the layer rule (height 3400 + floor slab) AND the entity exceptions (only r1-w1 wall built)
+        var preview = session.Current!;
+        var wall = Assert.Single(preview.SemanticModel.Walls);
+        Assert.Equal(3400, wall.HeightMm);
+        Assert.Equal(50100, wall.Start.Y);
+        Assert.Single(preview.SemanticModel.FloorSlabs);
+
+        // Verify PreflightDiagnosticsHandler reports semantic model counts, excluded items, unknown HH layer, and selected region
+        var diagReply = await new PreflightDiagnosticsHandler(session).HandleAsync(new("2", "preflight.getDiagnostics"), token);
+        using var diag = JsonDocument.Parse(diagReply.PayloadJson!);
+        var root = diag.RootElement;
+        Assert.Equal(2, root.GetProperty("readyCount").GetInt32()); // 1 wall + 1 floor slab from SemanticModel
+        Assert.Equal(1, root.GetProperty("buildSummary").GetProperty("walls").GetInt32());
+        Assert.Equal(1, root.GetProperty("buildSummary").GetProperty("floors").GetInt32());
+        Assert.Equal(0, root.GetProperty("buildSummary").GetProperty("doors").GetInt32());
+        Assert.Equal(5, root.GetProperty("excludedSummary").GetProperty("elementCount").GetInt32()); // r1-w2a/b, r2-w1a/b, r1-txt
+        Assert.Equal(1, root.GetProperty("excludedSummary").GetProperty("regionCount").GetInt32());
+        Assert.Equal("region-1", root.GetProperty("selectedRegionId").GetString());
+        var unknown = Assert.Single(root.GetProperty("unknownLayers").EnumerateArray());
+        Assert.Equal("HH", unknown.GetProperty("cadLayer").GetString());
+        Assert.Equal("Review", unknown.GetProperty("suggestedCategory").GetString());
+        Assert.Equal(2, root.GetProperty("regions").GetArrayLength());
+
+        // Replacing WALLG layer rule via a different entity replaces previous WALLG layer rule without erasing entity exceptions
+        await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", new Tier1Override("r1-w1b", "WALLG", true, "Walls", "Basic Wall", "Level 1", 3600, 0)), token);
+        Assert.Equal(3600, Assert.Single(session.Current!.SemanticModel.Walls).HeightMm);
+
+        // Restoring region-2 brings back region-2 wall while preserving layer rules
+        await new RestoreElementsHandler(session, store).HandleAsync(Payload("preflight.restoreElements", new[] { "r2-w1a", "r2-w1b" }), token);
+        Assert.Equal(2, session.Current!.SemanticModel.Walls.Count);
+    }
+
+    private sealed class StaticIngestion(RawCadGraph graph) : ICadIngestionProvider
+    {
+        public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) => Task.FromResult(graph);
+    }
+
+    private sealed class NoopBridge : IRevitIpcClient
+    {
+        public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<PongResponse> PingAsync(string? clientTimestamp = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<TResponse?> SendCommandAsync<TRequest, TResponse>(string method, TRequest payload, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TRequest> requestTypeInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResponse> responseTypeInfo, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private static IpcRequestEnvelope Payload<T>(string method, T value) => new("1", method, JsonSerializer.Serialize(value));

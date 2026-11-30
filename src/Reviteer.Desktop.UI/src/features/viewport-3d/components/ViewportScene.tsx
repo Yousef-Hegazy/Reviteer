@@ -3,7 +3,7 @@ import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { useShellStore } from '@/shared/stores/useShellStore';
-import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
+import { useViewportStore, type Highlight } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryBatch, GeometryRange, GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
 import type { ViewportPreview } from '@/features/viewport-3d/api/previewFixture';
 
@@ -19,7 +19,21 @@ function HighlightOverlay({geometry, range, lines, color}: {geometry: THREE.Buff
   return lines ? <lineSegments geometry={overlay} renderOrder={2}><lineBasicMaterial color={color} depthTest={false}/></lineSegments> : <mesh geometry={overlay} renderOrder={2}><meshBasicMaterial color={color} depthTest={false} side={THREE.DoubleSide}/></mesh>;
 }
 
-function Batch({ batch, color, lines = false, opacity = 1 }: {batch: GeometryBatch; color: string; lines?: boolean; opacity?: number}) {
+function Batch({
+  batch,
+  color,
+  lines = false,
+  opacity = 1,
+  isAmbiguous = false,
+  highlights,
+}: {
+  batch: GeometryBatch;
+  color: string;
+  lines?: boolean;
+  opacity?: number;
+  isAmbiguous?: boolean;
+  highlights: Record<string, Highlight>;
+}) {
   const selected = useViewportStore(s => s.selected);
   const hovered = useViewportStore(s => s.hovered);
   const select = useViewportStore(s => s.select);
@@ -41,11 +55,39 @@ function Batch({ batch, color, lines = false, opacity = 1 }: {batch: GeometryBat
     action(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null);
   };
   const marked = batch.ranges.filter(r => r.id === selected || r.id === hovered);
-  const colorFor = () => token('--viewport-selection');
-  const handlers = { onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); const offset = lines ? e.index ?? -1 : (e.faceIndex ?? -1) * 3; select(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null); }, onPointerMove: (e: ThreeEvent<PointerEvent>) => handle(e, hover), onPointerOut: () => hover(null) };
+  const flagged = isAmbiguous
+    ? []
+    : batch.ranges.filter(r => r.id !== selected && r.id !== hovered && (highlights[r.id] === 'amber' || highlights[r.id] === 'red'));
+  const selectionColor = token('--viewport-selection');
+  const handlers = {
+    onClick: (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      const offset = lines ? e.index ?? -1 : (e.faceIndex ?? -1) * 3;
+      select(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null);
+    },
+    onPointerMove: (e: ThreeEvent<PointerEvent>) => handle(e, hover),
+    onPointerOut: () => hover(null),
+  };
   return <>
-    {lines ? <lineSegments geometry={geometry} {...handlers}><lineBasicMaterial color={color} transparent={opacity < 1} opacity={opacity}/></lineSegments> : <mesh geometry={geometry} {...handlers}><meshBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide}/></mesh>}
-    {marked.map(range => <HighlightOverlay key={range.id} geometry={geometry} range={range} lines={lines} color={colorFor()}/>)}
+    {lines ? (
+      <lineSegments geometry={geometry} renderOrder={isAmbiguous ? 1 : 0} {...handlers}>
+        <lineBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} depthTest={!isAmbiguous}/>
+      </lineSegments>
+    ) : (
+      <mesh geometry={geometry} {...handlers}>
+        <meshBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide}/>
+      </mesh>
+    )}
+    {flagged.map(range => (
+      <HighlightOverlay
+        key={`flag:${range.id}`}
+        geometry={geometry}
+        range={range}
+        lines={lines}
+        color={token(highlights[range.id] === 'red' ? '--viewport-error' : '--viewport-exception')}
+      />
+    ))}
+    {marked.map(range => <HighlightOverlay key={range.id} geometry={geometry} range={range} lines={lines} color={selectionColor}/>)}
   </>;
 }
 
@@ -54,6 +96,8 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
   const theme = useShellStore(s => s.theme);
   const hidden = useViewportStore(s => s.hiddenLayers);
   const focusedLayer = useViewportStore(s => s.focusedLayer);
+  const ambiguousLayers = useViewportStore(s => s.ambiguousLayers);
+  const highlights = useViewportStore(s => s.highlights);
   const grid = useViewportStore(s => s.grid);
   const xref = useViewportStore(s => s.xref);
   const fitVersion = useViewportStore(s => s.fitVersion);
@@ -75,14 +119,20 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
     controls.current?.update();
     invalidate();
   }, [camera, cx, cz, extent, fitVersion, invalidate, mode, size.width, size.height, zoom]);
-  useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, focusedLayer, invalidate]);
+  useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, focusedLayer, ambiguousLayers, highlights, invalidate]);
   const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const isHidden = (layer: string) => hidden.some(h => h.toLowerCase() === layer.toLowerCase());
+  const isAmbiguous = (layer: string) => ambiguousLayers.some(a => a.toLowerCase() === layer.toLowerCase());
+  const isHidden = (layer: string) => !isAmbiguous(layer) && hidden.some(h => h.toLowerCase() === layer.toLowerCase());
   const isFocused = (layer: string) => Boolean(focusedLayer && focusedLayer.toLowerCase() === layer.toLowerCase());
-  const layerStyle = (layer: string, baseToken: string) => ({
-    opacity: focusedLayer && !isFocused(layer) ? 0.18 : 1,
-    color: token(isFocused(layer) ? '--viewport-selection' : baseToken),
-  });
+  const layerStyle = (layer: string, baseToken: string) => {
+    const focused = isFocused(layer);
+    const ambiguous = isAmbiguous(layer);
+    return {
+      opacity: focusedLayer && !focused ? (ambiguous ? 0.55 : 0.18) : 1,
+      color: token(focused ? '--viewport-selection' : ambiguous ? '--viewport-exception' : baseToken),
+      isAmbiguous: ambiguous && !focused,
+    };
+  };
   return <>
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -20, cz]} onPointerMove={e => { useViewportStore.getState().setCoords(e.point.x, e.point.z, e.point.y); }}><planeGeometry args={[extent * 10, extent * 10]}/><meshBasicMaterial visible={false} side={THREE.DoubleSide}/></mesh>
     {mode === '2d' ? <OrthographicCamera makeDefault near={0.1} far={extent * 10}/> : <PerspectiveCamera makeDefault near={1} far={extent * 10} fov={45}/>}
@@ -91,14 +141,14 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
     {Object.entries(data.cad).map(([layer, batch]) => {
       const baseLayer = layer.replace(/::xref$/, '');
       return !isHidden(baseLayer) && (!layer.endsWith('::xref') || xref) && (
-        <Batch key={`cad:${layer}`} batch={batch} lines {...layerStyle(baseLayer, '--viewport-cad')}/>
+        <Batch key={`cad:${layer}`} batch={batch} lines highlights={highlights} {...layerStyle(baseLayer, '--viewport-cad')}/>
       );
     })}
     {Object.entries(data.columns).map(([layer, batch]) => !isHidden(layer) && (
-      <Batch key={`col:${layer}`} batch={batch} {...layerStyle(layer, '--viewport-wall')}/>
+      <Batch key={`col:${layer}`} batch={batch} highlights={highlights} {...layerStyle(layer, '--viewport-wall')}/>
     ))}
     {Object.entries(data.walls).map(([layer, batch]) => !isHidden(layer) && (
-      <Batch key={`wall:${layer}`} batch={batch} {...layerStyle(layer, '--viewport-wall')}/>
+      <Batch key={`wall:${layer}`} batch={batch} highlights={highlights} {...layerStyle(layer, '--viewport-wall')}/>
     ))}
   </>;
 }

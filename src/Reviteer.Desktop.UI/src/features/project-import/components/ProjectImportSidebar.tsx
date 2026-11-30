@@ -44,6 +44,9 @@ export function ProjectImportSidebar() {
   const { hasValidatedCurrentInputs, needsValidation } = usePreflightValidationState();
   const diagnosticsQuery = usePreflightDiagnosticsQuery();
   const diagnostics = needsValidation ? undefined : diagnosticsQuery.data;
+  const buildableCount = diagnostics?.buildSummary
+    ? diagnostics.buildSummary.buildableGeometryCount
+    : (diagnostics?.readyCount ?? 0);
   useImportCacheCleanupEffect();
   useConversionPollQuery();
 
@@ -59,13 +62,13 @@ export function ProjectImportSidebar() {
         usePreflightStore.getState().setDrawerOpen(true);
         return;
       }
-      if (diagnostics && (diagnostics.readyCount === 0 || diagnostics.redCount > 0)) {
+      if (diagnostics && (buildableCount === 0 || diagnostics.redCount > 0 || diagnostics.amberCount > 0)) {
         usePreflightStore.getState().setDrawerOpen(true);
         return;
       }
     } else if (
       diagnostics &&
-      diagnostics.readyCount === 0 &&
+      buildableCount === 0 &&
       (error === 'NO_MAPPED_ELEMENTS' || diagnostics.items.length > 0)
     ) {
       usePreflightStore.getState().setDrawerOpen(true);
@@ -215,7 +218,7 @@ export function ProjectImportSidebar() {
                 diagnostics &&
                 !diagnosticsQuery.isFetching &&
                 !diagnosticsQuery.isError &&
-                diagnostics.readyCount === 0 &&
+                buildableCount === 0 &&
                 error !== 'NO_MAPPED_ELEMENTS' && <NoMappedLayersAlert />}
               <BuildProgressSection onRetry={handleConvert} />
             </div>

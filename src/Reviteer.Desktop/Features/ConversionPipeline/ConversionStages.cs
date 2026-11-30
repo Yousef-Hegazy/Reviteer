@@ -134,8 +134,24 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var mapping = mappingsByLayer[entity.Layer];
             var remap = Remap(entity);
             if (remap is not null) mapping = mapping with { Category = Category(entity), Family = remap.Family, IsUnmapped = false, UsesFallbackFamily = false };
+            var activeCategory = Category(entity);
+            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Rooms" or "Ignore";
+            var suggestedCategory = mapping.IsUnmapped
+                ? LayerSuggestions.Classify(mapping.Layer)
+                : activeCategory switch
+                {
+                    "WallsInterior" or "WallsExterior" or "WallsBoundary" or "CurtainWalls" => "Walls",
+                    "Slabs" => "Floors",
+                    "Doors" or "Windows" or "Columns" or "Rooms" or "Ignore" => activeCategory,
+                    _ => "Review"
+                };
             var found = openingIndexById.TryGetValue(entity.Id, out var index);
-            return new PreflightElement(entity, mapping, [new SuggestedRemapping(mapping.IsUnmapped ? LayerSuggestions.Classify(mapping.Layer) : mapping.Category switch { "WallsInterior" or "WallsExterior" or "WallsBoundary" => "Walls", "Slabs" => "Floors", _ => mapping.Category }, mapping.IsUnmapped ? "" : mapping.Family)], HeightSource: found && heightByOpeningId.TryGetValue($"opening-{index + 1:D6}", out var source) ? source : null);
+            return new PreflightElement(
+                entity,
+                mapping,
+                [new SuggestedRemapping(suggestedCategory, mapping.IsUnmapped ? "" : mapping.Family)],
+                IsAmbiguous: !mapping.IsUnmapped && !isSupportedProfileCategory,
+                HeightSource: found && heightByOpeningId.TryGetValue($"opening-{index + 1:D6}", out var source) ? source : null);
         });
         var preflight = await new PreflightDiagnosticsEngine().DiagnoseAsync(preflightInputs, token).ConfigureAwait(false);
         return (model, warnings, preflight);

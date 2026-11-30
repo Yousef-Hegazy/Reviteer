@@ -64,7 +64,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
                 var (model, warnings, preflight) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
-                if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0 && model.Rooms.Count == 0)
+                if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0)
                     throw new InvalidOperationException("NO_MAPPED_ELEMENTS");
                 await channel.Writer.WriteAsync(new("Enrichment", 50), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();

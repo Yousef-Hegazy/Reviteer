@@ -975,4 +975,137 @@ describe('ProjectImportSidebar', () => {
     });
     expect(useViewportStore.getState().highlights).toEqual({});
   });
+
+  it('opens the review drawer when partial unknowns remain on Convert & Build and allows intentional partial build', async () => {
+    const startSpy = vi.fn(() => ({ id: 'job-partial-sidebar' }));
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      if (method === 'conversion.validate') {
+        return { valid: true, warnings: ['Unmapped layer: HH'], errors: [] };
+      }
+      if (method === 'conversion.getPreview') {
+        return previewFixture;
+      }
+      if (method === 'preflight.getDiagnostics') {
+        return {
+          readyCount: 5,
+          amberCount: 2,
+          redCount: 0,
+          buildSummary: {
+            levels: 2,
+            walls: 4,
+            doors: 0,
+            windows: 0,
+            columns: 1,
+            floors: 0,
+            rooms: 0,
+            totalElements: 5,
+            buildableGeometryCount: 5,
+            missingCategories: ['Doors', 'Windows', 'Floors', 'Rooms'],
+          },
+          excludedSummary: { elementCount: 3, layers: ['TEXT'], regionCount: 1 },
+          unknownLayers: [{ cadLayer: 'HH', elementCount: 2, suggestedCategory: 'Review' }],
+          selectedRegionId: 'region-1',
+          items: [
+            {
+              id: 'hh-1-0',
+              elementId: 'hh-1',
+              cadLayer: 'HH',
+              severity: 'amber',
+              reasonCode: 'UNMAPPED_LAYER',
+              suggestedCategory: 'Review',
+              suggestedFamily: '',
+              levelName: 'Level 1',
+              defaultHeightMm: 3000,
+              defaultSillMm: 0,
+            },
+            {
+              id: 'hh-2-1',
+              elementId: 'hh-2',
+              cadLayer: 'HH',
+              severity: 'amber',
+              reasonCode: 'UNMAPPED_LAYER',
+              suggestedCategory: 'Review',
+              suggestedFamily: '',
+              levelName: 'Level 1',
+              defaultHeightMm: 3000,
+              defaultSillMm: 0,
+            },
+          ],
+          regions: [
+            {
+              id: 'region-1',
+              boundsMm: { minX: 0, maxX: 20000, minY: 25000, maxY: 45000 },
+              elementCount: 7,
+              activeCount: 7,
+              excludedCount: 0,
+              status: 'active',
+              elementIds: ['hh-1', 'hh-2'],
+              layers: ['WALLG', 'HH'],
+              sampleText: 'GROUND FLOOR',
+            },
+            {
+              id: 'region-2',
+              boundsMm: { minX: 0, maxX: 15000, minY: 0, maxY: 15000 },
+              elementCount: 3,
+              activeCount: 0,
+              excludedCount: 3,
+              status: 'excluded',
+              elementIds: ['r2-1'],
+              layers: ['WALLG'],
+              sampleText: 'FIRST FLOOR',
+            },
+          ],
+        };
+      }
+      if (method === 'conversion.start') {
+        return startSpy();
+      }
+      if (method === 'conversion.poll') {
+        return {
+          id: 'job-partial-sidebar',
+          status: 'completed',
+          progress: [{ stage: 'Complete', percent: 100 }],
+          result: {
+            build: { succeeded: true, outputRvtPath: 'output/Partial.rvt', passes: [], warnings: [], errors: [], elapsedMs: 80, outcome: 'Partial' },
+            warnings: [],
+          },
+          error: null,
+        };
+      }
+      return true;
+    });
+
+    renderSidebar(true);
+
+    fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+      dataTransfer: {
+        files: [new File(['dwg'], 'Partial.dwg', { type: 'application/octet-stream' })],
+      },
+    });
+    expect(await screen.findByText('Partial.dwg')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
+    expect(await screen.findByText('5 Ready')).toBeInTheDocument();
+
+    // Clicking Convert & Build opens review drawer first because ambiguous HH remains
+    fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(startSpy).not.toHaveBeenCalled();
+
+    expect(screen.getByText(/Selected plan: Region 1/i)).toBeInTheDocument();
+    expect(screen.getByText('4 Walls')).toBeInTheDocument();
+    expect(screen.getByText('1 Columns')).toBeInTheDocument();
+    expect(screen.getByText('Missing: Doors, Windows, Floors, Rooms')).toBeInTheDocument();
+    expect(screen.getByText('3 excluded')).toBeInTheDocument();
+    expect(screen.getByText(/Partial output enabled/i)).toBeInTheDocument();
+    expect(useViewportStore.getState().ambiguousLayers).toEqual(['HH']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+  });
 });

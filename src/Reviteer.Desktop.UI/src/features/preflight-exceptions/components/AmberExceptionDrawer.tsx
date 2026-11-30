@@ -9,7 +9,9 @@ import {
   usePreflightValidationState,
   useIgnoreLayersMutation,
   useResetOverridesMutation,
+  useRestoreElementsMutation,
 } from '@/features/preflight-exceptions/api/usePreflightExceptions';
+import { deriveUnknownLayers } from '@/features/preflight-exceptions/api/preflightFixtures';
 import { DrawerExceptionsBody } from '@/features/preflight-exceptions/components/DrawerExceptionsBody';
 import { Tier1RemapPanel } from '@/features/preflight-exceptions/components/Tier1RemapPanel';
 import { Tier2TolerancePanel } from '@/features/preflight-exceptions/components/Tier2TolerancePanel';
@@ -72,13 +74,14 @@ export function AmberExceptionDrawer() {
   const selectedId = useViewportStore((s) => s.selected);
   const selectViewportElement = useViewportStore((s) => s.select);
 
-  const { request, importRevision, needsValidation } = usePreflightValidationState();
+  const { request, importRevision, validationRevision, hasFiles, needsValidation } = usePreflightValidationState();
   const diagnosticsQuery = usePreflightDiagnosticsQuery();
   const validateMutation = useValidateConversionMutation();
   const startMutation = useStartConversionMutation();
   const resetMutation = useResetOverridesMutation();
   const ignoreMutation = useIgnoreLayersMutation();
   const excludeElementsMutation = useExcludeElementsMutation();
+  const restoreElementsMutation = useRestoreElementsMutation();
   const acceptSuggestionsMutation = useAcceptSuggestedMappingsMutation();
 
   useEffect(() => {
@@ -92,6 +95,34 @@ export function AmberExceptionDrawer() {
   const isRefreshingDiagnostics = diagnosticsQuery.isFetching && Boolean(diagnosticsQuery.data);
   const isDiagnosticsError = diagnosticsQuery.isError;
   const data = needsValidation || isDiagnosticsError ? undefined : diagnosticsQuery.data;
+
+  useEffect(() => {
+    const viewport = useViewportStore.getState();
+    if (!hasFiles && validationRevision > 0) {
+      viewport.replaceHighlights({});
+      viewport.setAmbiguousLayers([]);
+      return;
+    }
+    if (!data) return;
+    const nextHighlights: Record<string, 'green' | 'amber' | 'red'> = {};
+    const nextAmbiguous = new Set<string>();
+    for (const item of data.items) {
+      const prev = nextHighlights[item.elementId];
+      if (item.severity === 'red' || (item.severity === 'amber' && prev !== 'red') || !prev) {
+        nextHighlights[item.elementId] = item.severity;
+      }
+      if (
+        item.severity !== 'green' &&
+        item.suggestedCategory !== 'Ignore' &&
+        (!BUILDING_SUGGESTION_CATEGORIES.has(item.suggestedCategory) ||
+          item.reasonCode === 'AMBIGUOUS_MAPPING')
+      ) {
+        nextAmbiguous.add(item.cadLayer);
+      }
+    }
+    viewport.replaceHighlights(nextHighlights);
+    viewport.setAmbiguousLayers(Array.from(nextAmbiguous));
+  }, [data, hasFiles, validationRevision]);
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
 
@@ -177,7 +208,12 @@ export function AmberExceptionDrawer() {
     useViewportStore.getState().focusLayer(null);
   };
 
-  const canBuildModel = Boolean(data && data.readyCount > 0 && data.redCount === 0 && !isDiagnosticsError && !needsValidation);
+  const buildableCount = data?.buildSummary ? data.buildSummary.buildableGeometryCount : (data?.readyCount ?? 0);
+  const unknownLayers = useMemo(
+    () => data?.unknownLayers ?? deriveUnknownLayers(items),
+    [data?.unknownLayers, items],
+  );
+  const canBuildModel = Boolean(data && buildableCount > 0 && data.redCount === 0 && !isDiagnosticsError && !needsValidation);
   const isBuildSubmitting =
     isStartingJob || startMutation.isPending || jobStatus === 'running' || jobStatus === 'validating';
   const activeBlockedReason = canBuildModel
@@ -185,7 +221,7 @@ export function AmberExceptionDrawer() {
     : blockedReason ?? (importError === 'NO_MAPPED_ELEMENTS' ? t('revit.noMapped') : null);
   const isGenuinelyClean = Boolean(
     data &&
-      data.readyCount > 0 &&
+      buildableCount > 0 &&
       data.amberCount === 0 &&
       data.redCount === 0 &&
       groups.length === 0 &&
@@ -213,7 +249,7 @@ export function AmberExceptionDrawer() {
       setBlockedReason(t('preflight.blockingErrorsRemain'));
       return;
     }
-    if (data.readyCount === 0) {
+    if (buildableCount === 0) {
       setBlockedReason(t('preflight.noBuildableElements'));
       return;
     }
@@ -355,8 +391,14 @@ export function AmberExceptionDrawer() {
           needsValidation={needsValidation}
           canValidate={Boolean(request)}
           isValidatePending={validateMutation.isPending}
-          isIgnorePending={ignoreMutation.isPending || excludeElementsMutation.isPending}
+          isIgnorePending={ignoreMutation.isPending || excludeElementsMutation.isPending || restoreElementsMutation.isPending}
           isGenuinelyClean={isGenuinelyClean}
+          canBuildModel={canBuildModel}
+          amberCount={data?.amberCount ?? 0}
+          buildSummary={data?.buildSummary}
+          excludedSummary={data?.excludedSummary}
+          unknownLayers={unknownLayers}
+          selectedRegionId={data?.selectedRegionId}
           groups={groups}
           regions={data?.regions ?? []}
           expanded={expanded}
@@ -386,6 +428,7 @@ export function AmberExceptionDrawer() {
             const toExclude = items.filter((item) => drop.has(item.elementId));
             excludeElementsMutation.mutate(toExclude);
           }}
+          onRestoreRegion={(region) => restoreElementsMutation.mutate(region.elementIds)}
           onSelectElement={selectViewportElement}
           onPageChange={setPage}
         />
