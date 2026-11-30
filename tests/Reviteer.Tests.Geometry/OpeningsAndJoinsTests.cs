@@ -31,6 +31,22 @@ public sealed class OpeningsAndJoinsTests
     }
 
     [Fact]
+    public async Task CollapsesNearCoincidentIntersectionCutsWithoutLeavingGapsOrSlivers()
+    {
+        var walls = new[]
+        {
+            new WallCenterline(new(0, 0), new(1000, 0), 200, 0),
+            new WallCenterline(new(1100, 0.01), new(2000, 0.01), 200, 0),
+            new WallCenterline(new(1050, 100), new(1050, 2000), 200, 90),
+        };
+
+        var result = await new OpeningsAndJoinsSolver().SolveAsync(walls, [], 100, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, result.Walls.Count);
+        Assert.All(result.Walls, w => Assert.True(Math.Sqrt(Math.Pow(w.End.X - w.Start.X, 2) + Math.Pow(w.End.Y - w.Start.Y, 2)) >= 900));
+    }
+
+    [Fact]
     public async Task DeterministicAcrossInputOrderAndDirection()
     {
         var solver = new OpeningsAndJoinsSolver();

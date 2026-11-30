@@ -387,6 +387,6 @@ public sealed partial class RevitGeometrySanitizer
         var overlapLen = overlapEnd - overlapStart;
 
         return overlapLen > minCurveLen
-               && (overlapLen >= candLen - tol || overlapLen / Math.Min(existLen, candLen) >= 0.95);
+               && (overlapLen >= candLen - tol || overlapLen / candLen >= 0.95);
     }
 }

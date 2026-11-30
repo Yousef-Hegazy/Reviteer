@@ -51,6 +51,49 @@ public sealed class WallCenterlineTests
     }
 
     [Fact]
+    public async Task CoalescesDuplicateAndCollinearOverlappingFacesWithoutMergingGaps()
+    {
+        WallFace[] faces =
+        [
+            // Primary wall + duplicate/split faces on top face (similar to Drawing-.dwg)
+            Face(0, 0, 1561, 0),
+            Face(0, 0, 201.5, 0),
+            Face(200, 200, 1561, 200),
+            Face(200, 200, 1561.01, 200),
+            // Separate collinear wall across a 900mm door opening (must remain distinct)
+            Face(2461, 0, 4000, 0),
+            Face(2461, 200, 4000, 200),
+        ];
+
+        var result = await new WallCenterlineSolver().SolveAsync(faces, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal(new Point2(200, 100), result[0].Start);
+        Assert.Equal(new Point2(1561, 100), result[0].End);
+        Assert.Equal(200, result[0].ThicknessMm, 3);
+        Assert.Equal(new Point2(2461, 100), result[1].Start);
+        Assert.Equal(new Point2(4000, 100), result[1].End);
+    }
+
+    [Fact]
+    public async Task RejectsOuterFacePairWhenInterveningParallelFaceExists()
+    {
+        WallFace[] faces =
+        [
+            // Parallel 200mm wall (y=0..200) plus an end-cap/adjacent face at y=400; must not pair y=0 with y=400 across y=200.
+            Face(0, 0, 2000, 0),
+            Face(0, 200, 2000, 200),
+            Face(0, 400, 200, 400),
+        ];
+
+        var result = await new WallCenterlineSolver().SolveAsync(faces, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal(200, result[0].ThicknessMm, 3);
+        Assert.Equal(200, result[1].ThicknessMm, 3);
+    }
+
+    [Fact]
     public async Task HonorsCancellation()
     {
         using var source = new CancellationTokenSource();

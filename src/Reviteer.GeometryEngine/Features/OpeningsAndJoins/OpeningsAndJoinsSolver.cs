@@ -18,6 +18,8 @@ public static class OpeningsAndJoinsRegistration
 
 public sealed class OpeningsAndJoinsSolver
 {
+    private const double MinCutSpacingMm = 1.5;
+
     public Task<JoinResult> SolveAsync(IReadOnlyList<WallCenterline> centerlines, IReadOnlyList<OpeningInsert> inserts,
         double toleranceMm, CancellationToken cancellationToken = default)
     {
@@ -48,8 +50,10 @@ public sealed class OpeningsAndJoinsSolver
         for (var i = 0; i < segments.Length; i++)
         {
             var s = segments[i];
-            var ordered = cuts[i].Distinct().OrderBy(p => Parameter(s, p)).ThenBy(p => p.X).ThenBy(p => p.Y).ToArray();
-            for (var k = 1; k < ordered.Length; k++)
+            var ordered = CollapseCloseCuts(
+                cuts[i].Distinct().OrderBy(p => Parameter(s, p)).ThenBy(p => p.X).ThenBy(p => p.Y).ToArray(),
+                MinCutSpacingMm);
+            for (var k = 1; k < ordered.Count; k++)
                 if (Distance(ordered[k - 1], ordered[k]) > 1e-8)
                     pieces.Add(Segment.Create(ordered[k - 1], ordered[k], s.Thickness));
         }
@@ -123,6 +127,24 @@ public sealed class OpeningsAndJoinsSolver
         var t = Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / (dx * dx + dy * dy), 0, 1);
         return new Point2(a.X + t * dx, a.Y + t * dy);
     }
+    private static List<Point2> CollapseCloseCuts(Point2[] ordered, double minSpacingMm)
+    {
+        if (ordered.Length <= 2) return [.. ordered];
+        var start = ordered[0];
+        var end = ordered[^1];
+        if (Distance(start, end) <= minSpacingMm) return [start, end];
+
+        var result = new List<Point2>(ordered.Length) { start };
+        for (var k = 1; k < ordered.Length - 1; k++)
+        {
+            var cut = ordered[k];
+            if (Distance(result[^1], cut) >= minSpacingMm && Distance(cut, end) >= minSpacingMm)
+                result.Add(cut);
+        }
+        result.Add(end);
+        return result;
+    }
+
     private static double Parameter(Segment s, Point2 p) => (p.X - s.A.X) * (s.B.X - s.A.X) + (p.Y - s.A.Y) * (s.B.Y - s.A.Y);
     private static double Distance(Point2 a, Point2 b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
     private static Envelope Bounds(Point2 a, Point2 b, double padding) => new(Math.Min(a.X, b.X) - padding, Math.Max(a.X, b.X) + padding, Math.Min(a.Y, b.Y) - padding, Math.Max(a.Y, b.Y) + padding);

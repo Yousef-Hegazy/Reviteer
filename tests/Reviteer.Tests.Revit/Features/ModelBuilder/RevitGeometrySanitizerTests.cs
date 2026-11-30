@@ -120,6 +120,10 @@ public sealed class RevitGeometrySanitizerTests
         Assert.True(_sanitizer.TryRegisterWall("w6-cont", new(20, 0, 0), new(35, 0, 0), 0, 10, accepted, out _));
         Assert.True(_sanitizer.TryRegisterWall("w7-level2", new(0, 0, 10), new(20, 0, 10), 10, 20, accepted, out _));
         Assert.Equal(3, accepted.Count);
+        // A tiny previously accepted stub must not cause a much longer overlapping wall to be dropped.
+        var stubAccepted = new List<WallSegmentRecord>();
+        Assert.True(_sanitizer.TryRegisterWall("w-stub", new(0, 0, 0), new(0.05, 0, 0), 0, 10, stubAccepted, out _));
+        Assert.True(_sanitizer.TryRegisterWall("w-long", new(0, 0, 0), new(5.0, 0, 0), 0, 10, stubAccepted, out _));
     }
 
     [Fact]

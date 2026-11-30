@@ -19,6 +19,10 @@ public sealed record WallCenterlineOptions
 
 public sealed class WallCenterlineSolver
 {
+    private const double CoalescePerpendicularToleranceMm = 1.0;
+    private const double CoalesceThicknessToleranceMm = 2.0;
+    private const double CoalesceMinOverlapMm = 1e-3;
+
     public Task<IReadOnlyList<WallCenterline>> SolveAsync(
         IReadOnlyList<WallFace> faces, WallCenterlineOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -58,20 +62,112 @@ public sealed class WallCenterlineSolver
         {
             var search = new Envelope(segments[i].Bounds);
             search.ExpandBy(options.MaxThicknessMm);
-            foreach (var j in index.Query(search))
+            var localCandidates = index.Query(search);
+            foreach (var j in localCandidates)
             {
                 token.ThrowIfCancellationRequested();
                 if (j <= i) continue;
-                var result = Pair(segments[i], segments[j], options, sineTolerance);
+                var result = Pair(i, j, segments, localCandidates, options, sineTolerance);
                 if (result is not null) results.Add(result);
             }
         });
-        return results.Distinct().OrderBy(x => x.Start.X).ThenBy(x => x.Start.Y)
+        var ordered = results.Distinct().OrderBy(x => x.Start.X).ThenBy(x => x.Start.Y)
+            .ThenBy(x => x.End.X).ThenBy(x => x.End.Y).ThenBy(x => x.ThicknessMm).ToArray();
+        var coalesceSineTolerance = Math.Max(1e-9, Math.Sin(Math.Min(89.0, options.ParallelToleranceDeg * 2) * Math.PI / 180));
+        return CoalesceCollinearOverlaps(ordered, coalesceSineTolerance, token);
+    }
+
+    private static IReadOnlyList<WallCenterline> CoalesceCollinearOverlaps(
+        WallCenterline[] ordered, double sineTolerance, CancellationToken token)
+    {
+        if (ordered.Length <= 1) return ordered;
+
+        var items = ordered.Select(line =>
+        {
+            var dx = line.End.X - line.Start.X;
+            var dy = line.End.Y - line.Start.Y;
+            var length = Math.Sqrt(dx * dx + dy * dy);
+            return (Line: line, Length: length, Ux: length > 0 ? dx / length : 0, Uy: length > 0 ? dy / length : 0);
+        })
+        .Where(x => x.Length > 0)
+        .OrderByDescending(x => x.Length)
+        .ThenBy(x => x.Line.Start.X).ThenBy(x => x.Line.Start.Y)
+        .ThenBy(x => x.Line.End.X).ThenBy(x => x.Line.End.Y)
+        .ThenBy(x => x.Line.ThicknessMm)
+        .ToArray();
+
+        var consumed = new bool[items.Length];
+        var coalesced = new List<WallCenterline>(items.Length);
+
+        for (var i = 0; i < items.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (consumed[i]) continue;
+            consumed[i] = true;
+
+            var anchor = items[i];
+            var ux = anchor.Ux;
+            var uy = anchor.Uy;
+            var ox = anchor.Line.Start.X;
+            var oy = anchor.Line.Start.Y;
+            var minT = 0.0;
+            var maxT = anchor.Length;
+            var mergedAny = false;
+
+            bool mergedInPass;
+            do
+            {
+                mergedInPass = false;
+                for (var j = 0; j < items.Length; j++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (consumed[j]) continue;
+
+                    var cand = items[j];
+                    if (Math.Abs(cand.Line.ThicknessMm - anchor.Line.ThicknessMm) > CoalesceThicknessToleranceMm) continue;
+                    if (Math.Abs(ux * cand.Uy - uy * cand.Ux) > sineTolerance) continue;
+
+                    var d0 = Math.Abs((cand.Line.Start.X - ox) * uy - (cand.Line.Start.Y - oy) * ux);
+                    var d1 = Math.Abs((cand.Line.End.X - ox) * uy - (cand.Line.End.Y - oy) * ux);
+                    if (d0 > CoalescePerpendicularToleranceMm || d1 > CoalescePerpendicularToleranceMm) continue;
+
+                    var t0 = (cand.Line.Start.X - ox) * ux + (cand.Line.Start.Y - oy) * uy;
+                    var t1 = (cand.Line.End.X - ox) * ux + (cand.Line.End.Y - oy) * uy;
+                    var candMin = Math.Min(t0, t1);
+                    var candMax = Math.Max(t0, t1);
+                    if (Math.Min(maxT, candMax) - Math.Max(minT, candMin) < CoalesceMinOverlapMm) continue;
+
+                    minT = Math.Min(minT, candMin);
+                    maxT = Math.Max(maxT, candMax);
+                    consumed[j] = true;
+                    mergedInPass = true;
+                    mergedAny = true;
+                }
+            } while (mergedInPass);
+
+            if (!mergedAny)
+            {
+                coalesced.Add(anchor.Line);
+                continue;
+            }
+
+            var start = minT == 0.0 ? anchor.Line.Start : new Point2(ox + ux * minT, oy + uy * minT);
+            var end = maxT == anchor.Length ? anchor.Line.End : new Point2(ox + ux * maxT, oy + uy * maxT);
+            if (start.X > end.X || (start.X == end.X && start.Y > end.Y)) (start, end) = (end, start);
+            var angle = Math.Atan2(end.Y - start.Y, end.X - start.X) * 180 / Math.PI;
+            if (angle < 0) angle += 180;
+            coalesced.Add(new WallCenterline(start, end, anchor.Line.ThicknessMm, angle));
+        }
+
+        return coalesced.Distinct().OrderBy(x => x.Start.X).ThenBy(x => x.Start.Y)
             .ThenBy(x => x.End.X).ThenBy(x => x.End.Y).ThenBy(x => x.ThicknessMm).ToArray();
     }
 
-    private static WallCenterline? Pair(Segment a, Segment b, WallCenterlineOptions options, double sineTolerance)
+    private static WallCenterline? Pair(
+        int i, int j, List<Segment> segments, IList<int> localCandidates, WallCenterlineOptions options, double sineTolerance)
     {
+        var a = segments[i];
+        var b = segments[j];
         var cross = a.Ux * b.Uy - a.Uy * b.Ux;
         if (Math.Abs(cross) > sineTolerance) return null;
         // A near-parallel face must remain within the same thickness tolerance at both ends.
@@ -88,6 +184,7 @@ public sealed class WallCenterlineSolver
         var min = overlap.SelectMany(path => path).Min(point => point.x);
         var max = overlap.SelectMany(path => path).Max(point => point.x);
         if (max - min < options.MinOverlapMm) return null;
+        if (HasInterveningFace(i, j, a, d0, d1, min, max, segments, localCandidates, options, sineTolerance)) return null;
         Point2 Middle(double t)
         {
             var fraction = (t - p0) / (p1 - p0);
@@ -100,6 +197,31 @@ public sealed class WallCenterlineSolver
         var angle = Math.Atan2(end.Y - start.Y, end.X - start.X) * 180 / Math.PI;
         if (angle < 0) angle += 180;
         return new WallCenterline(start, end, thickness, angle);
+    }
+
+    private static bool HasInterveningFace(
+        int i, int j, Segment a, double d0, double d1, double min, double max,
+        List<Segment> segments, IList<int> localCandidates, WallCenterlineOptions options, double sineTolerance)
+    {
+        const double edgeMarginMm = 5.0;
+        var sign = d0 > 0 ? 1.0 : -1.0;
+        var limit = Math.Min(Math.Abs(d0), Math.Abs(d1)) - edgeMarginMm;
+        if (limit <= edgeMarginMm) return false;
+        var occludeSineTol = Math.Max(1e-9, Math.Min(0.5, sineTolerance * 2));
+        foreach (var k in localCandidates)
+        {
+            if (k == i || k == j) continue;
+            var c = segments[k];
+            if (Math.Abs(a.Ux * c.Uy - a.Uy * c.Ux) > occludeSineTol) continue;
+            var cd0 = ((c.Start.X - a.Start.X) * -a.Uy + (c.Start.Y - a.Start.Y) * a.Ux) * sign;
+            var cd1 = ((c.End.X - a.Start.X) * -a.Uy + (c.End.Y - a.Start.Y) * a.Ux) * sign;
+            if (cd0 <= edgeMarginMm || cd1 <= edgeMarginMm || cd0 >= limit || cd1 >= limit) continue;
+            var cp0 = (c.Start.X - a.Start.X) * a.Ux + (c.Start.Y - a.Start.Y) * a.Uy;
+            var cp1 = (c.End.X - a.Start.X) * a.Ux + (c.End.Y - a.Start.Y) * a.Uy;
+            if (Math.Min(max, Math.Max(cp0, cp1)) - Math.Max(min, Math.Min(cp0, cp1)) >= options.MinOverlapMm)
+                return true;
+        }
+        return false;
     }
 
     private static PathsD Rectangle(double min, double max) =>
