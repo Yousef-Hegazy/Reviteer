@@ -8,6 +8,7 @@
     <Compile Include="TrustedPathGuard.test" />
     <Compile Include="InteractiveHandlers.test" />
     <Compile Include="ConversionPipeline.test" />
+    <Compile Include="DesktopSettingsAndBrowse.test" />
     <ProjectReference Include="../../Reviteer.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

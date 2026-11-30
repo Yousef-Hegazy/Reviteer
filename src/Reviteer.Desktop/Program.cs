@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Photino.NET;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.EnvironmentHealth;
 using Reviteer.Desktop.Features.RevitIpc;
 
@@ -194,6 +195,7 @@ internal static partial class Program
         var programDataTemplates = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Autodesk", "RVT 2027", "Templates");
         if (Directory.Exists(programDataTemplates)) templateRoots.Add(programDataTemplates);
         if (templateRoots.Count > 0) roots[PipelineFileRole.Template] = templateRoots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        services.AddDesktopSettings();
         services.AddConversionPipeline(roots);
         services.AddEnvironmentHealth();
         services.AddSingleton<IpcDispatcher>();

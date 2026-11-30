@@ -1,0 +1,283 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.DesktopSettings;
+using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.RevitIpc;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class DesktopSettingsAndBrowseTests
+{
+    [Fact]
+    public async Task SettingsPersistAcrossRestartAndUseAtomicWriteWithoutTempLeftovers()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("cad-a");
+        var settingsDir = Path.Combine(fixture.Root, "settings");
+        var settingsFile = Path.Combine(settingsDir, "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        using (var store = new DesktopSettingsStore(settingsFile))
+        {
+            Assert.Null(await store.GetInitialCadDirectoryAsync(token));
+            await store.SaveLastCadDirectoryAsync(dirA + Path.DirectorySeparatorChar, token);
+        }
+
+        Assert.True(File.Exists(settingsFile));
+        Assert.Empty(Directory.EnumerateFiles(settingsDir, "*.tmp"));
+
+        using var restartedStore = new DesktopSettingsStore(settingsFile);
+        Assert.Equal(dirA, await restartedStore.GetInitialCadDirectoryAsync(token));
+    }
+
+    [Fact]
+    public async Task MissingStaleOrCorruptSettingsFallBackSafelyToNull()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("cad-a");
+        var dirB = fixture.CreateSubDir("cad-b");
+        var settingsFile = Path.Combine(fixture.Root, "settings", "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        using (var store = new DesktopSettingsStore(settingsFile))
+        {
+            await store.SaveLastCadDirectoryAsync(dirA, token);
+        }
+
+        Directory.Delete(dirA, recursive: true);
+
+        using (var restartedAfterDelete = new DesktopSettingsStore(settingsFile))
+        {
+            Assert.Null(await restartedAfterDelete.GetInitialCadDirectoryAsync(token));
+            await restartedAfterDelete.SaveLastCadDirectoryAsync(Path.Combine(fixture.Root, "does-not-exist"), token);
+            Assert.Null(await restartedAfterDelete.GetInitialCadDirectoryAsync(token));
+        }
+
+        await WriteUtf8Async(settingsFile, "{corrupt-json", token);
+
+        using (var restartedAfterCorruption = new DesktopSettingsStore(settingsFile))
+        {
+            Assert.Null(await restartedAfterCorruption.GetInitialCadDirectoryAsync(token));
+        }
+
+        var fileInsteadOfDir = await TempWorkspace.CreateCadFileAsync(dirB, "not-a-dir.dwg");
+        await WriteUtf8Async(settingsFile, JsonSerializer.Serialize(new { lastCadDirectory = fileInsteadOfDir }), token);
+        using (var restartedWithFilePath = new DesktopSettingsStore(settingsFile))
+        {
+            Assert.Null(await restartedWithFilePath.GetInitialCadDirectoryAsync(token));
+        }
+
+        await WriteUtf8Async(settingsFile, JsonSerializer.Serialize(new { lastCadDirectory = "relative/cad" }), token);
+        using var restartedAfterRelative = new DesktopSettingsStore(settingsFile);
+        Assert.Null(await restartedAfterRelative.GetInitialCadDirectoryAsync(token));
+        await restartedAfterRelative.SaveLastCadDirectoryAsync(dirB, token);
+        Assert.Equal(dirB, await restartedAfterRelative.GetInitialCadDirectoryAsync(token));
+    }
+
+    [Fact]
+    public async Task BrowseCadPersistsAcrossRestartAndPreservesLastGoodDirectoryOnCancel()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("project-a");
+        var cadA = await TempWorkspace.CreateCadFileAsync(dirA, "floor-1.dxf");
+        var settingsFile = Path.Combine(fixture.Root, "settings", "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        var firstPicker = new RecordingPicker([cadA]);
+        var firstGuard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        using (var store1 = new DesktopSettingsStore(settingsFile))
+        {
+            var reply = await new BrowseCadHandler(firstPicker, firstGuard, store1)
+                .HandleAsync(new("1", "files.browseCad"), token);
+            Assert.True(reply.Ok);
+            Assert.Null(firstPicker.CapturedInitialDirectory);
+        }
+
+        var cancelPicker = new RecordingPicker([]);
+        var secondGuard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        using (var store2 = new DesktopSettingsStore(settingsFile))
+        {
+            var cancelReply = await new BrowseCadHandler(cancelPicker, secondGuard, store2)
+                .HandleAsync(new("2", "files.browseCad"), token);
+            Assert.True(cancelReply.Ok);
+            Assert.Equal("[]", cancelReply.PayloadJson);
+            Assert.Equal(dirA, cancelPicker.CapturedInitialDirectory);
+        }
+
+        var thirdPicker = new RecordingPicker([]);
+        using var store3 = new DesktopSettingsStore(settingsFile);
+        await new BrowseCadHandler(thirdPicker, secondGuard, store3)
+            .HandleAsync(new("3", "files.browseCad"), token);
+        Assert.Equal(dirA, thirdPicker.CapturedInitialDirectory);
+    }
+
+    [Fact]
+    public async Task BrowseCadFallsBackOnStaleFolderAndUpdatesWhenNewFolderIsSelected()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("stale-dir");
+        var cadA = await TempWorkspace.CreateCadFileAsync(dirA, "old.dwg");
+        var dirB = fixture.CreateSubDir("fresh-dir");
+        var cadB = await TempWorkspace.CreateCadFileAsync(dirB, "new.dxf");
+        var settingsFile = Path.Combine(fixture.Root, "settings", "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        using (var store1 = new DesktopSettingsStore(settingsFile))
+        {
+            var guard1 = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+            await new BrowseCadHandler(new RecordingPicker([cadA]), guard1, store1)
+                .HandleAsync(new("1", "files.browseCad"), token);
+        }
+
+        Directory.Delete(dirA, recursive: true);
+
+        var secondPicker = new RecordingPicker([cadB]);
+        var guard2 = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        using (var store2 = new DesktopSettingsStore(settingsFile))
+        {
+            var reply = await new BrowseCadHandler(secondPicker, guard2, store2)
+                .HandleAsync(new("2", "files.browseCad"), token);
+            Assert.True(reply.Ok);
+            Assert.Null(secondPicker.CapturedInitialDirectory);
+        }
+
+        using var store3 = new DesktopSettingsStore(settingsFile);
+        Assert.Equal(dirB, await store3.GetInitialCadDirectoryAsync(token));
+    }
+
+    [Fact]
+    public async Task RememberedDirectoryIsOnlyBrowseHintAndDoesNotGrantTrustedPathAccess()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("hint-only");
+        var cadA = await TempWorkspace.CreateCadFileAsync(dirA, "plan.dwg");
+        var settingsFile = Path.Combine(fixture.Root, "settings", "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        using (var seedStore = new DesktopSettingsStore(settingsFile))
+        {
+            await seedStore.SaveLastCadDirectoryAsync(dirA, token);
+        }
+
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        var picker = new RecordingPicker([]);
+        using var restartedStore = new DesktopSettingsStore(settingsFile);
+
+        await new BrowseCadHandler(picker, guard, restartedStore)
+            .HandleAsync(new("1", "files.browseCad"), token);
+
+        Assert.Equal(dirA, picker.CapturedInitialDirectory);
+        Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(cadA, PipelineFileRole.Cad));
+        Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(Path.Combine(dirA, "out.rvt"), PipelineFileRole.Output));
+    }
+
+    [Fact]
+    public async Task InvalidSelectionDoesNotOverwriteLastGoodRememberedDirectory()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("good");
+        var cadA = await TempWorkspace.CreateCadFileAsync(dirA, "valid.dxf");
+        var dirB = fixture.CreateSubDir("bad");
+        var notCad = Path.Combine(dirB, "notes.txt");
+        await WriteUtf8Async(notCad, "not cad", TestContext.Current.CancellationToken);
+        var settingsFile = Path.Combine(fixture.Root, "settings", "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        using var store = new DesktopSettingsStore(settingsFile);
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        await new BrowseCadHandler(new RecordingPicker([cadA]), guard, store)
+            .HandleAsync(new("1", "files.browseCad"), token);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            new BrowseCadHandler(new RecordingPicker([notCad]), guard, store)
+                .HandleAsync(new("2", "files.browseCad"), token));
+
+        Assert.Equal(dirA, await store.GetInitialCadDirectoryAsync(token));
+    }
+
+    [Fact]
+    public async Task DependencyInjectionWiresDesktopSettingsIntoBrowseCadHandler()
+    {
+        using var fixture = new TempWorkspace();
+        var dirA = fixture.CreateSubDir("di-cad");
+        var cadA = await TempWorkspace.CreateCadFileAsync(dirA, "di.dwg");
+        var settingsFile = Path.Combine(fixture.Root, "settings", "desktop-settings.json");
+        var token = TestContext.Current.CancellationToken;
+
+        var picker = new RecordingPicker([cadA]);
+        var services = new ServiceCollection();
+        services.AddRevitIpc();
+        services.AddDesktopSettings(settingsFile);
+        services.AddConversionPipeline(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        services.AddSingleton<ICadPicker>(picker);
+
+        await using var provider = services.BuildServiceProvider();
+        var browseHandler = provider.GetServices<IIpcRequestHandler>().OfType<BrowseCadHandler>().Single();
+
+        var response = await browseHandler.HandleAsync(new("1", "files.browseCad"), token);
+        Assert.True(response.Ok);
+
+        using var restarted = new DesktopSettingsStore(settingsFile);
+        Assert.Equal(dirA, await restarted.GetInitialCadDirectoryAsync(token));
+    }
+
+    private static async Task WriteUtf8Async(string path, string content, CancellationToken token)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+        await using var writer = new StreamWriter(stream, Encoding.UTF8);
+        await writer.WriteAsync(content.AsMemory(), token).ConfigureAwait(false);
+        await writer.FlushAsync(token).ConfigureAwait(false);
+    }
+
+    private sealed class RecordingPicker(string[] files) : ICadPicker
+    {
+        public string? CapturedInitialDirectory { get; private set; }
+
+        public Task<string[]> PickAsync() => PickAsync(null);
+
+        public Task<string[]> PickAsync(string? initialDirectory)
+        {
+            CapturedInitialDirectory = initialDirectory;
+            return Task.FromResult(files);
+        }
+    }
+
+    private sealed class TempWorkspace : IDisposable
+    {
+        public string Root { get; } = Path.Combine(Path.GetTempPath(), $"reviteer-settings-{Guid.NewGuid():N}");
+
+        public TempWorkspace() => Directory.CreateDirectory(Root);
+
+        public string CreateSubDir(string name)
+        {
+            var path = Path.Combine(Root, name);
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        public static async Task<string> CreateCadFileAsync(string dir, string fileName)
+        {
+            var path = Path.Combine(dir, fileName);
+            await WriteUtf8Async(path, "cad", CancellationToken.None).ConfigureAwait(false);
+            return path;
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Root))
+            {
+                Directory.Delete(Root, true);
+            }
+        }
+    }
+}

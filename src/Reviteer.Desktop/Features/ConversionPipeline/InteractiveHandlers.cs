@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Photino.NET;
 using Reviteer.Contracts;
+using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
 using Reviteer.Standards.Features.ProfileLoader;
@@ -11,22 +13,37 @@ namespace Reviteer.Desktop.Features.ConversionPipeline;
 public interface ICadPicker
 {
     Task<string[]> PickAsync();
+    Task<string[]> PickAsync(string? initialDirectory) => PickAsync();
 }
 
 public sealed class NativeCadPicker : ICadPicker
 {
     public PhotinoWindow? Window { private get; set; }
-    public Task<string[]> PickAsync() => (Window ?? throw new InvalidOperationException("Window is not ready."))
-        .ShowOpenFileAsync("Select CAD files", "", true, [("CAD files", ["*.dwg", "*.dxf"])]);
+    public Task<string[]> PickAsync() => PickAsync(null);
+    public Task<string[]> PickAsync(string? initialDirectory) =>
+        (Window ?? throw new InvalidOperationException("Window is not ready."))
+        .ShowOpenFileAsync("Select CAD files", initialDirectory ?? string.Empty, true, [("CAD files", ["*.dwg", "*.dxf"])]);
 }
 
-public sealed class BrowseCadHandler(ICadPicker picker, TrustedPathGuard guard) : IIpcRequestHandler
+public sealed partial class BrowseCadHandler(
+    ICadPicker picker,
+    TrustedPathGuard guard,
+    IDesktopSettingsStore? settingsStore = null,
+    ILogger<BrowseCadHandler>? logger = null) : IIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "files.browseCad";
     public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
     {
-        var selected = await picker.PickAsync().ConfigureAwait(false) ?? [];
+        var initialDirectory = settingsStore is null
+            ? null
+            : await settingsStore.GetInitialCadDirectoryAsync(cancellationToken).ConfigureAwait(false);
+        var selected = await picker.PickAsync(initialDirectory).ConfigureAwait(false) ?? [];
+        if (selected.Length == 0)
+        {
+            return new(request.Id, true, "[]");
+        }
+
         var files = await Task.Run(() => selected.Select(path =>
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -37,8 +54,31 @@ public sealed class BrowseCadHandler(ICadPicker picker, TrustedPathGuard guard) 
             var file = new FileInfo(validated);
             return new { name = file.Name, path = validated, sizeBytes = file.Length };
         }).ToArray(), cancellationToken).ConfigureAwait(false);
+
+        if (settingsStore is not null && files.Length > 0)
+        {
+            var selectedDirectory = Path.GetDirectoryName(files[0].path);
+            if (!string.IsNullOrWhiteSpace(selectedDirectory))
+            {
+                try
+                {
+                    await settingsStore.SaveLastCadDirectoryAsync(selectedDirectory, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (logger is not null)
+                    {
+                        LogSettingsPersistFailed(logger, ex, selectedDirectory);
+                    }
+                }
+            }
+        }
+
         return new(request.Id, true, JsonSerializer.Serialize(files, Options));
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to persist last CAD directory '{DirectoryPath}'.")]
+    private static partial void LogSettingsPersistFailed(ILogger logger, Exception ex, string directoryPath);
 }
 
 public sealed class ProfileCatalog(
