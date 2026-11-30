@@ -143,7 +143,12 @@ public sealed class ValidateConversionHandler(PreviewSession session) : IIpcRequ
         var input = JsonSerializer.Deserialize<ConversionRequest>(request.PayloadJson ?? "null", Options)
             ?? throw new JsonException("Payload is required.");
         var preview = await session.ValidateAsync(input, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, JsonSerializer.Serialize(new { valid = true, warnings = preview.Warnings, errors = Array.Empty<string>() }, Options));
+        var warnings = preview.Warnings.ToList();
+        if (string.IsNullOrWhiteSpace(input.TemplatePath) || !File.Exists(input.TemplatePath))
+        {
+            warnings.Add("No Revit template (.rte) resolved; required family categories may be missing during build.");
+        }
+        return new(request.Id, true, JsonSerializer.Serialize(new { valid = true, warnings, errors = Array.Empty<string>() }, Options));
     }
 }
 

@@ -30,6 +30,7 @@ public static class NamedPipeServerRegistration
         services.TryAddSingleton(options);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipePingCommandHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipeBuildModelCommandHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipeOpenDocumentCommandHandler>());
         services.TryAddSingleton<RevitNamedPipeServer>();
 
         return services;

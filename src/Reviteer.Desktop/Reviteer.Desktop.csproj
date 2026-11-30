@@ -25,6 +25,10 @@
     <Content Include="Profiles\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup Condition="Exists('..\..\templates\reviteer-starter-metric.rte')">
+    <Content Include="..\..\templates\reviteer-starter-metric.rte" Link="templates\reviteer-starter-metric.rte" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup Condition="Exists('wwwroot')">
     <Content Include="wwwroot\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

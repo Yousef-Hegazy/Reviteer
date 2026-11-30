@@ -188,6 +188,12 @@ internal static partial class Program
         var bundledProfiles = Path.Combine(AppContext.BaseDirectory, "Profiles");
         if (Directory.Exists(bundledProfiles))
             roots[PipelineFileRole.Profile] = (roots.GetValueOrDefault(PipelineFileRole.Profile) ?? []).Append(bundledProfiles).ToArray();
+        var templateRoots = (roots.GetValueOrDefault(PipelineFileRole.Template) ?? []).ToList();
+        var bundledTemplates = Path.Combine(AppContext.BaseDirectory, "templates");
+        if (Directory.Exists(bundledTemplates)) templateRoots.Add(bundledTemplates);
+        var programDataTemplates = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Autodesk", "RVT 2027", "Templates");
+        if (Directory.Exists(programDataTemplates)) templateRoots.Add(programDataTemplates);
+        if (templateRoots.Count > 0) roots[PipelineFileRole.Template] = templateRoots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         services.AddConversionPipeline(roots);
         services.AddEnvironmentHealth();
         services.AddSingleton<IpcDispatcher>();

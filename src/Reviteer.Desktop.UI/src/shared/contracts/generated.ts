@@ -10,6 +10,8 @@ export interface BeamElement {
   readonly depthMm: number;
 }
 
+export type BuildOutcome = 'Usable' | 'Partial' | 'Failed';
+
 export interface BuildRevitModelRequest {
   readonly model: SemanticBuildingModel;
   readonly templatePath?: string | null;
@@ -25,6 +27,7 @@ export interface BuildRevitModelResponse {
   readonly warnings: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
   readonly elapsedMs: number;
+  readonly outcome: BuildOutcome;
 }
 
 export interface BuildingLevel {
@@ -270,6 +273,15 @@ export interface IpcResponseEnvelope {
 
 export type NajdiStyleTier = 'Traditional' | 'Transitional' | 'Contemporary';
 
+export interface OpenRevitDocumentRequest {
+  readonly path: string;
+}
+
+export interface OpenRevitDocumentResponse {
+  readonly opened: boolean;
+  readonly message?: string | null;
+}
+
 export interface OpeningElement {
   readonly id: string;
   readonly wallId: string;
@@ -353,6 +365,8 @@ export interface RevitBuildPassSummary {
   readonly elapsedMs: number;
   readonly warnings: ReadonlyArray<string>;
   readonly errors: ReadonlyArray<string>;
+  readonly plannedCount: number;
+  readonly skippedCount: number;
 }
 
 export interface RoofElement {

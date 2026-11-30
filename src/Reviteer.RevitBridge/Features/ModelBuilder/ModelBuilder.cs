@@ -10,6 +10,7 @@ public sealed record PlannedModelPass(ModelBuildPass Pass, IReadOnlyList<object>
 /// <summary>Runs on Revit's UI thread. Each pass must commit or roll back atomically.</summary>
 public interface IModelBuildDocument : IDisposable
 {
+    IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model) => [];
     RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken);
     void Save(string outputPath);
 }
@@ -40,37 +41,54 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
     {
         var watch = Stopwatch.StartNew();
         var passes = new List<RevitBuildPassSummary>();
+        var preflightWarnings = Array.Empty<string>();
         try
         {
             using var document = documentFactory();
+            preflightWarnings = document.PreflightRequiredCategories(request.Model).ToArray();
             var ids = new Dictionary<string, long>(StringComparer.Ordinal);
             for (var i = 0; i < plan.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
                 var pass = plan[i];
                 progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "started"));
-                var result = document.ExecutePass(pass, ids, token);
+                var rawResult = document.ExecutePass(pass, ids, token);
+                var plannedCount = rawResult.PlannedCount > 0 ? rawResult.PlannedCount : pass.Elements.Count;
+                var skippedCount = rawResult.SkippedCount > 0 || plannedCount == 0
+                    ? rawResult.SkippedCount
+                    : Math.Max(0, plannedCount - rawResult.CreatedCount);
+                var result = rawResult with { PlannedCount = plannedCount, SkippedCount = skippedCount };
                 passes.Add(result);
                 if (result.Errors.Count > 0)
                 {
-                    var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
+                    var aggregatedWarnings = BuildWarningAggregator.Aggregate(preflightWarnings.Concat(passes.SelectMany(p => p.Warnings)));
                     var aggregatedErrors = BuildWarningAggregator.AggregateErrors(result.Errors);
-                    return new(false, null, passes, aggregatedWarnings, aggregatedErrors, watch.ElapsedMilliseconds);
+                    return new(false, null, passes, aggregatedWarnings, aggregatedErrors, watch.ElapsedMilliseconds, BuildOutcome.Failed);
                 }
                 progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "completed"));
             }
             token.ThrowIfCancellationRequested();
+            var meaningfulCreated = passes
+                .Where(p => p.PassName is nameof(ModelBuildPass.Walls) or nameof(ModelBuildPass.Columns) or nameof(ModelBuildPass.Floors) or nameof(ModelBuildPass.Openings))
+                .Sum(p => p.CreatedCount);
+            var finalWarnings = BuildWarningAggregator.Aggregate(preflightWarnings.Concat(passes.SelectMany(p => p.Warnings)));
+            if (meaningfulCreated == 0)
+            {
+                var zeroGeometryError = "No meaningful building geometry was created (all planned geometry elements were skipped or missing families).";
+                return new(false, null, passes, finalWarnings, [zeroGeometryError], watch.ElapsedMilliseconds, BuildOutcome.Failed);
+            }
             document.Save(request.OutputRvtPath);
-            var finalWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
-            return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds);
+            var totalSkipped = passes.Sum(p => p.SkippedCount);
+            var outcome = totalSkipped > 0 ? BuildOutcome.Partial : BuildOutcome.Usable;
+            return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds, outcome);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            var aggregatedWarnings = BuildWarningAggregator.Aggregate(passes.SelectMany(p => p.Warnings));
+            var aggregatedWarnings = BuildWarningAggregator.Aggregate(preflightWarnings.Concat(passes.SelectMany(p => p.Warnings)));
             var aggregatedErrors = BuildWarningAggregator.AggregateErrors(
                 passes.SelectMany(p => p.Errors).Append(ex.Message));
-            return new(false, null, passes, aggregatedWarnings, aggregatedErrors, watch.ElapsedMilliseconds);
+            return new(false, null, passes, aggregatedWarnings, aggregatedErrors, watch.ElapsedMilliseconds, BuildOutcome.Failed);
         }
     }
 }

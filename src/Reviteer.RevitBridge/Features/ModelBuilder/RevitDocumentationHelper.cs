@@ -184,5 +184,141 @@ internal static class RevitDocumentationHelper
             throw new InvalidOperationException("Documentation transaction failed.");
         }
     }
+
+    public static void EnsureFittedIsometricStartingView(Document doc, ICollection<string> warnings)
+    {
+        var view3DType = new FilteredElementCollector(doc)
+            .OfClass(typeof(ViewFamilyType))
+            .Cast<ViewFamilyType>()
+            .Where(t => t.ViewFamily == ViewFamily.ThreeDimensional)
+            .OrderBy(t => t.Id.Value)
+            .FirstOrDefault();
+        if (view3DType is null)
+        {
+            warnings.Add("[Views] No 3D view family type found in template; could not create starting 3D view.");
+            return;
+        }
+
+        using var tx = new Transaction(doc, "Reviteer starting 3D view");
+        if (tx.Start() != TransactionStatus.Started)
+        {
+            warnings.Add("[Views] Could not start transaction for starting 3D view.");
+            return;
+        }
+
+        try
+        {
+            var view3D = new FilteredElementCollector(doc)
+                .OfClass(typeof(View3D))
+                .Cast<View3D>()
+                .Where(v => !v.IsTemplate && !v.IsPerspective)
+                .OrderByDescending(v => string.Equals(v.Name, "Reviteer 3D", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(v => string.Equals(v.Name, "{3D}", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(v => v.Id.Value)
+                .FirstOrDefault();
+
+            if (view3D is null)
+            {
+                view3D = View3D.CreateIsometric(doc, view3DType.Id);
+                var usedViewNames = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                    .Select(v => v.Name)
+                    .Where(n => !string.IsNullOrWhiteSpace(n))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                usedViewNames.Remove(view3D.Name);
+                var targetName = ElementNameResolver.ResolveUniqueName("Reviteer 3D", usedViewNames, fallbackPrefix: "Reviteer 3D");
+                RevitParameterHelper.TrySetName(view3D, targetName, "Reviteer 3D", $"View {view3D.Id.Value}", warnings);
+            }
+
+            if (view3D.ViewTemplateId != ElementId.InvalidElementId)
+            {
+                view3D.ViewTemplateId = ElementId.InvalidElementId;
+            }
+
+            try { view3D.DetailLevel = ViewDetailLevel.Medium; } catch { /* View template or discipline may lock detail level. */ }
+            try { view3D.DisplayStyle = DisplayStyle.ShadingWithEdges; } catch { /* View may restrict display style. */ }
+            if (view3D.IsSectionBoxActive) view3D.IsSectionBoxActive = false;
+            if (view3D.CropBoxActive) view3D.CropBoxActive = false;
+            if (view3D.CropBoxVisible) view3D.CropBoxVisible = false;
+
+            if (TryComputeModelBounds(doc, out var min, out var max))
+            {
+                var center = (min + max) * 0.5;
+                var diag = Math.Max((max - min).GetLength(), 10.0);
+                var forward = new XYZ(-1.0, 1.0, -0.75).Normalize();
+                var right = forward.CrossProduct(XYZ.BasisZ).Normalize();
+                var up = right.CrossProduct(forward).Normalize();
+                var eye = center - (forward * (diag * 1.4));
+                view3D.SetOrientation(new ViewOrientation3D(eye, up, forward));
+            }
+
+            var startingSettings = StartingViewSettings.GetStartingViewSettings(doc);
+            if (startingSettings is not null && startingSettings.IsAcceptableStartingView(view3D.Id))
+            {
+                startingSettings.ViewId = view3D.Id;
+            }
+            else
+            {
+                warnings.Add($"[Views] View '{view3D.Name}' could not be assigned as StartingViewSettings.");
+            }
+
+            if (tx.Commit() != TransactionStatus.Committed)
+            {
+                warnings.Add("[Views] Starting 3D view transaction did not commit.");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (tx.GetStatus() == TransactionStatus.Started)
+            {
+                tx.RollBack();
+            }
+            warnings.Add($"[Views] Could not configure starting 3D view: {ex.Message}");
+        }
+    }
+
+    private static bool TryComputeModelBounds(Document doc, out XYZ min, out XYZ max)
+    {
+        var filter = new ElementMulticategoryFilter(new[]
+        {
+            BuiltInCategory.OST_Walls,
+            BuiltInCategory.OST_Floors,
+            BuiltInCategory.OST_Columns,
+            BuiltInCategory.OST_StructuralColumns,
+            BuiltInCategory.OST_Doors,
+            BuiltInCategory.OST_Windows
+        });
+        var elements = new FilteredElementCollector(doc)
+            .WherePasses(filter)
+            .WhereElementIsNotElementType()
+            .ToElements();
+
+        var hasBounds = false;
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+
+        foreach (var el in elements)
+        {
+            var box = el.get_BoundingBox(null);
+            if (box is null) continue;
+            hasBounds = true;
+            minX = Math.Min(minX, box.Min.X);
+            minY = Math.Min(minY, box.Min.Y);
+            minZ = Math.Min(minZ, box.Min.Z);
+            maxX = Math.Max(maxX, box.Max.X);
+            maxY = Math.Max(maxY, box.Max.Y);
+            maxZ = Math.Max(maxZ, box.Max.Z);
+        }
+
+        if (!hasBounds)
+        {
+            min = XYZ.Zero;
+            max = XYZ.Zero;
+            return false;
+        }
+
+        min = new XYZ(minX, minY, minZ);
+        max = new XYZ(maxX, maxY, maxZ);
+        return true;
+    }
 }
 #endif

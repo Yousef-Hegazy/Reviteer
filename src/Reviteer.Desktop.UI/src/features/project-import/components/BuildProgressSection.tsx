@@ -3,13 +3,17 @@ import {
   AlertTriangle,
   Check,
   Clock,
+  ExternalLink,
   Loader2,
   XCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
-import { useCancelConversionMutation } from '@/features/project-import/api/useConversionPipeline';
+import {
+  useCancelConversionMutation,
+  useOpenInRevitMutation,
+} from '@/features/project-import/api/useConversionPipeline';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { PipelineStageItem } from '@/features/project-import/types';
@@ -70,6 +74,7 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
   const lastResult = useProjectImportStore((s) => s.lastResult);
 
   const cancelMutation = useCancelConversionMutation();
+  const openInRevitMutation = useOpenInRevitMutation();
   const revit = useRevitStatus();
   const unmapped = warnings.filter(w => w.startsWith('Unmapped layer:'));
   const unhostedOpenings = warnings.filter(w => w.startsWith('Unhosted opening:'));
@@ -82,16 +87,29 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
   const isValidationMode =
     runMode === 'validation' || jobStatus === 'validating' || jobStatus === 'validated';
 
+  const passes = lastResult?.build.passes ?? [];
+  const activePasses = passes.filter(
+    (p) => p.plannedCount > 0 || p.createdCount > 0 || p.skippedCount > 0,
+  );
+  const isPartialBuild =
+    jobStatus === 'completed' &&
+    Boolean(lastResult?.build.succeeded) &&
+    (lastResult?.build.outcome === 'Partial' || passes.some((p) => p.skippedCount > 0));
+  const isUsableBuild =
+    jobStatus === 'completed' && Boolean(lastResult?.build.succeeded) && !isPartialBuild;
+
   const statusDotClass =
-    jobStatus === 'completed'
+    isUsableBuild
       ? 'bg-status-green'
-      : jobStatus === 'validated'
-        ? warnings.length > 0
-          ? 'bg-status-amber'
-          : 'bg-primary'
-        : jobStatus === 'failed' || jobStatus === 'cancelled'
-          ? 'bg-status-red'
-          : 'bg-primary';
+      : isPartialBuild
+        ? 'bg-status-amber'
+        : jobStatus === 'validated'
+          ? warnings.length > 0
+            ? 'bg-status-amber'
+            : 'bg-primary'
+          : jobStatus === 'failed' || jobStatus === 'cancelled'
+            ? 'bg-status-red'
+            : 'bg-primary';
 
   return (
     <section
@@ -118,14 +136,63 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
           {t('projectImport.validationCompleteStatus')}
         </p>
       )}
-      {jobStatus === 'completed' && (
-        <div className="space-y-0.5 text-xs">
-          <p className="font-medium text-status-green">{t('projectImport.buildSuccessStatus')}</p>
-          {lastResult?.build.outputRvtPath && (
-            <p className="truncate font-mono text-xs text-muted-foreground">
-              {t('projectImport.buildOutputPath', { path: lastResult.build.outputRvtPath })}
-            </p>
+      {jobStatus === 'completed' && lastResult?.build.succeeded && (
+        <div className="space-y-1.5 text-xs">
+          <p className={cn('font-medium', isPartialBuild ? 'text-status-amber' : 'text-status-green')}>
+            {isPartialBuild ? t('projectImport.buildPartialStatus') : t('projectImport.buildSuccessStatus')}
+          </p>
+          {lastResult.build.outputRvtPath && (
+            <div className="space-y-1.5">
+              <p className="truncate font-mono text-xs text-muted-foreground" title={lastResult.build.outputRvtPath}>
+                {t('projectImport.buildOutputPath', { path: lastResult.build.outputRvtPath })}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="w-full justify-center gap-1.5 text-xs"
+                disabled={openInRevitMutation.isPending}
+                onClick={() => openInRevitMutation.mutate(lastResult.build.outputRvtPath!)}
+              >
+                <ExternalLink className="size-3" aria-hidden="true" />
+                <span>
+                  {openInRevitMutation.isPending
+                    ? t('projectImport.openingInRevit')
+                    : t('projectImport.openInRevit')}
+                </span>
+              </Button>
+              {openInRevitMutation.isError && (
+                <p className="text-xs text-status-red">
+                  {openInRevitMutation.error instanceof Error
+                    ? openInRevitMutation.error.message
+                    : t('projectImport.openInRevitFailed')}
+                </p>
+              )}
+            </div>
           )}
+        </div>
+      )}
+
+      {activePasses.length > 0 && (
+        <div className="space-y-1 rounded-md border border-border bg-card p-2 text-xs">
+          <p className="font-semibold text-foreground">{t('projectImport.categoryCountsTitle')}</p>
+          <ul className="space-y-1">
+            {activePasses.map((pass) => (
+              <li key={pass.passName} className="flex items-center justify-between gap-2 tabular-nums">
+                <span className="text-muted-foreground">
+                  {t(`projectImport.categories.${pass.passName}`, { defaultValue: pass.passName })}
+                </span>
+                <span className="font-mono text-xs">
+                  <span className="text-foreground">{pass.createdCount}/{pass.plannedCount}</span>
+                  {pass.skippedCount > 0 && (
+                    <span className="ms-1.5 text-status-amber">
+                      ({t('projectImport.skippedCount', { count: pass.skippedCount })})
+                    </span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

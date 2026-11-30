@@ -162,6 +162,7 @@ function advanceStages(
   progressStage: string,
   hasWarnings: boolean,
   finalStatus: ConversionJobSnapshot['status'],
+  hasSkippedBuildElements = false,
 ): PipelineStageItem[] {
   const next = current.map((s) => ({ ...s }));
   const stageIndex = STAGE_ORDER.indexOf(progressStage as PipelineStageId);
@@ -169,7 +170,12 @@ function advanceStages(
   if (progressStage === 'Complete' || finalStatus === 'completed') {
     return next.map((stage) => ({
       ...stage,
-      state: stage.id === 'Enrichment' && hasWarnings ? 'warning' : 'completed',
+      state:
+        stage.id === 'Enrichment' && hasWarnings
+          ? 'warning'
+          : stage.id === 'RevitBridge' && hasSkippedBuildElements
+            ? 'warning'
+            : 'completed',
     }));
   }
 
@@ -401,12 +407,16 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         ...(snapshot.result?.build.warnings ?? []),
       ]);
 
+      const hasSkippedBuildElements =
+        snapshot.result?.build.outcome === 'Partial' ||
+        (snapshot.result?.build.passes?.some((p) => p.skippedCount > 0) ?? false);
+
       let nextStages = state.stages;
       for (const evt of snapshot.progress) {
-        nextStages = advanceStages(nextStages, evt.stage, combinedWarnings.length > 0, snapshot.status);
+        nextStages = advanceStages(nextStages, evt.stage, combinedWarnings.length > 0, snapshot.status, hasSkippedBuildElements);
       }
       if (snapshot.progress.length === 0 && snapshot.status !== 'running') {
-        nextStages = advanceStages(nextStages, '', combinedWarnings.length > 0, snapshot.status);
+        nextStages = advanceStages(nextStages, '', combinedWarnings.length > 0, snapshot.status, hasSkippedBuildElements);
       }
 
       const nextPercent =

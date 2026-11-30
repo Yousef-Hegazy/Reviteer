@@ -123,9 +123,14 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<ConversionJobs>();
         services.AddSingleton<NativeCadPicker>();
         services.AddSingleton<ICadPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
-        services.AddSingleton(sp => new ProfileCatalog(roots.GetValueOrDefault(PipelineFileRole.Profile) ?? [], sp.GetRequiredService<IFirmProfileLoader>(), sp.GetRequiredService<TrustedPathGuard>()));
+        services.AddSingleton(sp => new ProfileCatalog(
+            roots.GetValueOrDefault(PipelineFileRole.Profile) ?? [],
+            sp.GetRequiredService<IFirmProfileLoader>(),
+            sp.GetRequiredService<TrustedPathGuard>(),
+            roots.GetValueOrDefault(PipelineFileRole.Template)));
         services.AddSingleton<IIpcRequestHandler, BrowseCadHandler>();
         services.AddSingleton<IIpcRequestHandler, ListProfilesHandler>();
+        services.AddSingleton<IIpcRequestHandler, OpenInRevitHandler>();
         services.AddSingleton<PreviewSession>();
         services.AddSingleton<IIpcRequestHandler, ValidateConversionHandler>();
         services.AddSingleton<IIpcRequestHandler, ClearPreviewHandler>();

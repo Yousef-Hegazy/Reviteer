@@ -126,7 +126,9 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
             var records = _failures.GetRecords().Skip(before).ToArray();
             var passErrors = BuildWarningAggregator.AggregateErrors(
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description));
-            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors);
+            var plannedCount = pass.Elements.Count;
+            var skippedCount = Math.Max(0, plannedCount - createdCount);
+            return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors, plannedCount, skippedCount);
         }
         catch (OperationCanceledException)
         {
@@ -139,9 +141,12 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
             var records = _failures.GetRecords().Skip(before).ToArray();
             var passErrors = BuildWarningAggregator.AggregateErrors(
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).Append(ex.Message));
-            return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors);
+            return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors, pass.Elements.Count, pass.Elements.Count);
         }
     }
+
+    public IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model)
+        => _typeLookup.PreflightRequiredCategories(model);
 
     public void Save(string outputPath)
     {
@@ -156,6 +161,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         }
 
         RevitDocumentationHelper.CreateRequestedDocuments(_doc, _documentOptions, _createdWalls, _warnings);
+        RevitDocumentationHelper.EnsureFittedIsometricStartingView(_doc, _warnings);
         if (_group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Model transaction group failed.");
         _finished = true;
 

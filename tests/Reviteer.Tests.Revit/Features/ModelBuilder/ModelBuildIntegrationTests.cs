@@ -14,14 +14,55 @@ public sealed class ModelBuildIntegrationTests
     {
         var document = new FakeDocument();
         var handler = Handler(document);
-        var request = Request();
+        var request = RequestWithWall();
         var result = await handler.HandleAsync(new("1", "buildModel", JsonSerializer.Serialize(request, ReviteerJsonContext.Default.BuildRevitModelRequest)), TestContext.Current.CancellationToken);
         Assert.True(result.Ok);
         var response = JsonSerializer.Deserialize(result.PayloadJson!, ReviteerJsonContext.Default.BuildRevitModelResponse)!;
         Assert.True(response.Succeeded);
+        Assert.Equal(BuildOutcome.Usable, response.Outcome);
         Assert.Equal(Enum.GetNames<ModelBuildPass>(), response.Passes.Select(x => x.PassName));
         Assert.Contains("warning", response.Warnings);
         Assert.True(document.Saved);
+    }
+
+    [Fact]
+    public async Task PartialBuildWhenSomeElementsAreSkippedReportsPartialOutcome()
+    {
+        var document = new FakeDocument { SkipColumns = true };
+        var handler = Handler(document);
+        var request = new BuildRevitModelRequest(
+            new SemanticBuildingModel
+            {
+                Levels = [new BuildingLevel("L1", "Level 1", 0)],
+                Walls = [new WallElement("W1", "L1", new Point2(0, 0), new Point2(5000, 0), 200, 3000)],
+                Columns = [new ColumnElement("C1", "L1", new Point2(1000, 1000), ColumnShape.Rectangular, 300, 300, 3000, 0)]
+            },
+            null,
+            Path.GetFullPath("output.rvt"));
+        var result = await handler.HandleAsync(new("1", "buildModel", JsonSerializer.Serialize(request, ReviteerJsonContext.Default.BuildRevitModelRequest)), TestContext.Current.CancellationToken);
+        var response = JsonSerializer.Deserialize(result.PayloadJson!, ReviteerJsonContext.Default.BuildRevitModelResponse)!;
+        Assert.True(response.Succeeded);
+        Assert.Equal(BuildOutcome.Partial, response.Outcome);
+        var colPass = response.Passes.Single(p => p.PassName == "Columns");
+        Assert.Equal(1, colPass.PlannedCount);
+        Assert.Equal(0, colPass.CreatedCount);
+        Assert.Equal(1, colPass.SkippedCount);
+        Assert.True(document.Saved);
+    }
+
+    [Fact]
+    public async Task ZeroMeaningfulGeometryFailsWithoutSaving()
+    {
+        var document = new FakeDocument { CreateCountZero = true };
+        var handler = Handler(document);
+        var request = RequestWithWall();
+        var result = await handler.HandleAsync(new("1", "buildModel", JsonSerializer.Serialize(request, ReviteerJsonContext.Default.BuildRevitModelRequest)), TestContext.Current.CancellationToken);
+        var response = JsonSerializer.Deserialize(result.PayloadJson!, ReviteerJsonContext.Default.BuildRevitModelResponse)!;
+        Assert.False(response.Succeeded);
+        Assert.Equal(BuildOutcome.Failed, response.Outcome);
+        Assert.Null(response.OutputRvtPath);
+        Assert.False(document.Saved);
+        Assert.NotEmpty(response.Errors);
     }
 
     [Fact]
@@ -48,6 +89,14 @@ public sealed class ModelBuildIntegrationTests
     }
 
     private static BuildRevitModelRequest Request() => new(new SemanticBuildingModel(), null, Path.GetFullPath("output.rvt"));
+    private static BuildRevitModelRequest RequestWithWall() => new(
+        new SemanticBuildingModel
+        {
+            Levels = [new BuildingLevel("L1", "Level 1", 0)],
+            Walls = [new WallElement("W1", "L1", new Point2(0, 0), new Point2(5000, 0), 200, 3000)]
+        },
+        null,
+        Path.GetFullPath("output.rvt"));
     private static PipeBuildModelCommandHandler Handler(FakeDocument document) => new(new(new InlineDispatcher(), new FakeAdapter(document)));
     private sealed class FakeAdapter(FakeDocument document) : IRevitModelBuildAdapter
     {
@@ -56,10 +105,17 @@ public sealed class ModelBuildIntegrationTests
     private sealed class FakeDocument : IModelBuildDocument
     {
         public bool Fail { get; init; }
+        public bool CreateCountZero { get; init; }
+        public bool SkipColumns { get; init; }
         public bool Saved { get; private set; }
         public bool Disposed { get; private set; }
         public RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken)
-            => new(pass.Pass.ToString(), 0, 0, pass.Pass == ModelBuildPass.Levels ? ["warning"] : [], Fail && pass.Pass == ModelBuildPass.Walls ? ["fatal"] : []);
+        {
+            var skip = CreateCountZero || (SkipColumns && pass.Pass == ModelBuildPass.Columns);
+            var created = skip ? 0 : pass.Elements.Count;
+            var skipped = pass.Elements.Count - created;
+            return new(pass.Pass.ToString(), created, 0, pass.Pass == ModelBuildPass.Levels ? ["warning"] : [], Fail && pass.Pass == ModelBuildPass.Walls ? ["fatal"] : [], pass.Elements.Count, skipped);
+        }
         public void Save(string outputPath) => Saved = true;
         public void Dispose() => Disposed = true;
     }

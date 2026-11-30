@@ -32,6 +32,23 @@ public sealed class InteractiveHandlersTests
     }
 
     [Fact]
+    public async Task ProfilesResolveVerifiedStarterOrOfficeTemplateFromTemplateRoots()
+    {
+        using var fixture = new Fixture();
+        var templateDir = Path.Combine(fixture.Root, "templates");
+        Directory.CreateDirectory(templateDir);
+        var starterPath = Path.Combine(templateDir, "reviteer-starter-metric.rte");
+        await File.WriteAllBytesAsync(starterPath, [1, 2, 3, 4], TestContext.Current.CancellationToken);
+        fixture.Guard.RegisterRoot(PipelineFileRole.Template, templateDir);
+
+        var catalog = new ProfileCatalog([fixture.Root], new FirmProfileLoader(), fixture.Guard, [templateDir]);
+        var response = await new ListProfilesHandler(catalog).HandleAsync(new("1", "profiles.list"), TestContext.Current.CancellationToken);
+        using var json = JsonDocument.Parse(response.PayloadJson!);
+        Assert.Equal("reviteer-starter-metric.rte", json.RootElement[0].GetProperty("templateName").GetString());
+        Assert.Equal(starterPath, json.RootElement[0].GetProperty("templatePath").GetString());
+    }
+
+    [Fact]
     public async Task OverridesPersistByValidatedProjectAndProfileAndDriveBothPipelinePaths()
     {
         using var fixture = new Fixture();

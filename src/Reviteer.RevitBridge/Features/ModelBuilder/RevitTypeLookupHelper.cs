@@ -38,6 +38,48 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         _preResolvedPassSymbols.Clear();
     }
 
+    public IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model)
+    {
+        var preflightWarnings = new List<string>();
+        if (model.Walls.Count > 0)
+        {
+            EnsureWallTypeCache();
+            if (_wallTypeSnapshots!.Count == 0)
+                preflightWarnings.Add($"[Preflight] Missing required family category 'Walls': 0 wall types loaded in template; {model.Walls.Count} planned wall(s) will be skipped.");
+        }
+        if (model.FloorSlabs.Count > 0)
+        {
+            EnsureFloorTypeCache();
+            if (_floorTypeSnapshots!.Count == 0)
+                preflightWarnings.Add($"[Preflight] Missing required family category 'Floors': 0 floor types loaded in template; {model.FloorSlabs.Count} planned floor(s) will be skipped.");
+        }
+        if (model.Columns.Count > 0)
+        {
+            EnsureSymbolCache(RevitElementCategoryKind.Column);
+            if (_symbolSnapshotsByCategory[RevitElementCategoryKind.Column].Count == 0)
+                preflightWarnings.Add($"[Preflight] Missing required family category 'Columns': 0 column families loaded in template; {model.Columns.Count} planned column(s) will be skipped.");
+        }
+        var doorCount = model.Openings.Count(o => o.Kind == OpeningKind.Door);
+        if (doorCount > 0)
+        {
+            EnsureSymbolCache(RevitElementCategoryKind.Door);
+            var hostedDoors = _symbolsByCategory[RevitElementCategoryKind.Door].Values
+                .Count(s => s.Family?.FamilyPlacementType == FamilyPlacementType.OneLevelBasedHosted);
+            if (hostedDoors == 0)
+                preflightWarnings.Add($"[Preflight] Missing required family category 'Doors': 0 wall-hosted door families loaded in template; {doorCount} planned door(s) will be skipped.");
+        }
+        var windowCount = model.Openings.Count(o => o.Kind == OpeningKind.Window);
+        if (windowCount > 0)
+        {
+            EnsureSymbolCache(RevitElementCategoryKind.Window);
+            var hostedWindows = _symbolsByCategory[RevitElementCategoryKind.Window].Values
+                .Count(s => s.Family?.FamilyPlacementType == FamilyPlacementType.OneLevelBasedHosted);
+            if (hostedWindows == 0)
+                preflightWarnings.Add($"[Preflight] Missing required family category 'Windows': 0 wall-hosted window families loaded in template; {windowCount} planned window(s) will be skipped.");
+        }
+        return preflightWarnings;
+    }
+
     public void PreActivateSymbolsForPass(ModelBuildPass pass, IEnumerable<object> elements)
     {
         _preResolvedPassSymbols.Clear();

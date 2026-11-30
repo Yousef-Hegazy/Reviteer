@@ -274,4 +274,34 @@ describe('useProjectImportStore', () => {
     });
     expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
   });
+
+  it('marks RevitBridge stage as warning when build outcome is Partial', () => {
+    const store = useProjectImportStore.getState();
+    store.startJob('job-partial', 100);
+    store.applyPollSnapshot({
+      id: 'job-partial',
+      status: 'completed',
+      progress: [{ stage: 'Complete', percent: 100 }],
+      result: {
+        build: {
+          succeeded: true,
+          outputRvtPath: 'C:/out/model.rvt',
+          outcome: 'Partial',
+          passes: [
+            { passName: 'Walls', plannedCount: 10, createdCount: 10, skippedCount: 0, elapsedMs: 12, warnings: [], errors: [] },
+            { passName: 'Columns', plannedCount: 64, createdCount: 0, skippedCount: 64, elapsedMs: 5, warnings: ['Missing column family'], errors: [] },
+          ],
+          warnings: ['Missing column family'],
+          errors: [],
+          elapsedMs: 25,
+        },
+        warnings: [],
+      },
+      error: null,
+    });
+    const next = useProjectImportStore.getState();
+    expect(next.jobStatus).toBe('completed');
+    expect(next.stages.find((s) => s.id === 'RevitBridge')?.state).toBe('warning');
+    expect(next.lastResult?.build.outcome).toBe('Partial');
+  });
 });

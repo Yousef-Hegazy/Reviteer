@@ -5,6 +5,7 @@ import {
   buildConversionRequest,
   cancelConversionJob,
   getConversionInputKey,
+  openOutputInRevit,
   pollConversionJob,
   startConversionJob,
   validateConversionInputs,
@@ -125,6 +126,12 @@ export function useCancelConversionMutation() {
     onSuccess: () => {
       markCancelled();
     },
+  });
+}
+
+export function useOpenInRevitMutation() {
+  return useMutation({
+    mutationFn: (path: string) => openOutputInRevit(path),
   });
 }
 

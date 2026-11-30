@@ -138,6 +138,7 @@ export async function pollConversionJob(id: string): Promise<ConversionJobSnapsh
             warnings: [],
             errors: [],
             elapsedMs: 120,
+            outcome: 'Usable',
           },
           warnings: [],
         },
@@ -151,6 +152,17 @@ export async function pollConversionJob(id: string): Promise<ConversionJobSnapsh
 export async function cancelConversionJob(id: string): Promise<boolean> {
   try {
     return await photinoBridge.invoke<boolean>('conversion.cancel', { id });
+  } catch (error) {
+    if (isMissingIpcMockOrHandler(error)) {
+      return true;
+    }
+    throw error;
+  }
+}
+
+export async function openOutputInRevit(path: string): Promise<boolean> {
+  try {
+    return await photinoBridge.invoke<boolean>('files.openInRevit', { path }, 30_000);
   } catch (error) {
     if (isMissingIpcMockOrHandler(error)) {
       return true;
