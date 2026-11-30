@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CadEntity, OpeningElement, WallElement } from '@/shared/contracts/generated';
+import type { CadBlock, CadEntity, OpeningElement, WallElement } from '@/shared/contracts/generated';
 import { buildGeometry, type GeometryRequest } from './geometryBuilder';
 
 const wall: WallElement = { id: 'w', levelId: 'l', start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, thicknessMm: 2, heightMm: 10, heightSource: 'ProfileDefault', role: 'Interior', sourceLayer: 'A-WALL' };
@@ -52,6 +52,21 @@ describe('geometry builder', () => {
     expect(result.cad.A.indices.length).toBe(72);
     expect(result.cad.B.indices.length).toBe(36);
     expect(Math.min(...Array.from(result.cad.B.positions).filter((_, i) => i % 3 === 2))).toBeCloseTo(-5);
+  });
+  it('expands INSERT block geometry with insert offset, basePoint, scale, and rotation onto insert layer', () => {
+    const block: CadBlock = {
+      name: 'col_gf',
+      basePoint: { x: 100, y: 200, z: 0 },
+      attributes: [],
+      entities: [
+        { id: 'c1', layer: 'INNER', type: 'LWPOLYLINE', isClosed: true, points: [{ x: 100, y: 200, z: 0 }, { x: 500, y: 200, z: 0 }, { x: 500, y: 400, z: 0 }, { x: 100, y: 400, z: 0 }] },
+      ],
+    };
+    const insert: CadEntity = { id: 'ins-1', layer: 'COL', type: 'INSERT', blockName: 'col_gf', points: [{ x: 1000, y: 2000, z: 0 }], scale: { x: 1, y: 1, z: 1 }, rotationDeg: 0 };
+    const result = buildGeometry(request({ entities: [insert], blocks: [block] }));
+    expect(result.cad.COL.indices.length).toBe(8);
+    expect(result.cad.COL.ranges).toEqual([{ id: 'ins-1', start: 0, count: 8 }]);
+    expect(result.bounds).toEqual({ minX: 1000, maxX: 1400, minZ: 2000, maxZ: 2200 });
   });
   it('posts all buffers as transferables', async () => {
     let transferred: Transferable[] = [];

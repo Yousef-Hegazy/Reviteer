@@ -18,11 +18,15 @@ public static class CadNormalizer
     {
         ArgumentNullException.ThrowIfNull(source);
         var (scale, evidence) = ResolveUnits(insUnits, referenceWidths, unitlessMillimetersPerUnit);
-        var points = source.Entities.SelectMany(e => e.Points).ToArray();
-        if (points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)))
+        var blocksByName = source.Blocks.ToDictionary(b => b.Name, StringComparer.OrdinalIgnoreCase);
+        var rawPoints = source.Entities.SelectMany(e => e.Points).ToArray();
+        if (rawPoints.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)) ||
+            source.Blocks.SelectMany(b => b.Entities).SelectMany(e => e.Points).Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)))
             throw new InvalidDataException("Coordinates must be finite.");
-        var far = points.Any(p => Math.Abs(p.X * scale) > RebaseThresholdMm || Math.Abs(p.Y * scale) > RebaseThresholdMm);
-        var origin = far ? new Point3(points.Min(p => p.X) * scale, points.Min(p => p.Y) * scale, 0) : new Point3(0, 0, 0);
+        var resolvedPoints = ResolveWorldPoints(source.Entities, blocksByName);
+        IReadOnlyList<Point3> boundsPoints = resolvedPoints.Count > 0 ? resolvedPoints : rawPoints;
+        var far = boundsPoints.Any(p => Math.Abs(p.X * scale) > RebaseThresholdMm || Math.Abs(p.Y * scale) > RebaseThresholdMm);
+        var origin = far ? new Point3(boundsPoints.Min(p => p.X) * scale, boundsPoints.Min(p => p.Y) * scale, 0) : new Point3(0, 0, 0);
         var zero = new Point3(0, 0, 0);
         var graph = source with
         {
@@ -72,4 +76,49 @@ public static class CadNormalizer
 
     private static Point3 ConvertPoint(Point3 point, double scale, Point3 origin) =>
         new(point.X * scale - origin.X, point.Y * scale - origin.Y, point.Z * scale - origin.Z);
+
+    private static List<Point3> ResolveWorldPoints(IReadOnlyList<CadEntity> entities, Dictionary<string, CadBlock> blocks)
+    {
+        var result = new List<Point3>();
+        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entity in entities)
+            CollectWorldPoints(entity, blocks, active, 1, 0, 0, 1, 0, 0, result);
+        return result;
+    }
+
+    private static void CollectWorldPoints(CadEntity entity, Dictionary<string, CadBlock> blocks, HashSet<string> active,
+        double a, double b, double c, double d, double tx, double ty, List<Point3> output)
+    {
+        if (entity.Type.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (entity.BlockName is null || entity.Points.Count == 0 || !blocks.TryGetValue(entity.BlockName, out var block))
+                return;
+            if (!active.Add(block.Name))
+                return;
+            var p = entity.Points[0];
+            var sx = entity.Scale?.X is > 0 or < 0 ? entity.Scale.X : 1;
+            var sy = entity.Scale?.Y is > 0 or < 0 ? entity.Scale.Y : 1;
+            var rad = (entity.RotationDeg ?? 0) * Math.PI / 180;
+            var ia = Math.Cos(rad) * sx;
+            var ib = -Math.Sin(rad) * sy;
+            var ic = Math.Sin(rad) * sx;
+            var id = Math.Cos(rad) * sy;
+            var ox = block.BasePoint?.X ?? 0;
+            var oy = block.BasePoint?.Y ?? 0;
+            var itx = p.X - ia * ox - ib * oy;
+            var ity = p.Y - ic * ox - id * oy;
+            var na = a * ia + b * ic;
+            var nb = a * ib + b * id;
+            var nc = c * ia + d * ic;
+            var nd = c * ib + d * id;
+            var ntx = a * itx + b * ity + tx;
+            var nty = c * itx + d * ity + ty;
+            foreach (var child in block.Entities)
+                CollectWorldPoints(child, blocks, active, na, nb, nc, nd, ntx, nty, output);
+            active.Remove(block.Name);
+            return;
+        }
+        foreach (var pt in entity.Points)
+            output.Add(new(a * pt.X + b * pt.Y + tx, c * pt.X + d * pt.Y + ty, pt.Z));
+    }
 }

@@ -1,5 +1,8 @@
 import { create } from 'zustand';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
+import { clearConversionPreview } from '@/features/project-import/api/previewSessionIpc';
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
+import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type {
   CadFileKind,
   ConversionJobSnapshot,
@@ -11,7 +14,16 @@ import type {
   ValidationOutcome,
 } from '@/features/project-import/types';
 
-export type JobStatus = 'idle' | 'validating' | 'running' | 'completed' | 'cancelled' | 'failed';
+export type JobStatus =
+  | 'idle'
+  | 'validating'
+  | 'validated'
+  | 'running'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export type PipelineRunMode = 'idle' | 'validation' | 'build';
 
 export const STAGE_ORDER: readonly PipelineStageId[] = [
   'Ingestion',
@@ -22,6 +34,25 @@ export const STAGE_ORDER: readonly PipelineStageId[] = [
 
 function createInitialStages(): PipelineStageItem[] {
   return STAGE_ORDER.map((id) => ({ id, state: 'pending' }));
+}
+
+function idleInputReset(validationRevision: number) {
+  return {
+    runMode: 'idle' as const,
+    activeInputKey: null,
+    validatedInputKey: null,
+    validationRevision: validationRevision + 1,
+    isStartingJob: false,
+    jobId: null,
+    jobStatus: 'idle' as const,
+    percent: 0,
+    stages: createInitialStages(),
+    warnings: [] as string[],
+    error: null,
+    elapsedMs: 0,
+    startedAtMs: null,
+    lastResult: null,
+  };
 }
 
 function dedupeStrings(items: readonly string[]): string[] {
@@ -92,6 +123,12 @@ export interface ProjectImportState {
   files: QueuedCadFile[];
   selectedProfileId: string;
   outputPath: string;
+  runMode: PipelineRunMode;
+  activeInputKey: string | null;
+  validatedInputKey: string | null;
+  validationRevision: number;
+  importRevision: number;
+  isStartingJob: boolean;
   jobId: string | null;
   jobStatus: JobStatus;
   percent: number;
@@ -107,10 +144,11 @@ export interface ProjectImportState {
   addFiles: (incoming: readonly QueuedCadFile[]) => void;
   removeFile: (id: string) => void;
   selectProfile: (profileId: string) => void;
-  startValidation: () => void;
-  finishValidation: (outcome: ValidationOutcome) => void;
-  failValidation: (message: string) => void;
-  startJob: (jobId: string, nowMs?: number) => void;
+  startValidation: (inputKey?: string | null) => void;
+  finishValidation: (outcome: ValidationOutcome, inputKey?: string | null, expectedRevision?: number) => void;
+  failValidation: (message: string, expectedRevision?: number) => void;
+  beginJobStart: () => void;
+  startJob: (jobId: string, nowMs?: number, inputKey?: string | null) => void;
   applyPollSnapshot: (snapshot: ConversionJobSnapshot, nowMs?: number) => void;
   markCancelled: () => void;
   failJobStart: (message: string) => void;
@@ -159,6 +197,12 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   files: [],
   selectedProfileId: DEFAULT_FIRM_PROFILES[0]?.id ?? '',
   outputPath: 'output/Reviteer_Model.rvt',
+  runMode: 'idle',
+  activeInputKey: null,
+  validatedInputKey: null,
+  validationRevision: 0,
+  importRevision: 0,
+  isStartingJob: false,
   jobId: null,
   jobStatus: 'idle',
   percent: 0,
@@ -175,24 +219,89 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
 
   addFiles: (incoming) =>
     set((state) => {
+      if (incoming.length === 0 || state.jobStatus === 'running' || state.isStartingJob) {
+        return state;
+      }
+      const previousOutputPath = state.outputPath;
+      const hadActiveState =
+        state.files.length > 0 ||
+        state.validatedInputKey !== null ||
+        state.activeInputKey !== null ||
+        state.jobStatus !== 'idle';
       const byPath = new Map(state.files.map((file) => [file.path.toLowerCase(), file]));
       for (const item of incoming) {
         byPath.set(item.path.toLowerCase(), item);
       }
       const files = Array.from(byPath.values());
-      return { files, outputPath: deriveOutputPath(files) };
+      const outputPath = deriveOutputPath(files);
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      if (hadActiveState) {
+        void clearConversionPreview([previousOutputPath, outputPath]);
+      }
+      return {
+        files,
+        outputPath,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
     }),
 
   removeFile: (id) =>
     set((state) => {
+      if (state.jobStatus === 'running' || state.isStartingJob) {
+        return state;
+      }
+      if (!state.files.some((file) => file.id === id)) {
+        return state;
+      }
+      const previousOutputPath = state.outputPath;
       const files = state.files.filter((file) => file.id !== id);
-      return { files, outputPath: deriveOutputPath(files) };
+      const outputPath = deriveOutputPath(files);
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      void clearConversionPreview([previousOutputPath, outputPath]);
+      return {
+        files,
+        outputPath,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
     }),
 
-  selectProfile: (selectedProfileId) => set({ selectedProfileId }),
+  selectProfile: (selectedProfileId) =>
+    set((state) => {
+      if (
+        state.selectedProfileId === selectedProfileId ||
+        state.jobStatus === 'running' ||
+        state.isStartingJob
+      ) {
+        return state;
+      }
+      const hadActiveState =
+        state.files.length > 0 ||
+        state.validatedInputKey !== null ||
+        state.activeInputKey !== null ||
+        state.jobStatus !== 'idle';
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      if (hadActiveState) {
+        void clearConversionPreview([state.outputPath]);
+      }
+      return {
+        selectedProfileId,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
+    }),
 
-  startValidation: () =>
-    set({
+  startValidation: (inputKey = null) =>
+    set((state) => ({
+      runMode: 'validation',
+      activeInputKey: inputKey,
+      validatedInputKey: null,
+      validationRevision: state.validationRevision + 1,
+      isStartingJob: false,
       jobId: null,
       jobStatus: 'validating',
       percent: 0,
@@ -202,39 +311,70 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       elapsedMs: 0,
       startedAtMs: Date.now(),
       lastResult: null,
+    })),
+
+  finishValidation: (outcome, inputKey, expectedRevision) =>
+    set((state) => {
+      if (
+        (expectedRevision !== undefined && state.validationRevision !== expectedRevision) ||
+        state.jobStatus === 'running' ||
+        state.isStartingJob
+      ) {
+        return state;
+      }
+      return {
+        runMode: 'validation',
+        jobStatus: outcome.valid ? 'validated' : 'failed',
+        percent: outcome.valid ? 75 : state.percent,
+        stages: STAGE_ORDER.map((id) => ({
+          id,
+          state:
+            id === 'RevitBridge'
+              ? 'pending'
+              : outcome.valid
+                ? id === 'Enrichment' && outcome.warnings.length > 0
+                  ? 'warning'
+                  : 'completed'
+                : 'failed',
+        })),
+        warnings: dedupeStrings(outcome.warnings),
+        error: outcome.errors[0] ?? null,
+        validatedInputKey: outcome.valid ? (inputKey ?? state.activeInputKey) : null,
+        elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
+        startedAtMs: null,
+      };
     }),
 
-  finishValidation: (outcome) =>
-    set((state) => ({
-      jobStatus: outcome.valid ? 'completed' : 'failed',
-      percent: outcome.valid ? 100 : state.percent,
-      stages: STAGE_ORDER.map((id) => ({
-        id,
-        state:
-          id === 'RevitBridge'
-            ? 'pending'
-            : outcome.valid
-              ? id === 'Enrichment' && outcome.warnings.length > 0
-                ? 'warning'
-                : 'completed'
-              : 'failed',
-      })),
-      warnings: dedupeStrings(outcome.warnings),
-      error: outcome.errors[0] ?? null,
-      elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
-      startedAtMs: null,
-    })),
+  failValidation: (message, expectedRevision) =>
+    set((state) => {
+      if (
+        (expectedRevision !== undefined && state.validationRevision !== expectedRevision) ||
+        state.jobStatus === 'running' ||
+        state.isStartingJob
+      ) {
+        return state;
+      }
+      return {
+        runMode: 'validation',
+        jobStatus: 'failed',
+        error: message,
+        validatedInputKey: null,
+        startedAtMs: null,
+        elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
+      };
+    }),
 
-  failValidation: (message) =>
-    set((state) => ({
-      jobStatus: 'failed',
-      error: message,
-      startedAtMs: null,
-      elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
-    })),
-
-  startJob: (jobId, nowMs = Date.now()) =>
+  beginJobStart: () =>
     set({
+      isStartingJob: true,
+      error: null,
+    }),
+
+  startJob: (jobId, nowMs = Date.now(), inputKey) =>
+    set((state) => ({
+      runMode: 'build',
+      activeInputKey: inputKey ?? state.activeInputKey,
+      isStartingJob: false,
       jobId,
       jobStatus: 'running',
       percent: 0,
@@ -247,10 +387,13 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       elapsedMs: 0,
       startedAtMs: nowMs,
       lastResult: null,
-    }),
+    })),
 
   applyPollSnapshot: (snapshot, nowMs = Date.now()) =>
     set((state) => {
+      if (state.jobStatus !== 'running' || state.jobId !== snapshot.id) {
+        return state;
+      }
       const latestProgress = snapshot.progress[snapshot.progress.length - 1];
       const combinedWarnings = dedupeStrings([
         ...state.warnings,
@@ -273,14 +416,20 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
 
       const isTerminal = snapshot.status !== 'running';
       const buildError = summarizeErrors(snapshot.result?.build.errors ?? []);
+      const validatedInputKey =
+        snapshot.status === 'failed' && snapshot.error === 'NO_MAPPED_ELEMENTS'
+          ? (state.activeInputKey ?? state.validatedInputKey)
+          : state.validatedInputKey;
 
       return {
+        runMode: 'build',
         jobId: isTerminal ? null : state.jobId,
         jobStatus: snapshot.status,
         percent: nextPercent,
         stages: nextStages,
         warnings: combinedWarnings,
         error: snapshot.error ?? buildError ?? state.error,
+        validatedInputKey,
         lastResult: snapshot.result ?? state.lastResult,
         elapsedMs: state.startedAtMs ? Math.max(0, nowMs - state.startedAtMs) : state.elapsedMs,
         startedAtMs: isTerminal ? null : state.startedAtMs,
@@ -289,6 +438,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
 
   markCancelled: () =>
     set((state) => ({
+      isStartingJob: false,
       jobId: null,
       jobStatus: 'cancelled',
       startedAtMs: null,
@@ -297,6 +447,8 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
 
   failJobStart: (message) =>
     set({
+      runMode: 'build',
+      isStartingJob: false,
       jobId: null,
       jobStatus: 'failed',
       error: message,
@@ -321,7 +473,13 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
     }),
 
   resetProgress: () =>
-    set({
+    set((state) => ({
+      runMode: 'idle',
+      activeInputKey: null,
+      validatedInputKey: null,
+      validationRevision: state.validationRevision + 1,
+      importRevision: state.importRevision + 1,
+      isStartingJob: false,
       jobId: null,
       jobStatus: 'idle',
       percent: 0,
@@ -331,5 +489,5 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       elapsedMs: 0,
       startedAtMs: null,
       lastResult: null,
-    }),
+    })),
 }));

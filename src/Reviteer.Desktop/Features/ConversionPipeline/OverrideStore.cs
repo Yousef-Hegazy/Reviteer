@@ -15,11 +15,24 @@ public sealed record ConversionOverrides(IReadOnlyList<Tier1Override> Tier1, Tie
 /// <summary>Session remaps and host-owned per-project/per-profile settings.</summary>
 public sealed class OverrideStore : IDisposable
 {
+    private sealed record CadFileSignature(string FullPath, long Length, long LastWriteTimeUtcTicks);
+    private sealed record SessionInputSignature(string ProfilePath, CadFileSignature[] CadFiles)
+    {
+        public bool Matches(SessionInputSignature other) =>
+            string.Equals(ProfilePath, other.ProfilePath, StringComparison.OrdinalIgnoreCase) &&
+            CadFiles.Length == other.CadFiles.Length &&
+            CadFiles.Zip(other.CadFiles).All(pair =>
+                string.Equals(pair.First.FullPath, pair.Second.FullPath, StringComparison.OrdinalIgnoreCase) &&
+                pair.First.Length == pair.Second.Length &&
+                pair.First.LastWriteTimeUtcTicks == pair.Second.LastWriteTimeUtcTicks);
+    }
+    private sealed record SessionEntry(SessionInputSignature Signature, List<Tier1Override> Overrides);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TrustedPathGuard paths;
     private readonly string directory;
     private readonly SemaphoreSlim mutex = new(1, 1);
-    private readonly Dictionary<string, List<Tier1Override>> session = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SessionEntry> session = new(StringComparer.OrdinalIgnoreCase);
 
     public OverrideStore(TrustedPathGuard paths, string? directory = null)
     {
@@ -31,11 +44,19 @@ public sealed class OverrideStore : IDisposable
 
     public void Dispose() => mutex.Dispose();
 
-    private (string Project, string Profile) Check(ConversionRequest request)
+    private (string Project, string Profile, SessionInputSignature Signature) Check(ConversionRequest request)
     {
         if (request.CadPaths is null || request.CadPaths.Count == 0) throw new ArgumentException("At least one CAD file is required.");
-        foreach (var cad in request.CadPaths) paths.Validate(cad, PipelineFileRole.Cad);
-        return (paths.Validate(request.OutputPath, PipelineFileRole.Output), paths.Validate(request.ProfilePath, PipelineFileRole.Profile));
+        var cadSignatures = new CadFileSignature[request.CadPaths.Count];
+        for (var i = 0; i < request.CadPaths.Count; i++)
+        {
+            var validated = paths.Validate(request.CadPaths[i], PipelineFileRole.Cad);
+            var info = new FileInfo(validated);
+            cadSignatures[i] = new CadFileSignature(validated, info.Exists ? info.Length : -1L, info.Exists ? info.LastWriteTimeUtc.Ticks : -1L);
+        }
+        var project = paths.Validate(request.OutputPath, PipelineFileRole.Output);
+        var profile = paths.Validate(request.ProfilePath, PipelineFileRole.Profile);
+        return (project, profile, new SessionInputSignature(profile, cadSignatures));
     }
 
     private string FileFor(string kind, string source)
@@ -66,35 +87,65 @@ public sealed class OverrideStore : IDisposable
 
     public async Task<ConversionOverrides> LoadAsync(ConversionRequest request, CancellationToken token)
     {
-        var (project, profile) = Check(request);
+        var (project, profile, signature) = Check(request);
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var tier2 = await ReadAsync<Tier2Override>(FileFor("project", project), token).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(tier2?.TemplatePath)) paths.Validate(tier2.TemplatePath, PipelineFileRole.Template);
             var tier3 = await ReadAsync<Tier3Override[]>(FileFor("profile", profile), token).ConfigureAwait(false) ?? [];
-            return new(session.GetValueOrDefault(project)?.ToArray() ?? [], tier2, tier3);
+            if (session.TryGetValue(project, out var entry) && !entry.Signature.Matches(signature))
+            {
+                session.Remove(project);
+                entry = null;
+            }
+            return new(entry?.Overrides.ToArray() ?? [], tier2, tier3);
         }
         finally { mutex.Release(); }
     }
 
     public async Task SetTier1Async(ConversionRequest request, Tier1Override value, CancellationToken token)
     {
-        var (project, _) = Check(request);
+        var (project, _, signature) = Check(request);
         if (value.Category is not ("Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Stairs" or "Grids" or "Ignore") || string.IsNullOrWhiteSpace(value.ElementId) || string.IsNullOrWhiteSpace(value.CadLayer) || string.IsNullOrWhiteSpace(value.Category) || string.IsNullOrWhiteSpace(value.Family) || string.IsNullOrWhiteSpace(value.LevelName) || !double.IsFinite(value.HeightMm) || value.HeightMm <= 0 || !double.IsFinite(value.SillMm) || value.SillMm < 0) throw new ArgumentException("Invalid element override.");
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (!session.TryGetValue(project, out var list)) session[project] = list = [];
-            list.RemoveAll(x => x.ElementId == value.ElementId && x.ApplyToLayer == value.ApplyToLayer);
-            list.Add(value);
+            if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
+                session[project] = entry = new SessionEntry(signature, []);
+            entry.Overrides.RemoveAll(x => x.ElementId == value.ElementId && x.ApplyToLayer == value.ApplyToLayer);
+            entry.Overrides.Add(value);
+        }
+        finally { mutex.Release(); }
+    }
+
+    public async Task ClearSessionOverridesAsync(IEnumerable<string>? outputPaths, bool clearAllIfEmpty, CancellationToken token)
+    {
+        var validated = new List<string>();
+        if (outputPaths is not null)
+        {
+            foreach (var raw in outputPaths)
+            {
+                if (string.IsNullOrWhiteSpace(raw) || !Path.IsPathFullyQualified(raw)) continue;
+                validated.Add(paths.Validate(raw, PipelineFileRole.Output));
+            }
+        }
+        await mutex.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (validated.Count == 0)
+            {
+                if (clearAllIfEmpty) session.Clear();
+                return;
+            }
+            foreach (var project in validated) session.Remove(project);
         }
         finally { mutex.Release(); }
     }
 
     public async Task SetTier2Async(ConversionRequest request, Tier2Override value, CancellationToken token)
     {
-        var (project, _) = Check(request);
+        var (project, _, _) = Check(request);
         if (!string.IsNullOrWhiteSpace(value.TemplatePath)) paths.Validate(value.TemplatePath, PipelineFileRole.Template);
         if (!double.IsFinite(value.GapHealingToleranceMm) || value.GapHealingToleranceMm < 0 || !double.IsFinite(value.WallPairingMaxThicknessMm) || value.WallPairingMaxThicknessMm < 50 || !double.IsFinite(value.AngleSnapToleranceDeg) || value.AngleSnapToleranceDeg < 0 || value.AngleSnapToleranceDeg >= 90) throw new ArgumentException("Invalid project tolerances.");
         await mutex.WaitAsync(token).ConfigureAwait(false);
@@ -104,7 +155,7 @@ public sealed class OverrideStore : IDisposable
 
     public async Task SetTier3Async(ConversionRequest request, Tier3Override value, CancellationToken token)
     {
-        var (_, profile) = Check(request);
+        var (_, profile, _) = Check(request);
         if (string.IsNullOrWhiteSpace(value.SourceWallType) || string.IsNullOrWhiteSpace(value.NewWallTypeName) || string.IsNullOrWhiteSpace(value.ProfileName) || !double.IsFinite(value.ThicknessMm) || value.ThicknessMm <= 0) throw new ArgumentException("Invalid wall type rule.");
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
@@ -118,7 +169,7 @@ public sealed class OverrideStore : IDisposable
 
     public async Task ResetAsync(ConversionRequest request, CancellationToken token)
     {
-        var (project, profile) = Check(request);
+        var (project, profile, _) = Check(request);
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {

@@ -21,6 +21,7 @@ export const DEFAULT_FAMILY_BY_CATEGORY: Record<string, string> = {
   Floors: 'Generic 200mm',
   Stairs: 'Assembled Stair',
   Grids: 'Grid',
+  Ignore: 'Ignore',
 };
 
 export const DEFAULT_PREFLIGHT_ITEMS: PreflightExceptionItem[] = [

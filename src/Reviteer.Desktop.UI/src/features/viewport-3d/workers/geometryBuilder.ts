@@ -1,9 +1,10 @@
-import type { BuildingLevel, CadEntity, OpeningElement, WallElement, RoomElement, ColumnElement, FloorSlab } from '@/shared/contracts/generated';
+import type { BuildingLevel, CadBlock, CadEntity, OpeningElement, WallElement, RoomElement, ColumnElement, FloorSlab } from '@/shared/contracts/generated';
 
 /** Coordinates are millimetres: CAD X/Y maps to Three X/Z, elevation to Y. */
 export interface GeometryRequest {
   id: string;
   entities: readonly CadEntity[];
+  blocks?: readonly CadBlock[];
   walls: readonly WallElement[];
   openings: readonly OpeningElement[];
   levels: readonly BuildingLevel[];
@@ -41,15 +42,58 @@ function line(b: MutableBatch, a: readonly number[], c: readonly number[]) {
   b.indices.push(i, i + 1);
 }
 
-function cadEntity(b: MutableBatch, entity: CadEntity) {
+interface Affine2D { a: number; b: number; c: number; d: number; tx: number; ty: number }
+const IDENTITY_2D: Affine2D = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+
+function compose2D(outer: Affine2D, inner: Affine2D): Affine2D {
+  return {
+    a: outer.a * inner.a + outer.b * inner.c,
+    b: outer.a * inner.b + outer.b * inner.d,
+    c: outer.c * inner.a + outer.d * inner.c,
+    d: outer.c * inner.b + outer.d * inner.d,
+    tx: outer.a * inner.tx + outer.b * inner.ty + outer.tx,
+    ty: outer.c * inner.tx + outer.d * inner.ty + outer.ty,
+  };
+}
+
+function insertTransform(entity: CadEntity, basePoint: { x: number; y: number } | null | undefined): Affine2D {
+  const p = entity.points[0];
+  const sx = entity.scale?.x && Number.isFinite(entity.scale.x) ? entity.scale.x : 1;
+  const sy = entity.scale?.y && Number.isFinite(entity.scale.y) ? entity.scale.y : 1;
+  const rad = ((entity.rotationDeg ?? 0) * Math.PI) / 180;
+  const a = Math.cos(rad) * sx, b = -Math.sin(rad) * sy;
+  const c = Math.sin(rad) * sx, d = Math.cos(rad) * sy;
+  const ox = basePoint?.x ?? 0, oy = basePoint?.y ?? 0;
+  return { a, b, c, d, tx: p.x - a * ox - b * oy, ty: p.y - c * ox - d * oy };
+}
+
+function cadEntity(b: MutableBatch, entity: CadEntity, blocks: ReadonlyMap<string, CadBlock>, xf: Affine2D = IDENTITY_2D, active: Set<string> = new Set()) {
+  const type = entity.type.toUpperCase();
+  if (type === 'INSERT') {
+    if (!entity.blockName || !entity.points.length) return;
+    const key = entity.blockName.toLowerCase();
+    const block = blocks.get(key);
+    if (!block || active.has(key)) return;
+    active.add(key);
+    const childXf = compose2D(xf, insertTransform(entity, block.basePoint));
+    for (const child of block.entities) cadEntity(b, child, blocks, childXf, active);
+    active.delete(key);
+    return;
+  }
   const points = entity.points;
-  const point = (index: number) => [points[index].x, points[index].z, points[index].y];
+  const xfXY = (x: number, y: number) => ({ x: xf.a * x + xf.b * y + xf.tx, y: xf.c * x + xf.d * y + xf.ty });
+  const point = (index: number) => {
+    const p = xfXY(points[index].x, points[index].y);
+    return [p.x, points[index].z, p.y];
+  };
   const arc = (cx: number, cy: number, radius: number, start: number, sweep: number, z0: number, z1: number) => {
     const count = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 18)));
-    const at = (t: number) => [cx + radius * Math.cos(start + sweep * t), z0 + (z1 - z0) * t, cy + radius * Math.sin(start + sweep * t)];
+    const at = (t: number) => {
+      const p = xfXY(cx + radius * Math.cos(start + sweep * t), cy + radius * Math.sin(start + sweep * t));
+      return [p.x, z0 + (z1 - z0) * t, p.y];
+    };
     for (let i = 0; i < count; i++) line(b, at(i / count), at((i + 1) / count));
   };
-  const type = entity.type.toUpperCase();
   if ((type === 'CIRCLE' || type === 'ARC') && points.length && entity.radiusMm && entity.radiusMm > 0) {
     const start = (entity.startAngleDeg ?? 0) * Math.PI / 180;
     const end = (entity.endAngleDeg ?? 0) * Math.PI / 180;
@@ -103,13 +147,14 @@ function wallGeometry(b: MutableBatch, wall: WallElement, openings: readonly Ope
 }
 
 export function buildGeometry(request: GeometryRequest): GeometryResponse {
+  const blocks = new Map<string, CadBlock>((request.blocks ?? []).map(blk => [blk.name.toLowerCase(), blk]));
   const layers = new Map<string, MutableBatch>();
   for (const entity of request.entities) {
     const layerName = entity.xrefPath ? `${entity.layer}::xref` : entity.layer;
     let layer = layers.get(layerName);
     if (!layer) { layer = batch(); layers.set(layerName, layer); }
     const start = layer.indices.length;
-    cadEntity(layer, entity);
+    cadEntity(layer, entity, blocks);
     layer.ranges.push({ id: entity.id, start, count: layer.indices.length - start });
   }
   const addOutline = (layerName: string, id: string, pts: readonly {x: number; y: number}[]) => {

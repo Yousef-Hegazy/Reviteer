@@ -45,7 +45,9 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         var mappings = mapper.Map(profile, graphs.SelectMany(graph => graph.Layers.Select(layer => layer.Name))
             .Concat(entities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase));
         var categories = mappings.ToDictionary(item => item.Layer, item => item.Category, StringComparer.OrdinalIgnoreCase);
-        Tier1Override? Remap(CadEntity e) => settings.Tier1.LastOrDefault(x => x.ElementId == e.Id) ?? settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, e.Layer, StringComparison.OrdinalIgnoreCase));
+        Tier1Override? Remap(CadEntity e) =>
+            settings.Tier1.LastOrDefault(x => !x.ApplyToLayer && x.ElementId == e.Id)
+            ?? settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, e.Layer, StringComparison.OrdinalIgnoreCase));
         string Category(CadEntity e) => Remap(e)?.Category switch { "Walls" => "WallsInterior", "Floors" => "Slabs", var category when category is not null => category, _ => categories.GetValueOrDefault(e.Layer, "Unmapped") };
         var wallSources = entities.Where(e => Category(e) is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls")
             .SelectMany(e => Segments(e).Select(segment => (Entity: e, Segment: segment))).ToArray();

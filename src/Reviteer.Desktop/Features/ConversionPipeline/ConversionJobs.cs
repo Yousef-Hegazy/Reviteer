@@ -128,6 +128,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<IIpcRequestHandler, ListProfilesHandler>();
         services.AddSingleton<PreviewSession>();
         services.AddSingleton<IIpcRequestHandler, ValidateConversionHandler>();
+        services.AddSingleton<IIpcRequestHandler, ClearPreviewHandler>();
         services.AddSingleton<IIpcRequestHandler, GetConversionPreviewHandler>();
         services.AddSingleton<IIpcRequestHandler, PreflightDiagnosticsHandler>();
         services.AddSingleton<IIpcRequestHandler, Tier1Handler>();

@@ -166,4 +166,46 @@ describe('PreflightExceptions', () => {
     const thumb = floorPlansSwitch.querySelector('[data-slot="switch-thumb"]');
     expect(thumb?.className).toContain('rtl:data-[state=checked]:-translate-x-[calc(100%-2px)]');
   });
+
+  it('allows per-element Ignore in Tier 1 and isolates or excludes separated drawing regions', async () => {
+    usePreflightStore.setState({ drawerOpen: true });
+    const client = createQueryClient();
+    const snapshot = buildFallbackPreflightSnapshot();
+    snapshot.regions = [
+      {
+        id: 'region-1',
+        boundsMm: { minX: 0, maxX: 20000, minY: 30000, maxY: 50000 },
+        elementCount: 2,
+        elementIds: ['w5', 'w6'],
+        layers: ['A-WALL-TEMP'],
+        sampleText: 'GROUND FLOOR',
+      },
+      {
+        id: 'region-2',
+        boundsMm: { minX: 30000, maxX: 40000, minY: 0, maxY: 12000 },
+        elementCount: 1,
+        elementIds: ['w4'],
+        layers: ['A-PARAPET'],
+        sampleText: 'ELEVATION',
+      },
+    ];
+    client.setQueryData(PREFLIGHT_QUERY_KEY, snapshot);
+    render(
+      <DirectionProvider dir="ltr">
+        <QueryClientProvider client={client}>
+          <div dir="ltr">
+            <PreflightStatusTrigger />
+            <AmberExceptionDrawer />
+          </div>
+        </QueryClientProvider>
+      </DirectionProvider>,
+    );
+
+    expect(await screen.findByText('2 separate drawing regions detected')).toBeInTheDocument();
+    const keepOnlyButtons = screen.getAllByRole('button', { name: 'Keep Only This' });
+    fireEvent.click(keepOnlyButtons[0]);
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^A-PARAPET/ })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^A-WALL-TEMP/ })).toBeInTheDocument();
+  });
 });

@@ -31,11 +31,28 @@ export interface PreflightExceptionItem {
   resolved?: boolean;
 }
 
+export interface CadBoundsMm {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface PreflightRegionSummary {
+  id: string;
+  boundsMm: CadBoundsMm;
+  elementCount: number;
+  elementIds: string[];
+  layers: string[];
+  sampleText?: string | null;
+}
+
 export interface PreflightDiagnosticsSnapshot {
   readyCount: number;
   amberCount: number;
   redCount: number;
   items: PreflightExceptionItem[];
+  regions?: PreflightRegionSummary[];
 }
 
 export interface Tier1OverrideInput {

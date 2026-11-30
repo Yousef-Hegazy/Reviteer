@@ -22,10 +22,13 @@ export function ViewportCanvas() {
   const zoom = useViewportStore(s => s.zoom), setZoom = useViewportStore(s => s.setZoom);
   const fit = useViewportStore(s => s.fit), selected = useViewportStore(s => s.selected);
   useEffect(() => {
-    if (!preview) return;
+    if (!preview) {
+      setGeometry(null);
+      return;
+    }
     const worker = new Worker(new URL('../workers/geometryWorker.ts', import.meta.url), {type: 'module'});
     worker.onmessage = (event: MessageEvent<GeometryResponse>) => setGeometry(event.data);
-    worker.postMessage({id: 'preview', entities: preview.rawCadGraph.entities, walls: preview.semanticModel.walls, openings: preview.semanticModel.openings, levels: preview.semanticModel.levels, rooms: preview.semanticModel.rooms, columns: preview.semanticModel.columns, slabs: preview.semanticModel.floorSlabs});
+    worker.postMessage({id: 'preview', entities: preview.rawCadGraph.entities, blocks: preview.rawCadGraph.blocks, walls: preview.semanticModel.walls, openings: preview.semanticModel.openings, levels: preview.semanticModel.levels, rooms: preview.semanticModel.rooms, columns: preview.semanticModel.columns, slabs: preview.semanticModel.floorSlabs});
     return () => worker.terminate();
   }, [preview]);
   return <div className="relative h-full w-full flex-1 bg-viewport-bg">

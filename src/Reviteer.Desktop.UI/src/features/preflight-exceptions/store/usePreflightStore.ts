@@ -34,6 +34,7 @@ interface PreflightStoreState {
   updateTier2Settings: (patch: Partial<Tier2Settings>) => void;
   recordOverride: (override: Tier1OverrideInput, affectedIds: string[]) => void;
   recordWallTypeDuplication: (duplication: Tier3WallTypeDuplication) => void;
+  clearTemporaryMappings: () => void;
   resetAll: () => void;
 }
 
@@ -65,6 +66,12 @@ export const usePreflightStore = create<PreflightStoreState>((set) => ({
       duplicatedWallTypes: [...s.duplicatedWallTypes, duplication],
       lastSavedProfileAlert: `${duplication.newWallTypeName} (${duplication.thicknessMm} mm) → ${duplication.profileName}`,
     })),
+  clearTemporaryMappings: () =>
+    set({
+      reasonFilter: 'all',
+      searchQuery: '',
+      overridesByElementId: {},
+    }),
   resetAll: () =>
     set({
       reasonFilter: 'all',

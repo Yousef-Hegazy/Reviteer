@@ -33,6 +33,30 @@ public sealed class NormalizationTests
     }
 
     [Fact]
+    public void CompensatingBlockInsertOffsetsAndEmptyInsertsDoNotTriggerFalseRebase()
+    {
+        var wallLine = new CadEntity("1", "WALLG", "LINE", [new Point3(2, 4, 0), new Point3(12, 4, 0)]);
+        var colInsert = new CadEntity("2", "COL", "INSERT", [new Point3(-2642, -1182, 0)], BlockName: "col_gf");
+        var emptyInsert = new CadEntity("3", "4", "INSERT", [new Point3(-2700, -1244, 0)], BlockName: "SPETIC");
+        var colBlock = new CadBlock("col_gf", [
+            new CadEntity("c1", "COL", "LWPOLYLINE", [new Point3(2645, 1188, 0), new Point3(2645.4, 1188, 0), new Point3(2645.4, 1188.2, 0), new Point3(2645, 1188.2, 0)]) { IsClosed = true }
+        ], []);
+        var emptyBlock = new CadBlock("SPETIC", [], []);
+        var graph = new RawCadGraph
+        {
+            Entities = [wallLine, colInsert, emptyInsert],
+            Blocks = [colBlock, emptyBlock]
+        };
+
+        var result = CadNormalizer.Normalize(graph, 6);
+
+        Assert.False(result.Transform.Rebased);
+        Assert.Equal(new Point3(0, 0, 0), result.Transform.OriginMm);
+        Assert.Equal(new Point3(2000, 4000, 0), result.Graph.Entities[0].Points[0]);
+        Assert.Equal(new Point3(12000, 4000, 0), result.Graph.Entities[0].Points[1]);
+    }
+
+    [Fact]
     public void UnitlessRequiresUnambiguousEvidence()
     {
         Assert.Equal(1000, CadNormalizer.Normalize(new RawCadGraph(), 0, [0.9]).Transform.MillimetersPerUnit);

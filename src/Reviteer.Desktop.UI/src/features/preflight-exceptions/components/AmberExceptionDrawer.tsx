@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Loader2, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   BUILDING_SUGGESTION_CATEGORIES,
   useAcceptSuggestedMappingsMutation,
+  useExcludeElementsMutation,
   usePreflightDiagnosticsQuery,
+  usePreflightValidationState,
   useIgnoreLayersMutation,
   useResetOverridesMutation,
 } from '@/features/preflight-exceptions/api/usePreflightExceptions';
+import { DrawerExceptionsBody } from '@/features/preflight-exceptions/components/DrawerExceptionsBody';
 import { Tier1RemapPanel } from '@/features/preflight-exceptions/components/Tier1RemapPanel';
 import { Tier2TolerancePanel } from '@/features/preflight-exceptions/components/Tier2TolerancePanel';
 import { Tier3WallTypePanel } from '@/features/preflight-exceptions/components/Tier3WallTypePanel';
@@ -17,8 +20,14 @@ import type {
   PreflightExceptionItem,
   TierTab,
 } from '@/features/preflight-exceptions/types';
+import {
+  useStartConversionMutation,
+  useValidateConversionMutation,
+} from '@/features/project-import/api/useConversionPipeline';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { useShellStore } from '@/shared/stores/useShellStore';
+import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
@@ -45,6 +54,7 @@ export function AmberExceptionDrawer() {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [page, setPage] = useState(0);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const locale = useShellStore((s) => s.locale);
   const drawerOpen = usePreflightStore((s) => s.drawerOpen);
   const setDrawerOpen = usePreflightStore((s) => s.setDrawerOpen);
@@ -55,13 +65,33 @@ export function AmberExceptionDrawer() {
   const searchQuery = usePreflightStore((s) => s.searchQuery);
   const setSearchQuery = usePreflightStore((s) => s.setSearchQuery);
 
+  const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
+  const importError = useProjectImportStore((s) => s.error);
+
   const selectedId = useViewportStore((s) => s.selected);
   const selectViewportElement = useViewportStore((s) => s.select);
 
-  const { data } = usePreflightDiagnosticsQuery();
+  const { request, importRevision, needsValidation } = usePreflightValidationState();
+  const diagnosticsQuery = usePreflightDiagnosticsQuery();
+  const validateMutation = useValidateConversionMutation();
+  const startMutation = useStartConversionMutation();
   const resetMutation = useResetOverridesMutation();
   const ignoreMutation = useIgnoreLayersMutation();
+  const excludeElementsMutation = useExcludeElementsMutation();
   const acceptSuggestionsMutation = useAcceptSuggestedMappingsMutation();
+
+  useEffect(() => {
+    setExpanded(null);
+    setPage(0);
+    setBlockedReason(null);
+  }, [importRevision]);
+
+  const isLoadingDiagnostics =
+    jobStatus === 'validating' || (diagnosticsQuery.isFetching && !diagnosticsQuery.data);
+  const isRefreshingDiagnostics = diagnosticsQuery.isFetching && Boolean(diagnosticsQuery.data);
+  const isDiagnosticsError = diagnosticsQuery.isError;
+  const data = needsValidation || isDiagnosticsError ? undefined : diagnosticsQuery.data;
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
 
@@ -140,8 +170,63 @@ export function AmberExceptionDrawer() {
     ).length;
   }, [items, selectedItem]);
 
+  const closeDrawer = () => {
+    setDrawerOpen(false);
+    setExpanded(null);
+    setBlockedReason(null);
+    useViewportStore.getState().focusLayer(null);
+  };
+
+  const canBuildModel = Boolean(data && data.readyCount > 0 && data.redCount === 0 && !isDiagnosticsError && !needsValidation);
+  const isBuildSubmitting =
+    isStartingJob || startMutation.isPending || jobStatus === 'running' || jobStatus === 'validating';
+  const activeBlockedReason = canBuildModel
+    ? null
+    : blockedReason ?? (importError === 'NO_MAPPED_ELEMENTS' ? t('revit.noMapped') : null);
+  const isGenuinelyClean = Boolean(
+    data &&
+      data.readyCount > 0 &&
+      data.amberCount === 0 &&
+      data.redCount === 0 &&
+      groups.length === 0 &&
+      !searchQuery.trim() &&
+      reasonFilter === 'all',
+  );
+
+  const handleAcceptAndBuild = () => {
+    if (isBuildSubmitting) {
+      return;
+    }
+    if (!request) {
+      setBlockedReason(t('preflight.noFilesToBuild'));
+      return;
+    }
+    if (needsValidation) {
+      setBlockedReason(t('preflight.validationRequired'));
+      return;
+    }
+    if (isDiagnosticsError || !data) {
+      setBlockedReason(t('preflight.diagnosticsLoadFailed'));
+      return;
+    }
+    if (data.redCount > 0) {
+      setBlockedReason(t('preflight.blockingErrorsRemain'));
+      return;
+    }
+    if (data.readyCount === 0) {
+      setBlockedReason(t('preflight.noBuildableElements'));
+      return;
+    }
+    setBlockedReason(null);
+    startMutation.mutate(request, {
+      onSuccess: () => {
+        closeDrawer();
+      },
+    });
+  };
+
   return (
-    <Sheet open={drawerOpen} onOpenChange={open => { setDrawerOpen(open); if (!open) { setExpanded(null); useViewportStore.getState().focusLayer(null); } }}>
+    <Sheet open={drawerOpen} onOpenChange={(open) => { if (!open) closeDrawer(); else setDrawerOpen(true); }}>
       <SheetContent
         side={locale === 'ar' ? 'left' : 'right'}
         className="flex h-full w-full flex-col gap-0 overflow-hidden p-0 text-start sm:max-w-md"
@@ -150,29 +235,41 @@ export function AmberExceptionDrawer() {
           <SheetTitle className="text-base">{t('preflight.drawerTitle')}</SheetTitle>
           <SheetDescription className="text-xs">{t('preflight.drawerSubtitle')}</SheetDescription>
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Badge
-              variant="outline"
-              className="border-status-green-border bg-status-green-bg text-status-green tabular-nums"
-            >
-              {t('preflight.readyCount', { count: data?.readyCount ?? 0 })}
-            </Badge>
-            <Badge
-              variant="outline"
-              className="border-status-amber-border bg-status-amber-bg text-status-amber tabular-nums"
-            >
-              {t('preflight.amberCount', { count: data?.amberCount ?? 0 })}
-            </Badge>
-            <Badge
-              variant="outline"
-              className={cn(
-                'tabular-nums',
-                (data?.redCount ?? 0) > 0
-                  ? 'border-status-red-border bg-status-red-bg text-status-red'
-                  : 'bg-secondary text-secondary-foreground',
-              )}
-            >
-              {t('preflight.blockingCount', { count: data?.redCount ?? 0 })}
-            </Badge>
+            {isLoadingDiagnostics && (
+              <Badge variant="outline" className="gap-1.5 bg-card text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                <span>{t('preflight.loadingDiagnostics')}</span>
+              </Badge>
+            )}
+            {!isLoadingDiagnostics && isDiagnosticsError && (
+              <Badge variant="outline" className="border-status-red-border bg-status-red-bg text-status-red">
+                {t('preflight.diagnosticsErrorShort')}
+              </Badge>
+            )}
+            {!isLoadingDiagnostics && !isDiagnosticsError && needsValidation && (
+              <Badge variant="outline" className="bg-card text-muted-foreground">
+                {t('preflight.validatePromptShort')}
+              </Badge>
+            )}
+            {!isLoadingDiagnostics && !isDiagnosticsError && !needsValidation && (
+              <>
+                <Badge variant="outline" className="border-status-green-border bg-status-green-bg text-status-green tabular-nums">
+                  {t('preflight.readyCount', { count: data?.readyCount ?? 0 })}
+                </Badge>
+                <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-status-amber tabular-nums">
+                  {t('preflight.amberCount', { count: data?.amberCount ?? 0 })}
+                </Badge>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    'tabular-nums',
+                    (data?.redCount ?? 0) > 0 ? 'border-status-red-border bg-status-red-bg text-status-red' : 'bg-secondary text-secondary-foreground',
+                  )}
+                >
+                  {t('preflight.blockingCount', { count: data?.redCount ?? 0 })}
+                </Badge>
+              </>
+            )}
           </div>
         </SheetHeader>
 
@@ -183,7 +280,7 @@ export function AmberExceptionDrawer() {
               variant="default"
               size="xs"
               className="h-auto whitespace-normal py-1 text-start"
-              disabled={acceptSuggestionsMutation.isPending || suggestedBuildingItems.length === 0}
+              disabled={isBuildSubmitting || acceptSuggestionsMutation.isPending || suggestedBuildingItems.length === 0}
               onClick={() => acceptSuggestionsMutation.mutate(suggestedBuildingItems)}
             >
               {t('preflight.acceptSuggestedMappings')}
@@ -194,6 +291,7 @@ export function AmberExceptionDrawer() {
               size="xs"
               className="h-auto whitespace-normal py-1 text-start"
               disabled={
+                isBuildSubmitting ||
                 ignoreMutation.isPending ||
                 !items.some((item) => item.severity !== 'green' && item.suggestedCategory === 'Ignore')
               }
@@ -248,34 +346,49 @@ export function AmberExceptionDrawer() {
           </div>
         </div>
 
-        <div
-          data-testid="exceptions-scroll-list"
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-2"
-        >
-          <div className="min-w-0 space-y-2">
-            {groups.map((group) => {
-              const item = group[0];
-              const isExpanded = expanded === item.cadLayer;
-              return <div key={item.cadLayer} className="min-w-0 space-y-2 rounded-md border bg-card p-2 text-xs"
-                onMouseEnter={() => useViewportStore.getState().focusLayer(item.cadLayer)}
-                onMouseLeave={() => useViewportStore.getState().focusLayer(expanded)}>
-                <div className="flex items-center justify-between gap-2">
-                  <Button type="button" variant="ghost" size="xs" className="min-w-0 truncate" onClick={() => { setPage(0); setExpanded(isExpanded ? null : item.cadLayer); useViewportStore.getState().focusLayer(isExpanded ? null : item.cadLayer); }} aria-expanded={isExpanded}>
-                    <span className="truncate font-mono">{item.cadLayer}</span> · {t('preflight.layerElements', { count: new Set(group.map(x => x.elementId)).size })}
-                  </Button>
-                  <Badge variant="secondary" className="shrink-0">{t('preflight.filters.unmapped', {count: group.length})}</Badge>
-                </div>
-                <p className="text-muted-foreground">{item.suggestedCategory === 'Ignore' ? t('preflight.suggestIgnore') : item.suggestedCategory && item.suggestedCategory !== 'Review' ? t('preflight.suggestMap', {category: item.suggestedCategory}) : t('preflight.suggestReview')}</p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button type="button" size="xs" variant="outline" onClick={() => { selectViewportElement(item.elementId); setActiveTier('tier1'); useViewportStore.getState().focusLayer(item.cadLayer); }}>{t('preflight.mapLayer')}</Button>
-                  <Button type="button" size="xs" variant="ghost" disabled={ignoreMutation.isPending} onClick={() => ignoreMutation.mutate([item.cadLayer])}>{t('preflight.ignore')}</Button>
-                </div>
-                {isExpanded && <div className="space-y-1 border-t pt-2">{group.slice(page * 50, (page + 1) * 50).map(child => <Button key={child.id} type="button" size="xs" variant="ghost" className="w-full justify-start font-mono" onClick={() => selectViewportElement(child.elementId)}>{child.elementId}</Button>)}<div className="flex gap-2"><Button type="button" variant="ghost" size="xs" disabled={page === 0} onClick={() => setPage(page - 1)}>{t('preflight.previous')}</Button><Button type="button" variant="ghost" size="xs" disabled={(page + 1) * 50 >= group.length} onClick={() => setPage(page + 1)}>{t('preflight.next')}</Button></div></div>}
-              </div>;
-            })}
-            {groups.length === 0 && <p className="py-6 text-center text-xs text-muted-foreground">{t('preflight.emptyResults')}</p>}
-          </div>
-        </div>
+        <DrawerExceptionsBody
+          isLoadingDiagnostics={isLoadingDiagnostics}
+          isRefreshingDiagnostics={isRefreshingDiagnostics}
+          isDiagnosticsError={isDiagnosticsError}
+          diagnosticsError={diagnosticsQuery.error}
+          isDiagnosticsFetching={diagnosticsQuery.isFetching}
+          needsValidation={needsValidation}
+          canValidate={Boolean(request)}
+          isValidatePending={validateMutation.isPending}
+          isIgnorePending={ignoreMutation.isPending || excludeElementsMutation.isPending}
+          isGenuinelyClean={isGenuinelyClean}
+          groups={groups}
+          regions={data?.regions ?? []}
+          expanded={expanded}
+          page={page}
+          onRetryDiagnostics={() => void diagnosticsQuery.refetch()}
+          onValidate={() => {
+            if (request) validateMutation.mutate(request);
+          }}
+          onToggleLayer={(layer, isExpanded) => {
+            setPage(0);
+            setExpanded(isExpanded ? null : layer);
+            useViewportStore.getState().focusLayer(isExpanded ? null : layer);
+          }}
+          onMapLayer={(elementId, layer) => {
+            selectViewportElement(elementId);
+            setActiveTier('tier1');
+            useViewportStore.getState().focusLayer(layer);
+          }}
+          onIgnoreLayer={(layer) => ignoreMutation.mutate([layer])}
+          onKeepOnlyRegion={(region) => {
+            const keep = new Set(region.elementIds);
+            const toExclude = items.filter((item) => !keep.has(item.elementId));
+            excludeElementsMutation.mutate(toExclude);
+          }}
+          onExcludeRegion={(region) => {
+            const drop = new Set(region.elementIds);
+            const toExclude = items.filter((item) => drop.has(item.elementId));
+            excludeElementsMutation.mutate(toExclude);
+          }}
+          onSelectElement={selectViewportElement}
+          onPageChange={setPage}
+        />
 
         <div className="max-h-[45%] shrink-0 overflow-y-auto border-t bg-muted px-4 py-3">
           <Tabs value={activeTier} onValueChange={(v) => setActiveTier(v as TierTab)}>
@@ -302,26 +415,45 @@ export function AmberExceptionDrawer() {
           </Tabs>
         </div>
 
-        <SheetFooter className="shrink-0 flex-row items-center gap-2 border-t bg-muted p-4">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={resetMutation.isPending}
-            onClick={() => resetMutation.mutate()}
-            className="text-xs"
-          >
-            {t('preflight.resetOverrides')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            onClick={() => setDrawerOpen(false)}
-            className="flex-1 text-xs"
-          >
-            {t('preflight.acceptAndBuild')}
-          </Button>
+        <SheetFooter className="shrink-0 flex-col items-stretch gap-2 border-t bg-muted p-4">
+          {activeBlockedReason && (
+            <Alert className="border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
+              <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+              <AlertDescription className="text-xs text-status-amber">
+                {activeBlockedReason}
+              </AlertDescription>
+            </Alert>
+          )}
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isBuildSubmitting || resetMutation.isPending}
+              onClick={() => resetMutation.mutate()}
+              className="text-xs"
+            >
+              {t('preflight.resetOverrides')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={
+                isBuildSubmitting ||
+                isLoadingDiagnostics ||
+                isRefreshingDiagnostics ||
+                resetMutation.isPending ||
+                ignoreMutation.isPending ||
+                excludeElementsMutation.isPending ||
+                acceptSuggestionsMutation.isPending
+              }
+              onClick={handleAcceptAndBuild}
+              className="flex-1 text-xs"
+            >
+              {t('preflight.acceptAndBuild')}
+            </Button>
+          </div>
         </SheetFooter>
       </SheetContent>
     </Sheet>

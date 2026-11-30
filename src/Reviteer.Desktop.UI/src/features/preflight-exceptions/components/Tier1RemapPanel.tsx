@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/shared/ui/select';
 
-const REVIT_CATEGORIES = ['Walls', 'Doors', 'Windows', 'Columns', 'Floors', 'Stairs', 'Grids'] as const;
+const REVIT_CATEGORIES = ['Walls', 'Doors', 'Windows', 'Columns', 'Floors', 'Stairs', 'Grids', 'Ignore'] as const;
 
 const FAMILIES_BY_CATEGORY: Record<string, string[]> = {
   Walls: [
@@ -29,6 +29,7 @@ const FAMILIES_BY_CATEGORY: Record<string, string[]> = {
   Floors: ['Generic 200mm', 'Wet Area Slab 180mm'],
   Stairs: ['Assembled Stair', 'Monolithic Stair'],
   Grids: ['Grid'],
+  Ignore: ['Ignore'],
 };
 
 interface Tier1RemapPanelProps {

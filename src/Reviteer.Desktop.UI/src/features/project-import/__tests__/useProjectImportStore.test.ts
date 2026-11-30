@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import {
   createQueuedCadFile,
   parseCadKind,
   useProjectImportStore,
 } from '@/features/project-import/store/useProjectImportStore';
+import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 
 describe('useProjectImportStore', () => {
   beforeEach(() => {
+    usePreflightStore.getState().resetAll();
+    useViewportStore.getState().clearPreviewState();
     useProjectImportStore.setState({
       activeTab: 'import',
       isCollapsed: false,
@@ -141,22 +145,133 @@ describe('useProjectImportStore', () => {
     ]);
   });
 
-  it('handles validation and cancellation transitions', () => {
+  it('handles validation and cancellation transitions and clears stale validation on input changes', () => {
     const store = useProjectImportStore.getState();
-    store.startValidation();
+    store.startValidation('input-1');
     expect(useProjectImportStore.getState().jobStatus).toBe('validating');
+    expect(useProjectImportStore.getState().runMode).toBe('validation');
 
     store.finishValidation({
       valid: true,
       warnings: ['Check exterior wall thickness'],
       errors: [],
-    });
-    expect(useProjectImportStore.getState().jobStatus).toBe('completed');
+    }, 'input-1');
+    expect(useProjectImportStore.getState().jobStatus).toBe('validated');
+    expect(useProjectImportStore.getState().runMode).toBe('validation');
+    expect(useProjectImportStore.getState().percent).toBe(75);
+    expect(useProjectImportStore.getState().validatedInputKey).toBe('input-1');
     expect(useProjectImportStore.getState().warnings).toEqual(['Check exterior wall thickness']);
+
+    store.selectProfile('ksa-commercial-metric');
+    expect(useProjectImportStore.getState().jobStatus).toBe('idle');
+    expect(useProjectImportStore.getState().validatedInputKey).toBeNull();
+    expect(useProjectImportStore.getState().warnings).toEqual([]);
 
     store.startJob('job-cancel', 100);
     store.markCancelled();
     expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
     expect(useProjectImportStore.getState().jobId).toBeNull();
+  });
+
+  it('clears selection, temporary Tier 1 mappings, and validation state on remove while preserving Tier 2 & Tier 3 settings', () => {
+    const store = useProjectImportStore.getState();
+    const file = createQueuedCadFile({
+      name: 'Drawing-.dwg',
+      path: 'D:/Downloads/Documents/Reviteer/Drawing-.dwg',
+      sizeBytes: 1523415,
+    })!;
+
+    store.addFiles([file]);
+    store.startValidation('input-drawing');
+    store.finishValidation({ valid: true, warnings: ['Unmapped layer: A-WALL'], errors: [] }, 'input-drawing');
+
+    useViewportStore.getState().select('w-1');
+    useViewportStore.getState().setHighlight('w-1', 'amber');
+    usePreflightStore.getState().recordOverride(
+      {
+        elementId: 'w-1',
+        cadLayer: 'A-WALL',
+        applyToLayer: true,
+        category: 'Walls',
+        family: 'Basic Wall: Exterior 200mm',
+        levelName: 'Level 1',
+        heightMm: 3000,
+        sillMm: 0,
+      },
+      ['w-1'],
+    );
+    usePreflightStore.getState().updateTier2Settings({ gapHealingToleranceMm: 35 });
+    usePreflightStore.getState().recordWallTypeDuplication({
+      sourceWallType: 'Basic Wall: Exterior 200mm',
+      newWallTypeName: 'Reviteer_Wall_250mm',
+      thicknessMm: 250,
+      profileName: 'Riyadh Najdi Studio',
+    });
+
+    const revBeforeRemove = useProjectImportStore.getState().validationRevision;
+    store.removeFile(file.id);
+
+    const next = useProjectImportStore.getState();
+    expect(next.files).toHaveLength(0);
+    expect(next.jobStatus).toBe('idle');
+    expect(next.warnings).toEqual([]);
+    expect(next.validatedInputKey).toBeNull();
+    expect(next.validationRevision).toBeGreaterThan(revBeforeRemove);
+    expect(useViewportStore.getState().selected).toBeNull();
+    expect(useViewportStore.getState().highlights).toEqual({});
+    expect(usePreflightStore.getState().overridesByElementId).toEqual({});
+    expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(35);
+    expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
+
+    // Late validation response for old revision must not repopulate
+    store.finishValidation({ valid: true, warnings: ['Stale warning'], errors: [] }, 'input-drawing', revBeforeRemove);
+    expect(useProjectImportStore.getState().jobStatus).toBe('idle');
+    expect(useProjectImportStore.getState().warnings).toEqual([]);
+  });
+
+  it('invalidates in-flight validation on file/profile changes and locks inputs while a build is running', () => {
+    const store = useProjectImportStore.getState();
+    const file = createQueuedCadFile({
+      name: 'Drawing-.dwg',
+      path: 'C:/cad/Drawing-.dwg',
+      sizeBytes: 1500,
+    })!;
+
+    store.addFiles([file]);
+    store.startValidation('input-1');
+    const validatingRev = useProjectImportStore.getState().validationRevision;
+
+    store.selectProfile('ksa-commercial-metric');
+    expect(useProjectImportStore.getState().jobStatus).toBe('idle');
+    expect(useProjectImportStore.getState().validationRevision).toBeGreaterThan(validatingRev);
+    store.finishValidation({ valid: true, warnings: ['Old profile warning'], errors: [] }, 'input-1', validatingRev);
+    expect(useProjectImportStore.getState().jobStatus).toBe('idle');
+
+    // While a build is running, file/profile mutations are ignored and late polls for other jobs are ignored
+    store.startJob('job-active', 100);
+    store.removeFile(file.id);
+    store.selectProfile('riyadh-villa-sbc1101');
+    expect(useProjectImportStore.getState().files).toHaveLength(1);
+    expect(useProjectImportStore.getState().selectedProfileId).toBe('ksa-commercial-metric');
+
+    store.applyPollSnapshot({
+      id: 'job-stale',
+      status: 'completed',
+      progress: [{ stage: 'Complete', percent: 100 }],
+      result: null,
+      error: null,
+    });
+    expect(useProjectImportStore.getState().jobStatus).toBe('running');
+    expect(useProjectImportStore.getState().jobId).toBe('job-active');
+
+    store.markCancelled();
+    store.applyPollSnapshot({
+      id: 'job-active',
+      status: 'completed',
+      progress: [{ stage: 'Complete', percent: 100 }],
+      result: null,
+      error: null,
+    });
+    expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
   });
 });

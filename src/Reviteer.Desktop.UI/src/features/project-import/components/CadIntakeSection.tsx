@@ -52,6 +52,7 @@ export function CadIntakeSection() {
   const { t } = useTranslation();
   const files = useProjectImportStore((s) => s.files);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const addFiles = useProjectImportStore((s) => s.addFiles);
   const removeFile = useProjectImportStore((s) => s.removeFile);
 
@@ -59,7 +60,7 @@ export function CadIntakeSection() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const isBusy = jobStatus === 'running' || jobStatus === 'validating';
+  const isBusy = jobStatus === 'running' || jobStatus === 'validating' || isStartingJob;
 
   const handleIncomingFiles = (fileList: FileList | null) => {
     const { valid, rejected } = toQueuedFiles(fileList);

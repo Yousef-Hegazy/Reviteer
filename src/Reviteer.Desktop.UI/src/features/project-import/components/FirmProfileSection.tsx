@@ -18,11 +18,12 @@ export function FirmProfileSection() {
   const { data: profiles = [], isLoading } = useFirmProfilesQuery();
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const selectProfile = useProjectImportStore((s) => s.selectProfile);
   const setRulesSheetOpen = useProjectImportStore((s) => s.setRulesSheetOpen);
 
   const selected = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
-  const isBusy = jobStatus === 'running' || jobStatus === 'validating';
+  const isBusy = jobStatus === 'running' || jobStatus === 'validating' || isStartingJob;
 
   return (
     <section className="min-w-0 space-y-2" aria-label={t('projectImport.profileLabel')}>

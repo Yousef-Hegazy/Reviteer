@@ -122,6 +122,77 @@ public sealed class ConversionPipelineTests
         Assert.True((await task).Build.Succeeded);
     }
 
+    [Fact]
+    public async Task LateValidateCompletionAfterPreviewInvalidationDoesNotRepopulateSession()
+    {
+        using var fixture = new Fixture();
+        var stages = new FakeStages { BlockIngestion = true };
+        var session = new PreviewSession(new ConversionPipelineFacade(fixture.Guard, stages));
+        var token = TestContext.Current.CancellationToken;
+
+        var validateTask = session.ValidateAsync(fixture.Request, token);
+        await stages.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+
+        session.Invalidate();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => validateTask);
+        Assert.Null(session.Current);
+        Assert.Throws<InvalidOperationException>(() => session.ActiveRequest);
+    }
+
+    [Fact]
+    public void SpatialRegionsDetectSeparatedPlansAndPerElementIgnoreOverridesLayerMapping()
+    {
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("WALLG", 7), new CadLayer("COL", 4)],
+            Entities = [
+                new CadEntity("gf-1", "WALLG", "LINE", [new Point3(1000, 50000, 0), new Point3(10000, 50000, 0)]),
+                new CadEntity("gf-2", "WALLG", "LINE", [new Point3(1000, 50200, 0), new Point3(10000, 50200, 0)]),
+                new CadEntity("ff-1", "WALLG", "LINE", [new Point3(1000, 20000, 0), new Point3(10000, 20000, 0)]),
+                new CadEntity("ff-2", "WALLG", "LINE", [new Point3(1000, 20200, 0), new Point3(10000, 20200, 0)]),
+                new CadEntity("col-ff", "COL", "INSERT", [new Point3(-2500000, -1200000, 0)], BlockName: "ff_cols")
+            ],
+            Blocks = [
+                new CadBlock("ff_cols", [
+                    new CadEntity("cb1", "COL", "LWPOLYLINE", [new Point3(2502000, 1221000, 0), new Point3(2502400, 1221000, 0), new Point3(2502400, 1221200, 0), new Point3(2502000, 1221200, 0)]) { IsClosed = true }
+                ], [])
+            ]
+        };
+        var regions = CadSpatialRegions.Detect(graph);
+        Assert.Equal(2, regions.Count);
+        Assert.Equal(["gf-1", "gf-2"], regions[0].ElementIds);
+        Assert.Equal(["col-ff", "ff-1", "ff-2"], regions[1].ElementIds);
+    }
+
+    [Fact]
+    public async Task PerElementIgnoreTakesPrecedenceOverLayerOverrideRegardlessOfOrder()
+    {
+        using var fixture = new Fixture();
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("WALLG", 7)],
+            Entities = [
+                new CadEntity("gf-1", "WALLG", "LINE", [new Point3(0, 50000, 0), new Point3(5000, 50000, 0)]),
+                new CadEntity("gf-2", "WALLG", "LINE", [new Point3(0, 50200, 0), new Point3(5000, 50200, 0)]),
+                new CadEntity("ff-1", "WALLG", "LINE", [new Point3(0, 20000, 0), new Point3(5000, 20000, 0)]),
+                new CadEntity("ff-2", "WALLG", "LINE", [new Point3(0, 20200, 0), new Point3(5000, 20200, 0)])
+            ]
+        };
+        var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge());
+        var settings = new ConversionOverrides([
+            new Tier1Override("ff-1", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+            new Tier1Override("ff-2", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+            new Tier1Override("ff-1", "WALLG", true, "Walls", "Basic Wall", "Level 1", 3000, 0)
+        ], null, []);
+        var (model, _, diagnostics) = await stages.BuildModelAsync([graph], fixture.Request.ProfilePath, settings, TestContext.Current.CancellationToken);
+        var wall = Assert.Single(model.Walls);
+        Assert.Equal(50100, wall.Start.Y);
+        Assert.Equal(2, diagnostics.Count);
+        Assert.All(diagnostics, d => Assert.StartsWith("gf-", d.ElementId));
+    }
+
     private sealed class FakeIngestion(RawCadGraph graph) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) => Task.FromResult(graph);

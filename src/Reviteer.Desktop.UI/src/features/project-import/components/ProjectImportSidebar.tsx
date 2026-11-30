@@ -1,21 +1,26 @@
-import { CheckSquare, PanelLeftClose, PanelLeftOpen, Zap } from 'lucide-react';
+import { AlertCircle, CheckSquare, Loader2, PanelLeftClose, PanelLeftOpen, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   useConversionPollQuery,
+  useCurrentConversionRequest,
+  useImportCacheCleanupEffect,
   useStartConversionMutation,
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
-import { useFirmProfilesQuery } from '@/features/project-import/api/useFirmProfilesQuery';
 import { BuildProgressSection } from '@/features/project-import/components/BuildProgressSection';
 import { CadIntakeSection } from '@/features/project-import/components/CadIntakeSection';
 import { FirmProfileSection } from '@/features/project-import/components/FirmProfileSection';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
-import { usePreflightDiagnosticsQuery } from '@/features/preflight-exceptions/api/usePreflightExceptions';
+import {
+  usePreflightDiagnosticsQuery,
+  usePreflightValidationState,
+} from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
-import type { ConversionStartRequest, SidebarTab } from '@/features/project-import/types';
+import type { SidebarTab } from '@/features/project-import/types';
 import { LayerControls } from '@/features/viewport-3d/components/LayerControls';
+import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
@@ -26,60 +31,51 @@ export function ProjectImportSidebar() {
   const activeTab = useProjectImportStore((s) => s.activeTab);
   const isCollapsed = useProjectImportStore((s) => s.isCollapsed);
   const files = useProjectImportStore((s) => s.files);
-  const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
-  const outputPath = useProjectImportStore((s) => s.outputPath);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const error = useProjectImportStore((s) => s.error);
 
   const setActiveTab = useProjectImportStore((s) => s.setActiveTab);
   const toggleCollapsed = useProjectImportStore((s) => s.toggleCollapsed);
 
-  const { data: profiles = [] } = useFirmProfilesQuery();
+  const { request, selectedProfile } = useCurrentConversionRequest();
   const validateMutation = useValidateConversionMutation();
   const startMutation = useStartConversionMutation();
-  const {data: diagnostics} = usePreflightDiagnosticsQuery();
+  const { hasValidatedCurrentInputs, needsValidation } = usePreflightValidationState();
+  const diagnosticsQuery = usePreflightDiagnosticsQuery();
+  const diagnostics = needsValidation ? undefined : diagnosticsQuery.data;
+  useImportCacheCleanupEffect();
   useConversionPollQuery();
 
-  const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
-  const isBusy = jobStatus === 'running' || jobStatus === 'validating';
+  const isBusy = jobStatus === 'running' || jobStatus === 'validating' || isStartingJob;
   const canExecute = files.length > 0 && Boolean(selectedProfile) && !isBusy;
 
-  const buildRequest = (): ConversionStartRequest | null => {
-    if (!selectedProfile || files.length === 0) {
-      return null;
-    }
-    return {
-      cadPaths: files.map((file) => file.path),
-      profilePath: selectedProfile.path,
-      templatePath: selectedProfile.templatePath,
-      outputPath,
-    };
-  };
-
   const handleConvert = () => {
-    const request = buildRequest();
-    if (
-      diagnostics &&
-      diagnostics.readyCount === 0 &&
-      (jobStatus === 'completed' || error === 'NO_MAPPED_ELEMENTS' || diagnostics.items.length > 0)
-    ) {
-      if (diagnostics.items.length === 0 && request) {
-        void validateMutation.mutateAsync(request).then(() => {
-          usePreflightStore.getState().setDrawerOpen(true);
-        });
-      } else {
-        usePreflightStore.getState().setDrawerOpen(true);
-      }
+    if (!request || isBusy || startMutation.isPending) {
       return;
     }
-    if (request) {
-      startMutation.mutate(request);
+    if (hasValidatedCurrentInputs) {
+      if (diagnosticsQuery.isFetching || diagnosticsQuery.isError) {
+        usePreflightStore.getState().setDrawerOpen(true);
+        return;
+      }
+      if (diagnostics && (diagnostics.readyCount === 0 || diagnostics.redCount > 0)) {
+        usePreflightStore.getState().setDrawerOpen(true);
+        return;
+      }
+    } else if (
+      diagnostics &&
+      diagnostics.readyCount === 0 &&
+      (error === 'NO_MAPPED_ELEMENTS' || diagnostics.items.length > 0)
+    ) {
+      usePreflightStore.getState().setDrawerOpen(true);
+      return;
     }
+    startMutation.mutate(request);
   };
 
   const handleValidate = () => {
-    const request = buildRequest();
-    if (request) {
+    if (request && !isBusy) {
       validateMutation.mutate(request);
     }
   };
@@ -178,9 +174,49 @@ export function ProjectImportSidebar() {
                 </Button>
               </div>
 
-              {jobStatus === 'completed' && diagnostics?.readyCount === 0 && error !== 'NO_MAPPED_ELEMENTS' && (
-                <NoMappedLayersAlert />
+              {hasValidatedCurrentInputs && diagnosticsQuery.isFetching && !diagnostics && (
+                <Alert className="min-w-0 border-border bg-muted px-2.5 py-2">
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  <AlertDescription className="min-w-0 text-xs text-muted-foreground">
+                    <span>{t('preflight.loadingDiagnostics')}</span>
+                  </AlertDescription>
+                </Alert>
               )}
+              {hasValidatedCurrentInputs && diagnosticsQuery.isError && (
+                <Alert variant="destructive" className="min-w-0 border-status-red-border bg-status-red-bg px-2.5 py-2">
+                  <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                  <AlertDescription className="min-w-0 gap-2 text-xs">
+                    <p className="w-full min-w-0 whitespace-normal break-words leading-snug">
+                      {t('preflight.diagnosticsLoadFailed')}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={diagnosticsQuery.isFetching}
+                        onClick={() => void diagnosticsQuery.refetch()}
+                      >
+                        {t('preflight.retry')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
+                      >
+                        {t('preflight.openLayerMapper')}
+                      </Button>
+                    </div>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {hasValidatedCurrentInputs &&
+                diagnostics &&
+                !diagnosticsQuery.isFetching &&
+                !diagnosticsQuery.isError &&
+                diagnostics.readyCount === 0 &&
+                error !== 'NO_MAPPED_ELEMENTS' && <NoMappedLayersAlert />}
               <BuildProgressSection onRetry={handleConvert} />
             </div>
           </div>

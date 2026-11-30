@@ -7,19 +7,130 @@ namespace Reviteer.Desktop.Features.ConversionPipeline;
 
 public sealed class PreviewSession(ConversionPipelineFacade pipeline)
 {
+    private readonly object gate = new();
+    private long generation;
+    private CancellationTokenSource? activeCts;
     private ConversionPreview? current;
     private ConversionRequest? activeRequest;
-    public ConversionRequest ActiveRequest => activeRequest ?? throw new InvalidOperationException("Validate a conversion first.");
-    public ConversionPreview? Current => Volatile.Read(ref current);
 
-    public async Task<ConversionPreview> ValidateAsync(ConversionRequest request, CancellationToken token)
+    public ConversionRequest ActiveRequest
     {
-        activeRequest = null;
-        Interlocked.Exchange(ref current, null);
-        var preview = await pipeline.PreviewAsync(request, token).ConfigureAwait(false);
-        activeRequest = request;
-        Interlocked.Exchange(ref current, preview);
-        return preview;
+        get { lock (gate) return activeRequest ?? throw new InvalidOperationException("Validate a conversion first."); }
+    }
+
+    public ConversionPreview? Current
+    {
+        get { lock (gate) return current; }
+    }
+
+    public (ConversionRequest Request, ConversionPreview? Preview, long Generation) CaptureActive()
+    {
+        lock (gate)
+        {
+            var request = activeRequest ?? throw new InvalidOperationException("Validate a conversion first.");
+            return (request, current, generation);
+        }
+    }
+
+    public bool IsGenerationCurrent(long expectedGeneration)
+    {
+        lock (gate) return generation == expectedGeneration;
+    }
+
+    public string? Invalidate()
+    {
+        CancellationTokenSource? ctsToCancel;
+        string? previousOutput;
+        lock (gate)
+        {
+            generation++;
+            previousOutput = activeRequest?.OutputPath;
+            activeRequest = null;
+            current = null;
+            ctsToCancel = activeCts;
+            activeCts = null;
+        }
+        TryCancel(ctsToCancel);
+        return previousOutput;
+    }
+
+    public Task<ConversionPreview> ValidateAsync(ConversionRequest request, CancellationToken token) =>
+        ValidateCoreAsync(request, expectedGeneration: null, token);
+
+    public Task<ConversionPreview> ValidateIfCurrentAsync(ConversionRequest request, long expectedGeneration, CancellationToken token) =>
+        ValidateCoreAsync(request, expectedGeneration, token);
+
+    private async Task<ConversionPreview> ValidateCoreAsync(ConversionRequest request, long? expectedGeneration, CancellationToken token)
+    {
+        using var ownCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        CancellationTokenSource? previousCts;
+        long myGeneration;
+        lock (gate)
+        {
+            if (expectedGeneration.HasValue && generation != expectedGeneration.Value)
+            {
+                throw new OperationCanceledException("Preview session was invalidated or superseded.");
+            }
+            myGeneration = ++generation;
+            activeRequest = null;
+            current = null;
+            previousCts = activeCts;
+            activeCts = ownCts;
+        }
+        TryCancel(previousCts);
+
+        try
+        {
+            var preview = await pipeline.PreviewAsync(request, ownCts.Token).ConfigureAwait(false);
+            lock (gate)
+            {
+                if (generation != myGeneration || ownCts.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException("Preview validation was superseded or invalidated.");
+                }
+                activeRequest = request;
+                current = preview;
+            }
+            return preview;
+        }
+        finally
+        {
+            lock (gate)
+            {
+                if (ReferenceEquals(activeCts, ownCts))
+                {
+                    activeCts = null;
+                }
+            }
+        }
+    }
+
+    private static void TryCancel(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+}
+
+public sealed record ClearPreviewRequest(string[]? OutputPaths = null);
+
+public sealed class ClearPreviewHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "conversion.clearPreview";
+
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var payload = string.IsNullOrWhiteSpace(request.PayloadJson)
+            ? null
+            : JsonSerializer.Deserialize<ClearPreviewRequest>(request.PayloadJson, Options);
+        var previousOutput = session.Invalidate();
+        var targets = new List<string>();
+        if (!string.IsNullOrWhiteSpace(previousOutput)) targets.Add(previousOutput);
+        if (payload?.OutputPaths is not null) targets.AddRange(payload.OutputPaths);
+        await store.ClearSessionOverridesAsync(targets, clearAllIfEmpty: targets.Count == 0, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, "true");
     }
 }
 

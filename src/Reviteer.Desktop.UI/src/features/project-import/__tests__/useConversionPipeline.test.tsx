@@ -110,7 +110,7 @@ describe('project-import IPC hooks', () => {
     expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
   });
 
-  it('runs conversion.validate mutation and stores warnings', async () => {
+  it('runs conversion.validate mutation and stores warnings separately from build completion', async () => {
     const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockResolvedValue({
       valid: true,
       warnings: ['Unmapped layer: A-ANNO'],
@@ -131,7 +131,94 @@ describe('project-import IPC hooks', () => {
     });
 
     expect(invokeSpy).toHaveBeenCalledWith('conversion.validate', expect.any(Object), 120_000);
-    expect(useProjectImportStore.getState().jobStatus).toBe('completed');
+    expect(useProjectImportStore.getState().jobStatus).toBe('validated');
+    expect(useProjectImportStore.getState().runMode).toBe('validation');
+    expect(useProjectImportStore.getState().validatedInputKey).toContain('C:/cad/Plan.dwg');
     expect(useProjectImportStore.getState().warnings).toEqual(['Unmapped layer: A-ANNO']);
+  });
+
+  it('prevents duplicate concurrent conversion.start submissions', async () => {
+    let resolveStart: ((value: { id: string }) => void) | undefined;
+    const startSpy = vi.fn(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveStart = resolve;
+        }),
+    );
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'conversion.start') {
+        return startSpy();
+      }
+      throw new Error(`Unexpected IPC method ${method}`);
+    });
+
+    const wrapper = createWrapper();
+    const { result: firstHook } = renderHook(() => useStartConversionMutation(), { wrapper });
+    const { result: secondHook } = renderHook(() => useStartConversionMutation(), { wrapper });
+
+    const request = {
+      cadPaths: ['C:/cad/Plan.dwg'],
+      profilePath: 'profiles/riyadh-villa-sbc1101.json',
+      templatePath: 'templates/Starter_Metric.rte',
+      outputPath: 'output/Plan.rvt',
+    };
+
+    let firstPromise: Promise<unknown> | undefined;
+    let secondPromise: Promise<unknown> | undefined;
+    await act(async () => {
+      firstPromise = firstHook.current.mutateAsync(request);
+      secondPromise = secondHook.current.mutateAsync(request).catch((e: unknown) => e);
+    });
+
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    const secondResult = await secondPromise;
+    expect(secondResult).toBeInstanceOf(Error);
+
+    await act(async () => {
+      resolveStart?.({ id: 'job-once' });
+      await firstPromise;
+    });
+    expect(useProjectImportStore.getState().jobStatus).toBe('running');
+    expect(useProjectImportStore.getState().jobId).toBe('job-once');
+  });
+
+  it('ignores a late conversion.poll response after cancellation', async () => {
+    let resolvePoll: ((value: unknown) => void) | undefined;
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'conversion.poll') {
+        return new Promise((resolve) => {
+          resolvePoll = resolve;
+        });
+      }
+      if (method === 'conversion.cancel') {
+        return true;
+      }
+      throw new Error(`Unexpected IPC method ${method}`);
+    });
+
+    const wrapper = createWrapper();
+    useProjectImportStore.getState().startJob('job-late-poll', 100);
+    renderHook(() => useConversionPollQuery(), { wrapper });
+    const { result: cancelHook } = renderHook(() => useCancelConversionMutation(), { wrapper });
+
+    await waitFor(() => expect(resolvePoll).toBeDefined());
+
+    await act(async () => {
+      await cancelHook.current.mutateAsync('job-late-poll');
+    });
+    expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
+
+    await act(async () => {
+      resolvePoll?.({
+        id: 'job-late-poll',
+        status: 'failed',
+        progress: [{ stage: 'Complete', percent: 100 }],
+        result: null,
+        error: 'NO_MAPPED_ELEMENTS',
+      });
+    });
+
+    expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
+    expect(useProjectImportStore.getState().error).toBeNull();
   });
 });

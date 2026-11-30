@@ -2,15 +2,31 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   browseCadFilesFromHost,
+  buildConversionRequest,
   cancelConversionJob,
+  getConversionInputKey,
   pollConversionJob,
   startConversionJob,
   validateConversionInputs,
 } from '@/features/project-import/api/projectImportIpc';
+import { useFirmProfilesQuery } from '@/features/project-import/api/useFirmProfilesQuery';
+import { PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { ConversionStartRequest } from '@/features/project-import/types';
+import { VIEWPORT_PREVIEW_QUERY_KEY } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { queryKeys } from '@/shared/query/queryClient';
+
+export function useCurrentConversionRequest() {
+  const files = useProjectImportStore((s) => s.files);
+  const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
+  const outputPath = useProjectImportStore((s) => s.outputPath);
+  const { data: profiles = [] } = useFirmProfilesQuery();
+  const request = buildConversionRequest(files, profiles, selectedProfileId, outputPath);
+  const inputKey = getConversionInputKey(request);
+  const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
+  return { request, inputKey, selectedProfile, profiles };
+}
 
 export function useBrowseCadMutation() {
   const addFiles = useProjectImportStore((s) => s.addFiles);
@@ -33,33 +49,70 @@ export function useValidateConversionMutation() {
 
   return useMutation({
     mutationFn: (request: ConversionStartRequest) => validateConversionInputs(request),
-    onMutate: () => {
-      startValidation();
+    onMutate: (request) => {
+      const inputKey = getConversionInputKey(request);
+      startValidation(inputKey);
+      const revision = useProjectImportStore.getState().validationRevision;
+      void queryClient.cancelQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+      void queryClient.cancelQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+      queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+      queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+      return { inputKey, revision };
     },
-    onSuccess: (outcome) => {
-      finishValidation(outcome);
+    onSuccess: (outcome, _request, context) => {
+      if (context && useProjectImportStore.getState().validationRevision !== context.revision) {
+        return;
+      }
+      finishValidation(outcome, context?.inputKey, context?.revision);
       if (outcome.valid) {
-        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
-        void queryClient.invalidateQueries({ queryKey: ['preflight', 'diagnostics'] });
+        queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+        queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: PREFLIGHT_QUERY_KEY });
       }
     },
-    onError: (error) => {
-      failValidation(error instanceof Error ? error.message : 'Validation failed.');
+    onError: (error, _request, context) => {
+      if (context && useProjectImportStore.getState().validationRevision !== context.revision) {
+        return;
+      }
+      failValidation(error instanceof Error ? error.message : 'Validation failed.', context?.revision);
     },
   });
 }
 
 export function useStartConversionMutation() {
+  const beginJobStart = useProjectImportStore((s) => s.beginJobStart);
   const startJob = useProjectImportStore((s) => s.startJob);
   const failJobStart = useProjectImportStore((s) => s.failJobStart);
 
   return useMutation({
-    mutationFn: (request: ConversionStartRequest) => startConversionJob(request),
-    onSuccess: (response) => {
-      startJob(response.id);
+    mutationFn: async (request: ConversionStartRequest) => {
+      const state = useProjectImportStore.getState();
+      if (state.isStartingJob || state.jobStatus === 'running' || state.jobStatus === 'validating') {
+        throw new Error('A conversion job is already in progress.');
+      }
+      const revisionAtStart = state.validationRevision;
+      const inputKey = getConversionInputKey(request);
+      beginJobStart();
+      try {
+        const response = await startConversionJob(request);
+        if (useProjectImportStore.getState().validationRevision !== revisionAtStart) {
+          void cancelConversionJob(response.id).catch(() => {});
+          throw new Error('Conversion inputs changed before the job started.');
+        }
+        return { response, inputKey, revisionAtStart };
+      } catch (error) {
+        if (useProjectImportStore.getState().validationRevision === revisionAtStart) {
+          failJobStart(error instanceof Error ? error.message : 'Could not start conversion.');
+        }
+        throw error;
+      }
     },
-    onError: (error) => {
-      failJobStart(error instanceof Error ? error.message : 'Could not start conversion.');
+    onSuccess: ({ response, inputKey, revisionAtStart }) => {
+      if (useProjectImportStore.getState().validationRevision !== revisionAtStart) {
+        return;
+      }
+      startJob(response.id, Date.now(), inputKey);
     },
   });
 }
@@ -73,6 +126,21 @@ export function useCancelConversionMutation() {
       markCancelled();
     },
   });
+}
+
+export function useImportCacheCleanupEffect() {
+  const queryClient = useQueryClient();
+  const importRevision = useProjectImportStore((s) => s.importRevision);
+
+  useEffect(() => {
+    if (importRevision === 0) {
+      return;
+    }
+    void queryClient.cancelQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+    void queryClient.cancelQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+    queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+    queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+  }, [importRevision, queryClient]);
 }
 
 export function useConversionPollQuery() {
@@ -100,11 +168,18 @@ export function useConversionPollQuery() {
       if (!jobId) {
         throw new Error('Conversion job ID is required.');
       }
-      const snapshot = await pollConversionJob(jobId);
+      const polledJobId = jobId;
+      const snapshot = await pollConversionJob(polledJobId);
+      const current = useProjectImportStore.getState();
+      if (current.jobStatus !== 'running' || current.jobId !== polledJobId) {
+        return snapshot;
+      }
       applyPollSnapshot(snapshot);
       if (snapshot.status === 'failed' && snapshot.error === 'NO_MAPPED_ELEMENTS') {
-        void queryClient.invalidateQueries({ queryKey: ['preflight', 'diagnostics'] });
-        void queryClient.invalidateQueries({ queryKey: ['viewport', 'preview'] });
+        queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+        queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
         usePreflightStore.getState().setDrawerOpen(true);
       }
       return snapshot;

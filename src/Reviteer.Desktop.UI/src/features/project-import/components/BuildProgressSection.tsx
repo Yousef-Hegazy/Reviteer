@@ -61,11 +61,13 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
   const { t } = useTranslation();
   const jobId = useProjectImportStore((s) => s.jobId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const runMode = useProjectImportStore((s) => s.runMode);
   const percent = useProjectImportStore((s) => s.percent);
   const stages = useProjectImportStore((s) => s.stages);
   const warnings = useProjectImportStore((s) => s.warnings);
   const error = useProjectImportStore((s) => s.error);
   const elapsedMs = useProjectImportStore((s) => s.elapsedMs);
+  const lastResult = useProjectImportStore((s) => s.lastResult);
 
   const cancelMutation = useCancelConversionMutation();
   const revit = useRevitStatus();
@@ -77,29 +79,55 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
     return null;
   }
 
+  const isValidationMode =
+    runMode === 'validation' || jobStatus === 'validating' || jobStatus === 'validated';
+
   const statusDotClass =
     jobStatus === 'completed'
       ? 'bg-status-green'
-      : jobStatus === 'failed' || jobStatus === 'cancelled'
-        ? 'bg-status-red'
-        : 'bg-primary';
+      : jobStatus === 'validated'
+        ? warnings.length > 0
+          ? 'bg-status-amber'
+          : 'bg-primary'
+        : jobStatus === 'failed' || jobStatus === 'cancelled'
+          ? 'bg-status-red'
+          : 'bg-primary';
 
   return (
     <section
       className="min-w-0 space-y-2.5 rounded-lg border border-border bg-muted p-3"
-      aria-label={t('projectImport.progressTitle')}
+      aria-label={isValidationMode ? t('projectImport.validationTitle') : t('projectImport.progressTitle')}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className={cn('size-2 rounded-full', statusDotClass)} aria-hidden="true" />
           <h3 className="text-xs font-semibold text-foreground">
-            {t('projectImport.progressTitle')}
+            {isValidationMode ? t('projectImport.validationTitle') : t('projectImport.progressTitle')}
           </h3>
         </div>
         <span className="font-mono text-xs font-semibold tabular-nums text-primary">
           {percent}%
         </span>
       </div>
+
+      {jobStatus === 'validating' && (
+        <p className="text-xs text-muted-foreground">{t('projectImport.validatingStatus')}</p>
+      )}
+      {jobStatus === 'validated' && (
+        <p className="text-xs font-medium text-foreground">
+          {t('projectImport.validationCompleteStatus')}
+        </p>
+      )}
+      {jobStatus === 'completed' && (
+        <div className="space-y-0.5 text-xs">
+          <p className="font-medium text-status-green">{t('projectImport.buildSuccessStatus')}</p>
+          {lastResult?.build.outputRvtPath && (
+            <p className="truncate font-mono text-xs text-muted-foreground">
+              {t('projectImport.buildOutputPath', { path: lastResult.build.outputRvtPath })}
+            </p>
+          )}
+        </div>
+      )}
 
       <Progress value={percent} className="h-1.5" />
 

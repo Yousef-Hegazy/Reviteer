@@ -6,11 +6,45 @@ import type {
   QueuedCadFile,
   ValidationOutcome,
 } from '@/features/project-import/types';
+import { waitForPendingPreviewClear } from '@/features/project-import/api/previewSessionIpc';
 import { createQueuedCadFile } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 
 interface ConversionJobIdResponse {
   readonly id: string;
+}
+
+export function buildConversionRequest(
+  files: readonly QueuedCadFile[],
+  profiles: readonly FirmProfileOption[],
+  selectedProfileId: string,
+  outputPath: string,
+): ConversionStartRequest | null {
+  if (files.length === 0) {
+    return null;
+  }
+  const profile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
+  if (!profile) {
+    return null;
+  }
+  return {
+    cadPaths: files.map((file) => file.path),
+    profilePath: profile.path,
+    templatePath: profile.templatePath,
+    outputPath,
+  };
+}
+
+export function getConversionInputKey(request: ConversionStartRequest | null): string | null {
+  if (!request) {
+    return null;
+  }
+  return JSON.stringify({
+    cadPaths: request.cadPaths,
+    profilePath: request.profilePath,
+    templatePath: request.templatePath,
+    outputPath: request.outputPath,
+  });
 }
 
 function isMissingIpcMockOrHandler(error: unknown): boolean {
@@ -52,6 +86,7 @@ export async function browseCadFilesFromHost(): Promise<readonly QueuedCadFile[]
 export async function validateConversionInputs(
   request: ConversionStartRequest,
 ): Promise<ValidationOutcome> {
+  await waitForPendingPreviewClear();
   try {
     return await photinoBridge.invoke<ValidationOutcome>('conversion.validate', request, 120_000);
   } catch (error) {
@@ -70,6 +105,7 @@ export async function validateConversionInputs(
 export async function startConversionJob(
   request: ConversionStartRequest,
 ): Promise<ConversionJobIdResponse> {
+  await waitForPendingPreviewClear();
   try {
     return await photinoBridge.invoke<ConversionJobIdResponse>('conversion.start', request);
   } catch (error) {

@@ -66,6 +66,67 @@ public sealed class InteractiveHandlersTests
         Assert.Empty((await store.LoadAsync(fixture.Request, token)).Tier3);
     }
 
+    [Fact]
+    public async Task ClearPreviewInvalidatesSessionAndTier1WhilePreservingTier2AndTier3()
+    {
+        using var fixture = new Fixture();
+        using var store = new OverrideStore(fixture.Guard, fixture.State);
+        var stages = new Stages();
+        var pipeline = new ConversionPipelineFacade(fixture.Guard, stages, store);
+        var session = new PreviewSession(pipeline);
+        var token = TestContext.Current.CancellationToken;
+
+        Assert.True((await new ValidateConversionHandler(session).HandleAsync(new("1", "conversion.validate", JsonSerializer.Serialize(fixture.Request)), token)).Ok);
+        var tier1 = new Tier1Override("entity", "layer", true, "Walls", "Wall", "Level 1", 2800, 0);
+        var tier2 = new Tier2Override("", true, true, true, true, 25, 450, 2);
+        var tier3 = new Tier3Override("Wall", "Custom", 250, "Test");
+        await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", tier1), token);
+        await new Tier2Handler(session, store).HandleAsync(Payload("preflight.updateTolerances", tier2), token);
+        await new Tier3Handler(session, store).HandleAsync(Payload("preflight.duplicateWallType", tier3), token);
+
+        var clearPayload = JsonSerializer.Serialize(new { outputPaths = new[] { fixture.Output } });
+        Assert.True((await new ClearPreviewHandler(session, store).HandleAsync(new("2", "conversion.clearPreview", clearPayload), token)).Ok);
+
+        Assert.Null(session.Current);
+        Assert.Throws<InvalidOperationException>(() => session.ActiveRequest);
+        var previewReply = await new GetConversionPreviewHandler(session).HandleAsync(new("3", "conversion.getPreview"), token);
+        Assert.Equal("null", previewReply.PayloadJson);
+        var diagReply = await new PreflightDiagnosticsHandler(session).HandleAsync(new("4", "preflight.getDiagnostics"), token);
+        using var diagJson = JsonDocument.Parse(diagReply.PayloadJson!);
+        Assert.Equal(0, diagJson.RootElement.GetProperty("items").GetArrayLength());
+
+        // Re-adding the same path reads/validates fresh without stale Tier 1, while preserving Tier 2 & Tier 3
+        Assert.True((await new ValidateConversionHandler(session).HandleAsync(new("5", "conversion.validate", JsonSerializer.Serialize(fixture.Request)), token)).Ok);
+        Assert.Empty(stages.Settings.Tier1);
+        Assert.Equal(tier2, stages.Settings.Tier2);
+        Assert.Equal(tier3, Assert.Single(stages.Settings.Tier3));
+    }
+
+    [Fact]
+    public async Task ReplacingCadAtSamePathInvalidatesStaleTier1InOverrideStoreLoadAsync()
+    {
+        using var fixture = new Fixture();
+        using var store = new OverrideStore(fixture.Guard, fixture.State);
+        var token = TestContext.Current.CancellationToken;
+        var tier1 = new Tier1Override("entity", "layer", true, "Walls", "Wall", "Level 1", 2800, 0);
+        var tier2 = new Tier2Override("", true, true, true, true, 30, 450, 1);
+        var tier3 = new Tier3Override("Wall", "Custom", 260, "Test");
+
+        await store.SetTier1Async(fixture.Request, tier1, token);
+        await store.SetTier2Async(fixture.Request, tier2, token);
+        await store.SetTier3Async(fixture.Request, tier3, token);
+        Assert.Single((await store.LoadAsync(fixture.Request, token)).Tier1);
+
+        // Replace CAD file at the same path
+        await File.WriteAllTextAsync(fixture.Cad, "replaced cad content with new size", token);
+        File.SetLastWriteTimeUtc(fixture.Cad, DateTime.UtcNow.AddMinutes(1));
+
+        var loaded = await store.LoadAsync(fixture.Request, token);
+        Assert.Empty(loaded.Tier1);
+        Assert.Equal(tier2, loaded.Tier2);
+        Assert.Equal(tier3, Assert.Single(loaded.Tier3));
+    }
+
     private static IpcRequestEnvelope Payload<T>(string method, T value) => new("1", method, JsonSerializer.Serialize(value));
     private sealed class Picker(string[] files) : ICadPicker { public Task<string[]> PickAsync() => Task.FromResult(files); }
     private sealed class Stages : IConversionStages
