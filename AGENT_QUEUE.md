@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-11-29 18:57:07 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 4 | Done: 27/38
+Updated UTC: 2026-11-30 20:35:12 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 4 | Done: 27/38
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 

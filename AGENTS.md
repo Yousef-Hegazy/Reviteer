@@ -52,6 +52,7 @@ Use modular SOLID code, a soft ~350-line file cap, composition over inheritance,
 
 # Story Workflow & Dual Verification Gates
 
+- **GitHub Account:** Always use `Yousef-Hegazy` for `gh` CLI and `sync-github-state.ps1` operations in this repo (`gh auth switch --user Yousef-Hegazy` before creating, editing, closing, or syncing issues).
 - Start: Check `AGENT_QUEUE.md`, verify no active concurrent conflict, check the Figma Dev MCP link for `area:ui`, inspect `gh issue view <num>`, grep only listed FR/NFR/SEC lines, and work on `story/<num>-<slug>` (or a clean commit on `main` when solo).
 - **Batched Questions Only:** Complete the initial investigation and batch genuine external blockers into one numbered list, with a clearly marked **Recommended Answer (Default)** when applicable.
 - Gate 1: Before closing every story run `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1`; changed-file hygiene and targeted tests must pass 100%.
