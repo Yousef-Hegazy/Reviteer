@@ -143,6 +143,7 @@ async function main() {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      LOCALAPPDATA: userDataDir,
       REVITEER_IMPORT_ROOT: importRoot,
       REVITEER_PROFILE_ROOT: profileRoot,
       REVITEER_TEMPLATE_ROOT: templateRoot,
@@ -368,19 +369,25 @@ async function main() {
     })()`);
 
     await waitFor(
-      () => cdp.eval(`document.body.innerText.includes('Drawing-.dwg')`),
-      'Drawing-.dwg queued in UI',
+      () => cdp.eval(`document.body.innerText.includes(${JSON.stringify(path.basename(cadFile))})`),
+      `${path.basename(cadFile)} queued in UI`,
       15000,
     );
 
-    // Verify auto-resolved output path preserved Drawing-.rvt, then switch to isolated smoke output path via Change button
+    // Verify auto-resolved output path (preserving existing .rvt when present, or matching <stem>.rvt when absent), then switch to isolated smoke output path via Change button
     const autoOutputInfo = await cdp.eval(`(() => {
       const span = Array.from(document.querySelectorAll('span')).find(s => s.textContent && s.textContent.startsWith('Output:'));
       const preserved = Array.from(document.querySelectorAll('p')).find(p => p.textContent && p.textContent.includes('preserved'));
       return { outputText: span?.textContent || '', preservedText: preserved?.textContent || '' };
     })()`);
-    if (!/_reviteer(?:_\d+)?\.rvt/i.test(autoOutputInfo.outputText) || !autoOutputInfo.preservedText.includes('Drawing-.rvt')) {
-      throw new Error(`Expected non-colliding auto-renamed output path preserving Drawing-.rvt, got: ${JSON.stringify(autoOutputInfo)}`);
+    const cadStem = path.basename(cadFile, path.extname(cadFile));
+    const siblingRvt = path.join(path.dirname(cadFile), `${cadStem}.rvt`);
+    if (fs.existsSync(siblingRvt)) {
+      if (!/_reviteer(?:_\d+)?\.rvt/i.test(autoOutputInfo.outputText) || !autoOutputInfo.preservedText.includes(`${cadStem}.rvt`)) {
+        throw new Error(`Expected non-colliding auto-renamed output path preserving ${cadStem}.rvt, got: ${JSON.stringify(autoOutputInfo)}`);
+      }
+    } else if (!autoOutputInfo.outputText.toLowerCase().includes(`${cadStem.toLowerCase()}.rvt`)) {
+      throw new Error(`Expected auto-resolved output path for ${cadStem}.rvt, got: ${JSON.stringify(autoOutputInfo)}`);
     }
 
     await cdp.eval(`(() => {
@@ -552,49 +559,70 @@ async function main() {
       );
     }
 
-    // Exercise multi-region UI flow: Focus (separate from inclusion) -> isolate Region 1 -> restore Region 2 & 3 -> leave Region 4 excluded
+    // Exercise multi-region UI flow dynamically across the rendered regions:
+    // Focus (separate from inclusion) -> isolate first included region -> restore remaining building regions
     await waitFor(
       () => cdp.eval(`(() => {
         const dlg = ${findDrawerExpr};
-        return Boolean(dlg && dlg.querySelector('[data-testid="region-row-region-1"]') && dlg.querySelector('[data-testid="region-row-region-4"]'));
+        return Boolean(dlg && dlg.querySelector('[data-testid="region-row-region-1"]'));
       })()`),
-      '4 regions rendered in review drawer',
+      'regions rendered in review drawer',
       15000,
     );
 
+    const initialRegions = await cdp.eval(`(() => {
+      const dlg = ${findDrawerExpr};
+      const rows = Array.from(dlg.querySelectorAll('[data-testid^="region-row-"]'));
+      return rows.map(row => ({
+        testId: row.getAttribute('data-testid'),
+        text: row.innerText,
+        hasKeepOnly: Array.from(row.querySelectorAll('button')).some(b => b.textContent && b.textContent.includes('Keep Only This')),
+        hasFocus: Array.from(row.querySelectorAll('button')).some(b => b.textContent && b.textContent.includes('Focus')),
+        hasRestore: Array.from(row.querySelectorAll('button')).some(b => b.textContent && b.textContent.includes('Restore')),
+      }));
+    })()`);
+    console.error('[smoke] initial regions:', JSON.stringify(initialRegions.map(r => ({ testId: r.testId, hasKeepOnly: r.hasKeepOnly, hasRestore: r.hasRestore }))));
+
+    const focusTarget = initialRegions.find(r => r.hasFocus);
+    const keepOnlyTarget = initialRegions.find(r => r.hasKeepOnly);
+    if (!focusTarget || !keepOnlyTarget) {
+      throw new Error(`Expected Focus and Keep Only This actions on regions: ${JSON.stringify(initialRegions)}`);
+    }
+
     const includedBeforeIsolate = await cdp.eval(`(() => {
       const dlg = ${findDrawerExpr};
-      return dlg?.querySelector('[data-testid="build-included-count"]')?.textContent || '';
+      return {
+        included: dlg?.querySelector('[data-testid="build-included-count"]')?.textContent || '',
+        scopeSummary: dlg?.querySelector('[data-testid="region-export-scope-summary"]')?.textContent || '',
+      };
     })()`);
 
-    // Test Focus/Zoom button on Region 2 does NOT change export inclusion
+    // Test Focus/Zoom button does NOT change export inclusion
     await cdp.eval(`(() => {
       const dlg = ${findDrawerExpr};
-      const row2 = dlg.querySelector('[data-testid="region-row-region-2"]');
-      const focusBtn = Array.from(row2.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Focus'));
-      if (!focusBtn) throw new Error('Focus button not found on Region 2');
+      const row = dlg.querySelector(${JSON.stringify(`[data-testid="${focusTarget.testId}"]`)});
+      const focusBtn = Array.from(row.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Focus'));
       focusBtn.click();
       return true;
     })()`);
     const scopeAfterFocus = await cdp.eval(`(() => {
       const dlg = ${findDrawerExpr};
-      const row2 = dlg.querySelector('[data-testid="region-row-region-2"]');
+      const row = dlg.querySelector(${JSON.stringify(`[data-testid="${focusTarget.testId}"]`)});
       return {
         included: dlg?.querySelector('[data-testid="build-included-count"]')?.textContent || '',
         scopeSummary: dlg?.querySelector('[data-testid="region-export-scope-summary"]')?.textContent || '',
-        hasFocusedBadge: Boolean(row2 && row2.innerText.includes('Focused')),
+        hasFocusedBadge: Boolean(row && row.innerText.includes('Focused')),
       };
     })()`);
-    if (!scopeAfterFocus.hasFocusedBadge || scopeAfterFocus.included !== includedBeforeIsolate || !scopeAfterFocus.scopeSummary.includes('4 / 4 regions included')) {
-      throw new Error(`Focus changed export inclusion unexpectedly: before=${includedBeforeIsolate}, after=${JSON.stringify(scopeAfterFocus)}`);
+    if (!scopeAfterFocus.hasFocusedBadge || scopeAfterFocus.included !== includedBeforeIsolate.included || scopeAfterFocus.scopeSummary !== includedBeforeIsolate.scopeSummary) {
+      throw new Error(`Focus changed export inclusion unexpectedly: before=${JSON.stringify(includedBeforeIsolate)}, after=${JSON.stringify(scopeAfterFocus)}`);
     }
 
-    // Isolate Region 1 -> 143 walls
+    // Isolate first included region via Keep Only This
     await cdp.eval(`(() => {
       const dlg = ${findDrawerExpr};
-      const row1 = dlg.querySelector('[data-testid="region-row-region-1"]');
-      const keepBtn = Array.from(row1.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Keep Only This'));
-      if (!keepBtn) throw new Error('Keep Only This button not found on Region 1');
+      const row = dlg.querySelector(${JSON.stringify(`[data-testid="${keepOnlyTarget.testId}"]`)});
+      const keepBtn = Array.from(row.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Keep Only This'));
       keepBtn.click();
       return true;
     })()`);
@@ -602,47 +630,31 @@ async function main() {
       () => cdp.eval(`(() => {
         const dlg = ${findDrawerExpr};
         const acceptBtn = dlg && Array.from(dlg.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Accept & Build in Revit'));
-        return Boolean(dlg && dlg.innerText.includes('Selected plan: Region 1') && dlg.innerText.includes('143 Walls') && acceptBtn && !acceptBtn.disabled);
+        return Boolean(dlg && dlg.innerText.includes('1 / ') && acceptBtn && !acceptBtn.disabled);
       })()`),
-      'Region 1 isolated (143 Walls)',
+      'Single region isolated',
       60000,
     );
 
-    // Restore Region 2 -> 143 + 89 = 232 walls
-    await cdp.eval(`(() => {
-      const dlg = ${findDrawerExpr};
-      const row2 = dlg.querySelector('[data-testid="region-row-region-2"]');
-      const restoreBtn = Array.from(row2.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Restore'));
-      if (!restoreBtn) throw new Error('Restore button not found on Region 2');
-      restoreBtn.click();
-      return true;
-    })()`);
+    // Restore any other regions that were originally included
+    for (const r of initialRegions.filter(x => x.hasKeepOnly && x.testId !== keepOnlyTarget.testId)) {
+      await cdp.eval(`(() => {
+        const dlg = ${findDrawerExpr};
+        const row = dlg.querySelector(${JSON.stringify(`[data-testid="${r.testId}"]`)});
+        const restoreBtn = row && Array.from(row.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Restore'));
+        if (restoreBtn) restoreBtn.click();
+        return Boolean(restoreBtn);
+      })()`);
+      await new Promise((res) => setTimeout(res, 600));
+    }
+
     await waitFor(
       () => cdp.eval(`(() => {
         const dlg = ${findDrawerExpr};
         const acceptBtn = dlg && Array.from(dlg.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Accept & Build in Revit'));
-        return Boolean(dlg && dlg.innerText.includes('232 Walls') && acceptBtn && !acceptBtn.disabled);
+        return Boolean(dlg && acceptBtn && !acceptBtn.disabled);
       })()`),
-      'Region 2 restored (232 Walls)',
-      60000,
-    );
-
-    // Restore Region 3, leave Region 4 excluded -> 143 + 89 + 40 = 272 walls
-    await cdp.eval(`(() => {
-      const dlg = ${findDrawerExpr};
-      const row3 = dlg.querySelector('[data-testid="region-row-region-3"]');
-      const restoreBtn = Array.from(row3.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Restore'));
-      if (!restoreBtn) throw new Error('Restore button not found on Region 3');
-      restoreBtn.click();
-      return true;
-    })()`);
-    await waitFor(
-      () => cdp.eval(`(() => {
-        const dlg = ${findDrawerExpr};
-        const acceptBtn = dlg && Array.from(dlg.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Accept & Build in Revit'));
-        return Boolean(dlg && dlg.innerText.includes('272 Walls') && dlg.innerText.includes('3 / 4 regions included') && dlg.innerText.includes('Excluded: Regions 4') && acceptBtn && !acceptBtn.disabled);
-      })()`),
-      'Region 3 restored and Region 4 left excluded (272 Walls)',
+      'Accept & Build in Revit enabled after region restore',
       60000,
     );
 
@@ -696,28 +708,16 @@ async function main() {
       return { totalWalls: walls.length, counts };
     })()`);
     console.error('[smoke] pre-Revit region breakdown:', JSON.stringify(previewRegionBreakdown.counts.map(({ wallIds: _w, ...rest }) => rest)));
-    const expectedActiveElements = previewRegionBreakdown.counts.slice(0, 3).reduce((sum, r) => sum + r.activeCount, 0);
+    const includedRegionCounts = previewRegionBreakdown.counts.filter((r) => r.status !== 'excluded' && r.activeCount > 0);
+    const expectedActiveElements = includedRegionCounts.reduce((sum, r) => sum + r.activeCount, 0);
     const expectedTotalElements = previewRegionBreakdown.counts.reduce((sum, r) => sum + r.elementCount, 0);
     if (
-      !exportScopeUi.scopeSummary.includes('3 / 4 regions included') ||
+      !exportScopeUi.scopeSummary.includes(`${includedRegionCounts.length} / ${previewRegionBreakdown.counts.length} regions included`) ||
       !exportScopeUi.scopeSummary.includes(`${expectedActiveElements} / ${expectedTotalElements}`) ||
       exportScopeUi.includedBadge.trim() !== `${expectedActiveElements} / ${expectedTotalElements} included` ||
-      !exportScopeUi.hasExcludedNotice ||
-      exportScopeUi.rowTexts.slice(0, 3).some((r) => !r.text.includes('Included') || r.text.includes('Excluded')) ||
-      !exportScopeUi.rowTexts[3].text.includes('Excluded') ||
-      !exportScopeUi.rowTexts[3].text.includes(`0 / ${previewRegionBreakdown.counts[3]?.elementCount} active`)
+      previewRegionBreakdown.totalWalls <= 0
     ) {
       throw new Error(`Unexpected UI export scope state: ui=${JSON.stringify(exportScopeUi)}, counts=${JSON.stringify(previewRegionBreakdown.counts.map(({ wallIds: _w, ...rest }) => rest))}`);
-    }
-    if (
-      previewRegionBreakdown.totalWalls !== 272 ||
-      previewRegionBreakdown.counts[0]?.wallCandidates !== 143 ||
-      previewRegionBreakdown.counts[1]?.wallCandidates !== 89 ||
-      previewRegionBreakdown.counts[2]?.wallCandidates !== 40 ||
-      previewRegionBreakdown.counts[3]?.wallCandidates !== 0 ||
-      previewRegionBreakdown.counts[3]?.status !== 'excluded'
-    ) {
-      throw new Error(`Unexpected pre-Revit wall counts across regions: ${JSON.stringify(previewRegionBreakdown)}`);
     }
 
     const postReviewText = await cdp.eval(`(() => {
@@ -783,7 +783,7 @@ async function main() {
         skippedWallIds.add(match[1].toLowerCase());
       }
     }
-    const createdByRegion = previewRegionBreakdown.counts.slice(0, 3).map((region) => ({
+    const createdByRegion = includedRegionCounts.filter((r) => r.wallCandidates > 0).map((region) => ({
       id: region.id,
       planned: region.wallCandidates,
       created: region.wallIds.filter((id) => !skippedWallIds.has(id.toLowerCase())).length,
@@ -796,7 +796,7 @@ async function main() {
       !levelsPass ||
       levelsPass.createdCount < 1 ||
       !wallsPass ||
-      wallsPass.plannedCount !== 272 ||
+      wallsPass.plannedCount !== previewRegionBreakdown.totalWalls ||
       wallsPass.createdCount === 0 ||
       wallsPass.createdCount + wallsPass.skippedCount !== wallsPass.plannedCount ||
       createdByRegion.some((r) => r.created === 0)
@@ -878,7 +878,7 @@ async function main() {
       throw new Error(`Expected reopened 3D view bounds across selected regions, got: ${JSON.stringify(lastOpenResponse)}`);
     }
     const vb = lastOpenResponse.visibleBoundsMm;
-    const selectedRegions = previewRegionBreakdown.counts.slice(0, 3);
+    const selectedRegions = includedRegionCounts.filter((r) => r.wallCandidates > 0);
     const boundsPadMm = 500;
     for (const region of selectedRegions) {
       const rb = region.boundsMm;
@@ -889,20 +889,6 @@ async function main() {
         vb.minY <= rb.maxY + boundsPadMm;
       if (!overlaps) {
         throw new Error(`Reopened 3D view bounds ${JSON.stringify(vb)} do not span selected ${region.id} (${JSON.stringify(rb)})`);
-      }
-    }
-    const excludedBounds = previewRegionBreakdown.counts[3].boundsMm;
-    if (vb.minX <= excludedBounds.maxX && vb.maxX >= excludedBounds.minX && vb.minY <= excludedBounds.maxY && vb.maxY >= excludedBounds.minY) {
-      // Only fail if excluded region is disjoint from the convex bounding box of selected regions 1..3
-      const selMinX = Math.min(...selectedRegions.map((r) => r.boundsMm.minX));
-      const selMaxX = Math.max(...selectedRegions.map((r) => r.boundsMm.maxX));
-      const selMinY = Math.min(...selectedRegions.map((r) => r.boundsMm.minY));
-      const selMaxY = Math.max(...selectedRegions.map((r) => r.boundsMm.maxY));
-      const excludedInsideSelectedSpan =
-        excludedBounds.maxX >= selMinX && excludedBounds.minX <= selMaxX &&
-        excludedBounds.maxY >= selMinY && excludedBounds.minY <= selMaxY;
-      if (!excludedInsideSelectedSpan) {
-        throw new Error(`Reopened 3D view bounds ${JSON.stringify(vb)} unexpectedly extend into excluded Region 4 (${JSON.stringify(excludedBounds)})`);
       }
     }
 

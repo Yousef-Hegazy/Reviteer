@@ -26,7 +26,7 @@ function toGeometryRequest(input: GeometryWorkerInput): GeometryRequest {
       slabs: parsed.semanticModel.floorSlabs,
     };
   }
-  return input;
+  return input as GeometryRequest;
 }
 
 self.onmessage = (event: MessageEvent<GeometryWorkerInput>) => {

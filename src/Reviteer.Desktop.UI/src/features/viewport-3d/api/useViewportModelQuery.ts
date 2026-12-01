@@ -108,6 +108,7 @@ export async function loadViewportModel(
           layers: layers.map((name) => ({ name, colorIndex: 7, isVisible: true })),
           entities: [],
           blocks: [],
+          textLabels: [],
         },
         semanticModel: {
           levels: first.levelName
