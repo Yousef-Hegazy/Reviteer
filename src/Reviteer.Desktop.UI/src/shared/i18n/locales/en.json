@@ -16,6 +16,9 @@
     "mode2d": "2D Plan",
     "mode3d": "3D Orbit"
   },
+  "common": {
+    "close": "Close"
+  },
   "nav": {
     "workspace": "Workspace",
     "standards": "Standards",

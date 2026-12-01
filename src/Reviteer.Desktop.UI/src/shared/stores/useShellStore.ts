@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { applyTheme, type ThemeMode } from '@/shared/theme/applyTheme';
 
 export type LocaleCode = 'en' | 'ar';
+export type TextDirection = 'ltr' | 'rtl';
 export type CameraMode = '2d' | '3d';
 export type ShellView = 'workspace' | 'standards' | 'reports' | 'settings';
 
@@ -21,10 +22,19 @@ export interface ShellState {
   setHighContrastGrid: (enabled: boolean) => void;
 }
 
+export function normalizeLocale(locale: unknown): LocaleCode {
+  return locale === 'ar' ? 'ar' : 'en';
+}
+
+export function getLocaleDirection(locale: LocaleCode): TextDirection {
+  return normalizeLocale(locale) === 'ar' ? 'rtl' : 'ltr';
+}
+
 export function applyLocaleToDocument(locale: LocaleCode): void {
+  const normalized = normalizeLocale(locale);
   if (typeof document !== 'undefined') {
-    document.documentElement.lang = locale;
-    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.lang = normalized;
+    document.documentElement.dir = getLocaleDirection(normalized);
   }
 }
 
@@ -48,8 +58,9 @@ export const useShellStore = create<ShellState>()(
         set({ theme });
       },
       setLocale: (locale) => {
-        applyLocaleToDocument(locale);
-        set({ locale });
+        const normalized = normalizeLocale(locale);
+        applyLocaleToDocument(normalized);
+        set({ locale: normalized });
       },
       setCameraMode: (cameraMode) => {
         set({ cameraMode });
@@ -74,10 +85,18 @@ export const useShellStore = create<ShellState>()(
         arabicCadNormalization: state.arabicCadNormalization,
         highContrastGrid: state.highContrastGrid,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<ShellState>;
+        return {
+          ...currentState,
+          ...persisted,
+          locale: normalizeLocale(persisted.locale ?? currentState.locale),
+        };
+      },
       onRehydrateStorage: () => (state) => {
         if (state) {
           applyTheme(state.theme);
-          applyLocaleToDocument(state.locale);
+          applyLocaleToDocument(normalizeLocale(state.locale));
           applyHighContrastGridToDocument(state.highContrastGrid);
         }
       },

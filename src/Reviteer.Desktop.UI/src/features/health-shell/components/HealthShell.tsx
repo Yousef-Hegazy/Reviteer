@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
 import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
 import { type LocaleCode, type ShellView, useShellStore } from '@/shared/stores/useShellStore';
+import { resolveEffectiveTheme } from '@/shared/theme/applyTheme';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
@@ -12,7 +13,7 @@ const NAV_VIEWS: readonly ShellView[] = ['workspace', 'standards', 'reports', 's
 const LOCALES: readonly LocaleCode[] = ['en', 'ar'];
 
 export function HealthShell() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const theme = useShellStore((s) => s.theme);
   const locale = useShellStore((s) => s.locale);
   const activeView = useShellStore((s) => s.activeView);
@@ -23,11 +24,7 @@ export function HealthShell() {
   const { data, isFetching, isError, refetch } = usePingQuery();
   const revit = useRevitStatus();
 
-  const isDark =
-    theme === 'dark' ||
-    (theme === 'system' &&
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const isDark = resolveEffectiveTheme(theme) === 'dark';
 
   const isConnected = !isError && data?.status === 'ok';
 
@@ -38,7 +35,6 @@ export function HealthShell() {
   const handleLocaleChange = (nextLocale: LocaleCode) => {
     if (nextLocale === locale) return;
     setLocale(nextLocale);
-    void i18n.changeLanguage(nextLocale);
   };
 
   return (

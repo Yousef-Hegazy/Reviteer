@@ -249,6 +249,7 @@ describe('PreflightExceptions', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog.className).toContain('left-0');
     expect(dialog.className).toContain('text-start');
+    expect(screen.getByRole('button', { name: 'إغلاق' })).toBeInTheDocument();
     const searchInput = screen.getByPlaceholderText('بحث بالطبقة أو العنصر...');
     expect(searchInput.className).toContain('ps-8');
 

@@ -6,7 +6,7 @@ import { HealthShell } from '@/features/health-shell/components/HealthShell';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { SettingsView } from '@/features/settings/components/SettingsView';
 import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
-import { useShellStore } from '@/shared/stores/useShellStore';
+import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
 import { cn } from '@/shared/ui/cn';
@@ -52,7 +52,7 @@ export function App() {
   const locale = useShellStore((s) => s.locale);
   const theme = useShellStore((s) => s.theme);
   const activeView = useShellStore((s) => s.activeView);
-  const dir = locale === 'ar' ? 'rtl' : 'ltr';
+  const dir = getLocaleDirection(locale);
 
   return (
     <DirectionProvider dir={dir}>

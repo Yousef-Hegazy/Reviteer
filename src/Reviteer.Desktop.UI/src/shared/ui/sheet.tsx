@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { cn } from "@/shared/ui/cn"
+import { OverlayFocusTracker, useOverlayContent } from "@/shared/ui/useOverlayContent"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
@@ -48,16 +49,25 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  dir,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const { resolvedDir, closeLabel, previousFocusRef, handleCloseAutoFocus } = useOverlayContent({
+    dir,
+    onCloseAutoFocus,
+  })
+
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        dir={resolvedDir}
+        onCloseAutoFocus={handleCloseAutoFocus}
         className={cn(
           "fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500",
           side === "right" &&
@@ -73,10 +83,14 @@ function SheetContent({
         {...props}
       >
         {children}
+        <OverlayFocusTracker previousFocusRef={previousFocusRef} />
         {showCloseButton && (
-          <SheetPrimitive.Close className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
-            <XIcon className="size-4" />
-            <span className="sr-only">Close</span>
+          <SheetPrimitive.Close
+            data-slot="sheet-close"
+            className="absolute top-4 end-4 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary"
+          >
+            <XIcon className="size-4" aria-hidden="true" />
+            <span className="sr-only">{closeLabel}</span>
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Content>
@@ -88,7 +102,7 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex flex-col gap-1.5 p-4", className)}
+      className={cn("flex flex-col gap-1.5 p-4 pe-12 text-start", className)}
       {...props}
     />
   )
@@ -111,7 +125,7 @@ function SheetTitle({
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
-      className={cn("font-semibold text-foreground", className)}
+      className={cn("font-semibold text-foreground break-words", className)}
       {...props}
     />
   )
@@ -124,7 +138,7 @@ function SheetDescription({
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-sm text-muted-foreground break-words", className)}
       {...props}
     />
   )

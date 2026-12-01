@@ -43,7 +43,7 @@ const THEME_OPTIONS: readonly {
 const READINESS_SLICES = ['shell', 'import', 'viewport', 'exceptions'] as const;
 
 export function SettingsView() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const locale = useShellStore((s) => s.locale);
   const theme = useShellStore((s) => s.theme);
   const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
@@ -56,7 +56,6 @@ export function SettingsView() {
   const handleLocaleChange = (nextLocale: string) => {
     if (nextLocale !== 'en' && nextLocale !== 'ar') return;
     setLocale(nextLocale as LocaleCode);
-    void i18n.changeLanguage(nextLocale);
   };
 
   const handleExportConfig = () => {
