@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-12-01 11:34:05 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 8 | Done: 32/47
+Updated UTC: 2026-12-01 12:58:19 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 7 | Done: 36/48
 
-## No milestone — Epic None (4/5 Done)
+## No milestone — Epic None (4/6 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ Updated UTC: 2026-12-01 11:34:05 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#62](https://github.com/Yousef-Hegazy/Reviteer/issues/62) | Add legacy xarb.shx Arabic SHX cipher transliteration during CAD text normalization | DONE | — · Med |  | Unknown |  |
 | [#63](https://github.com/Yousef-Hegazy/Reviteer/issues/63) | Fix CAD coordination intake: roles, units, known-distance check, trusted XREFs, namespaces, and Revit shared coordinates | DONE | Gemini · High | FR-01, FR-04, NFR-01, NFR-07, SEC-03 | Unknown |  |
 | [#64](https://github.com/Yousef-Hegazy/Reviteer/issues/64) | Verify live Revit 2027 shared coordinates and control-point round-trip after RevitBridge reload | BLOCKED (missing Depends on) | — · Med |  | Unknown |  |
+| [#69](https://github.com/Yousef-Hegazy/Reviteer/issues/69) | Coordination Handoff: RVT Linking at Validated Coordinates & Revised DWG Diff/Preservation | BLOCKED (#38, #64) | — · Med | FR-16, NFR-04, NFR-07 | Unknown |  |
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -64,14 +65,14 @@ Updated UTC: 2026-12-01 11:34:05 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#67](https://github.com/Yousef-Hegazy/Reviteer/issues/67) | Wire supported slabs, shafts, and roofs through preview and Revit creation with explicit review for missing evidence | BLOCKED (missing Depends on) | — · Med | FR-06, FR-07, FR-13, NFR-07 | Unknown |  |
 | [#68](https://github.com/Yousef-Hegazy/Reviteer/issues/68) | S3-06b: Desktop Host Standards Profile Save, PDF Importer & Presets IPC Wiring | READY | — · Med | FR-08, FR-10, NFR-01, SEC-03 | Unknown | Reviteer.Desktop/Features/StandardsIpc/ |
 
-## Sprint 4: Automated Documentation & Sheet Packaging — Epic [#6](https://github.com/Yousef-Hegazy/Reviteer/issues/6) (0/5 Done)
+## Sprint 4: Automated Documentation & Sheet Packaging — Epic [#6](https://github.com/Yousef-Hegazy/Reviteer/issues/6) (4/5 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
-| [#34](https://github.com/Yousef-Hegazy/Reviteer/issues/34) | S4-01 / Automated Floor Plans, Roof Plan, 4 Elevations, Cross Sections & View Templates | READY | Codex · Med | FR-15, NFR-04 | #37 | Reviteer.RevitBridge/Features/ViewGeneration/ |
-| [#35](https://github.com/Yousef-Hegazy/Reviteer/issues/35) | S4-02 / Automated Door, Window, Room & Wall Schedules Generation | READY | Codex · Med | FR-15, NFR-04 | #37 | Reviteer.RevitBridge/Features/ScheduleGeneration/ |
-| [#36](https://github.com/Yousef-Hegazy/Reviteer/issues/36) | S4-03 / Deterministic Chained Dimensioning & Collision-Avoiding Tag Placement Engine | BLOCKED (#34) | Codex · Med | FR-15, NFR-04, NFR-07 | None | Reviteer.RevitBridge/Features/DimensionAndTag/ |
-| [#37](https://github.com/Yousef-Hegazy/Reviteer/issues/37) | S4-04 / Automated A1/A3 Titleblock Sheet Viewport Packing | BLOCKED (#34, #35) | Codex · Med | FR-15, NFR-04 | #34, #35 | Reviteer.RevitBridge/Features/SheetPacking/ |
+| [#34](https://github.com/Yousef-Hegazy/Reviteer/issues/34) | S4-01 / Automated Floor Plans, Roof Plan, 4 Elevations, Cross Sections & View Templates | DONE | Codex · Med | FR-15, NFR-04 | #37 | Reviteer.RevitBridge/Features/ViewGeneration/ |
+| [#35](https://github.com/Yousef-Hegazy/Reviteer/issues/35) | S4-02 / Automated Door, Window, Room & Wall Schedules Generation | DONE | Codex · Med | FR-15, NFR-04 | #37 | Reviteer.RevitBridge/Features/ScheduleGeneration/ |
+| [#36](https://github.com/Yousef-Hegazy/Reviteer/issues/36) | S4-03 / Deterministic Chained Dimensioning & Collision-Avoiding Tag Placement Engine | DONE | Codex · Med | FR-15, NFR-04, NFR-07 | None | Reviteer.RevitBridge/Features/DimensionAndTag/ |
+| [#37](https://github.com/Yousef-Hegazy/Reviteer/issues/37) | S4-04 / Automated A1/A3 Titleblock Sheet Viewport Packing | DONE | Codex · Med | FR-15, NFR-04 | #34, #35 | Reviteer.RevitBridge/Features/SheetPacking/ |
 | [#38](https://github.com/Yousef-Hegazy/Reviteer/issues/38) | S4-05 / Interactive Round-Trip QA & Compliance Report Viewer + PDF/HTML/JSON Export Slice | NEEDS FIGMA | Gemini · Med | FR-16, NFR-01, NFR-09 | None | UI/features/qa-reports/ |
 
 ## Sprint 5: Commercial Packaging, Security Audit & KSA Beta — Epic [#7](https://github.com/Yousef-Hegazy/Reviteer/issues/7) (0/4 Done)
@@ -81,7 +82,7 @@ Updated UTC: 2026-12-01 11:34:05 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#39](https://github.com/Yousef-Hegazy/Reviteer/issues/39) | S5-01 / Revit Process Watchdog, Heartbeat Crash Recovery & Anonymized Diagnostic Zip Exporter | READY | Codex · Med | NFR-07, SEC-02 | None | Reviteer.Desktop/Features/ProcessWatchdog/ |
 | [#40](https://github.com/Yousef-Hegazy/Reviteer/issues/40) | S5-02 / Zero-Admin Per-User Installer (Inno Setup) with Revit 2025-2027 .NET 8/.NET 10 Auto-Detection | READY | Codex · Med | NFR-04, NFR-05, NFR-06 | None | installer/ |
 | [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | BLOCKED (#39) | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
-| [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | BLOCKED (#37, #38, #40, #41) | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
+| [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | BLOCKED (#38, #40, #41) | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
 
 Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`
 Playbook Prompts: See AGENT_PLAYBOOK.md
