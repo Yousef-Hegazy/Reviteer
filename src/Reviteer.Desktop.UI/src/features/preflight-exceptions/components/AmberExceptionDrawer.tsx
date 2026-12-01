@@ -66,12 +66,15 @@ export function AmberExceptionDrawer() {
   const setReasonFilter = usePreflightStore((s) => s.setReasonFilter);
   const searchQuery = usePreflightStore((s) => s.searchQuery);
   const setSearchQuery = usePreflightStore((s) => s.setSearchQuery);
+  const pendingScopeChanges = usePreflightStore((s) => s.pendingScopeChanges);
+  const scopeSyncError = usePreflightStore((s) => s.scopeSyncError);
 
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const importError = useProjectImportStore((s) => s.error);
 
   const selectedId = useViewportStore((s) => s.selected);
+  const focusedRegionId = useViewportStore((s) => s.focusedRegionId);
   const selectViewportElement = useViewportStore((s) => s.select);
 
   const { request, importRevision, validationRevision, hasFiles, needsValidation } = usePreflightValidationState();
@@ -209,16 +212,43 @@ export function AmberExceptionDrawer() {
   };
 
   const buildableCount = data?.buildSummary ? data.buildSummary.buildableGeometryCount : (data?.readyCount ?? 0);
+  const regions = data?.regions ?? [];
+  const includedCount =
+    regions.length > 1
+      ? regions.reduce((sum, region) => sum + (region.activeCount ?? region.elementCount), 0)
+      : buildableCount;
+  const totalScopeCount =
+    regions.length > 1
+      ? regions.reduce((sum, region) => sum + region.elementCount, 0)
+      : null;
   const unknownLayers = useMemo(
     () => data?.unknownLayers ?? deriveUnknownLayers(items),
     [data?.unknownLayers, items],
   );
-  const canBuildModel = Boolean(data && buildableCount > 0 && data.redCount === 0 && !isDiagnosticsError && !needsValidation);
+  const hasPendingScopeChange =
+    pendingScopeChanges > 0 ||
+    excludeElementsMutation.isPending ||
+    restoreElementsMutation.isPending ||
+    ignoreMutation.isPending ||
+    resetMutation.isPending;
+  const isScopeBlocked = hasPendingScopeChange || Boolean(scopeSyncError);
+  const canBuildModel = Boolean(
+    data &&
+      buildableCount > 0 &&
+      data.redCount === 0 &&
+      !isDiagnosticsError &&
+      !needsValidation &&
+      !isScopeBlocked,
+  );
   const isBuildSubmitting =
     isStartingJob || startMutation.isPending || jobStatus === 'running' || jobStatus === 'validating';
-  const activeBlockedReason = canBuildModel
-    ? null
-    : blockedReason ?? (importError === 'NO_MAPPED_ELEMENTS' ? t('revit.noMapped') : null);
+  const activeBlockedReason =
+    scopeSyncError ??
+    (hasPendingScopeChange
+      ? t('preflight.scopeSyncPending')
+      : canBuildModel
+        ? null
+        : blockedReason ?? (importError === 'NO_MAPPED_ELEMENTS' ? t('revit.noMapped') : null));
   const isGenuinelyClean = Boolean(
     data &&
       buildableCount > 0 &&
@@ -231,6 +261,14 @@ export function AmberExceptionDrawer() {
 
   const handleAcceptAndBuild = () => {
     if (isBuildSubmitting) {
+      return;
+    }
+    if (hasPendingScopeChange) {
+      setBlockedReason(t('preflight.scopeSyncPending'));
+      return;
+    }
+    if (scopeSyncError) {
+      setBlockedReason(scopeSyncError);
       return;
     }
     if (!request) {
@@ -399,8 +437,9 @@ export function AmberExceptionDrawer() {
           excludedSummary={data?.excludedSummary}
           unknownLayers={unknownLayers}
           selectedRegionId={data?.selectedRegionId}
+          focusedRegionId={focusedRegionId}
           groups={groups}
-          regions={data?.regions ?? []}
+          regions={regions}
           expanded={expanded}
           page={page}
           onRetryDiagnostics={() => void diagnosticsQuery.refetch()}
@@ -418,15 +457,21 @@ export function AmberExceptionDrawer() {
             useViewportStore.getState().focusLayer(layer);
           }}
           onIgnoreLayer={(layer) => ignoreMutation.mutate([layer])}
+          onFocusRegion={(region) => {
+            useViewportStore.getState().focusRegion(focusedRegionId === region.id ? null : region);
+          }}
           onKeepOnlyRegion={(region) => {
             const keep = new Set(region.elementIds);
-            const toExclude = items.filter((item) => !keep.has(item.elementId));
-            excludeElementsMutation.mutate(toExclude);
+            const otherRegionIds = regions
+              .filter((r) => r.id !== region.id)
+              .flatMap((r) => r.elementIds);
+            const otherItemIds = items
+              .filter((item) => !keep.has(item.elementId))
+              .map((item) => item.elementId);
+            excludeElementsMutation.mutate(Array.from(new Set([...otherRegionIds, ...otherItemIds])));
           }}
           onExcludeRegion={(region) => {
-            const drop = new Set(region.elementIds);
-            const toExclude = items.filter((item) => drop.has(item.elementId));
-            excludeElementsMutation.mutate(toExclude);
+            excludeElementsMutation.mutate(region.elementIds);
           }}
           onRestoreRegion={(region) => restoreElementsMutation.mutate(region.elementIds)}
           onSelectElement={selectViewportElement}
@@ -467,7 +512,7 @@ export function AmberExceptionDrawer() {
               </AlertDescription>
             </Alert>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
@@ -478,6 +523,17 @@ export function AmberExceptionDrawer() {
             >
               {t('preflight.resetOverrides')}
             </Button>
+            {!isLoadingDiagnostics && !isDiagnosticsError && !needsValidation && (
+              <Badge
+                variant="secondary"
+                data-testid="build-included-count"
+                className="shrink-0 font-mono text-[11px] tabular-nums"
+              >
+                {totalScopeCount !== null
+                  ? t('preflight.includedOfTotal', { included: includedCount, total: totalScopeCount })
+                  : t('preflight.includedCount', { count: includedCount })}
+              </Badge>
+            )}
             <Button
               type="button"
               size="sm"
@@ -486,9 +542,7 @@ export function AmberExceptionDrawer() {
                 isBuildSubmitting ||
                 isLoadingDiagnostics ||
                 isRefreshingDiagnostics ||
-                resetMutation.isPending ||
-                ignoreMutation.isPending ||
-                excludeElementsMutation.isPending ||
+                isScopeBlocked ||
                 acceptSuggestionsMutation.isPending
               }
               onClick={handleAcceptAndBuild}

@@ -101,10 +101,12 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
   const grid = useViewportStore(s => s.grid);
   const xref = useViewportStore(s => s.xref);
   const fitVersion = useViewportStore(s => s.fitVersion);
+  const focusBounds = useViewportStore(s => s.focusBounds);
+  const focusVersion = useViewportStore(s => s.focusVersion);
   const zoom = useViewportStore(s => s.zoom);
   const {camera, invalidate, size} = useThree();
   const controls = useRef<React.ComponentRef<typeof OrbitControls>>(null);
-  const b = data.bounds;
+  const b = focusBounds ?? data.bounds;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const extent = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 1000);
   useEffect(() => {
@@ -118,7 +120,7 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
     controls.current?.target.set(cx, 0, cz);
     controls.current?.update();
     invalidate();
-  }, [camera, cx, cz, extent, fitVersion, invalidate, mode, size.width, size.height, zoom]);
+  }, [camera, cx, cz, extent, fitVersion, focusVersion, invalidate, mode, size.width, size.height, zoom]);
   useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, focusedLayer, ambiguousLayers, highlights, invalidate]);
   const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const isAmbiguous = (layer: string) => ambiguousLayers.some(a => a.toLowerCase() === layer.toLowerCase());

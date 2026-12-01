@@ -1,9 +1,14 @@
 import { create } from 'zustand';
 
 export type Highlight = 'green' | 'amber' | 'red';
+export interface ViewportBounds { minX: number; maxX: number; minZ: number; maxZ: number }
 interface ViewportState {
   hiddenLayers: string[]; grid: boolean; xref: boolean; selected: string | null; hovered: string | null;
   focusedLayer: string | null; focusLayer: (layer: string | null) => void;
+  focusedRegionId: string | null;
+  focusBounds: ViewportBounds | null;
+  focusVersion: number;
+  focusRegion: (region: { id: string; boundsMm: { minX: number; maxX: number; minY: number; maxY: number } } | null) => void;
   ambiguousLayers: string[]; setAmbiguousLayers: (layers: string[]) => void;
   highlights: Record<string, Highlight>; fitVersion: number; zoom: number; coords: {x: number; y: number; z: number};
   toggleLayer: (layer: string) => void; toggleGrid: () => void; toggleXref: () => void;
@@ -16,8 +21,22 @@ interface ViewportState {
 }
 
 export const useViewportStore = create<ViewportState>(set => ({
-  hiddenLayers: [], grid: true, xref: true, selected: null, hovered: null, focusedLayer: null, ambiguousLayers: [],
+  hiddenLayers: [], grid: true, xref: true, selected: null, hovered: null, focusedLayer: null,
+  focusedRegionId: null, focusBounds: null, focusVersion: 0, ambiguousLayers: [],
   focusLayer: focusedLayer => set({focusedLayer}),
+  focusRegion: region => set(s => region
+    ? {
+        focusedRegionId: region.id,
+        focusBounds: {
+          minX: region.boundsMm.minX,
+          maxX: region.boundsMm.maxX,
+          minZ: region.boundsMm.minY,
+          maxZ: region.boundsMm.maxY,
+        },
+        focusVersion: s.focusVersion + 1,
+        zoom: 100,
+      }
+    : { focusedRegionId: null, focusBounds: null, focusVersion: s.focusVersion + 1, zoom: 100 }),
   setAmbiguousLayers: ambiguousLayers => set({ambiguousLayers}),
   highlights: {}, fitVersion: 0, zoom: 100, coords: {x: 0, y: 0, z: 0},
   toggleLayer: layer => set(s => ({hiddenLayers: s.hiddenLayers.includes(layer) ? s.hiddenLayers.filter(x => x !== layer) : [...s.hiddenLayers, layer]})),
@@ -28,8 +47,11 @@ export const useViewportStore = create<ViewportState>(set => ({
   setHighlight: (id, value) => set(s => ({highlights: {...s.highlights, [id]: value}})),
   setHighlights: values => set(s => ({highlights: {...s.highlights, ...values}})),
   replaceHighlights: values => set({highlights: values}),
-  clearPreviewState: () => set({ hiddenLayers: [], selected: null, hovered: null, focusedLayer: null, ambiguousLayers: [], highlights: {} }),
-  fit: () => set(s => ({fitVersion: s.fitVersion + 1, zoom: 100})),
+  clearPreviewState: () => set({
+    hiddenLayers: [], selected: null, hovered: null, focusedLayer: null,
+    focusedRegionId: null, focusBounds: null, ambiguousLayers: [], highlights: {},
+  }),
+  fit: () => set(s => ({fitVersion: s.fitVersion + 1, focusedRegionId: null, focusBounds: null, zoom: 100})),
   setZoom: zoom => set({zoom: Math.max(25, Math.min(400, zoom))}),
   setCoords: (x, y, z) => set({coords: {x, y, z}}),
 }));

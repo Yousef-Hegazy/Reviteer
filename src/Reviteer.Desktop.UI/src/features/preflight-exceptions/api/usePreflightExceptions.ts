@@ -153,62 +153,67 @@ function buildSuggestedOverride(item: PreflightExceptionItem): Tier1OverrideInpu
 export function useExcludeElementsMutation() {
   const client = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
-    mutationFn: async (itemsToExclude: readonly PreflightExceptionItem[]) => {
-      const uniqueByElement = new Map<string, PreflightExceptionItem>();
-      for (const item of itemsToExclude) {
-        if (!uniqueByElement.has(item.elementId)) {
-          uniqueByElement.set(item.elementId, item);
-        }
-      }
-      const uniqueItems = Array.from(uniqueByElement.values());
-      const overrides: Tier1OverrideInput[] = uniqueItems.map((item) => ({
-        elementId: item.elementId,
-        cadLayer: item.cadLayer,
-        applyToLayer: false,
-        category: 'Ignore',
-        family: 'Ignore',
-        levelName: item.levelName,
-        heightMm: item.defaultHeightMm,
-        sillMm: item.defaultSillMm,
-      }));
+    onMutate: () => {
+      usePreflightStore.getState().beginScopeChange();
+      return { revision: captureValidationRevision() };
+    },
+    mutationFn: async (input: readonly string[] | readonly PreflightExceptionItem[]) => {
+      const rawIds = input.map((entry) => (typeof entry === 'string' ? entry : entry.elementId));
+      const uniqueIds = Array.from(new Set(rawIds.filter(Boolean)));
       let syncedWithHost = false;
-      if (overrides.length > 0) {
+      if (uniqueIds.length > 0) {
         try {
-          await photinoBridge.invoke('preflight.applyOverrides', overrides, 120_000);
+          await photinoBridge.invoke('preflight.excludeElements', uniqueIds, 120_000);
           syncedWithHost = true;
         } catch (error) {
           if (!isBrowserFallbackError(error)) throw error;
         }
       }
-      return { excludedIds: new Set(uniqueItems.map((x) => x.elementId)), overrides, syncedWithHost };
+      return { excludedIds: new Set(uniqueIds), syncedWithHost };
     },
-    onSuccess: async ({ excludedIds, overrides, syncedWithHost }, _vars, context) => {
-      if (overrides.length === 0 || !isSameValidationRevision(context?.revision)) return;
-      client.setQueriesData<PreflightDiagnosticsSnapshot>(
-        { queryKey: PREFLIGHT_QUERY_KEY },
-        (prev) => {
-          if (!prev) return prev;
-          const items = prev.items.filter((item) => !excludedIds.has(item.elementId));
-          const regionState = updateRegionStatuses(prev.regions, excludedIds);
-          const readyCount = prev.buildSummary ? prev.buildSummary.totalElements : prev.readyCount;
-          return {
-            ...prev,
-            readyCount,
-            amberCount: items.filter((i) => i.severity === 'amber' && i.suggestedCategory !== 'Ignore').length,
-            excludedSummary: {
-              elementCount: (prev.excludedSummary?.elementCount ?? 0) + excludedIds.size,
-              layers: prev.excludedSummary?.layers ?? [],
-              regionCount: regionState.excludedRegionCount,
-            },
-            unknownLayers: deriveUnknownLayers(items),
-            selectedRegionId: regionState.selectedRegionId,
-            items,
-            regions: regionState.regions,
-          };
-        },
-      );
-      await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+    onSuccess: async ({ excludedIds, syncedWithHost }, _vars, context) => {
+      if (!isSameValidationRevision(context?.revision)) {
+        usePreflightStore.getState().acknowledgeScopeChange();
+        return;
+      }
+      if (excludedIds.size > 0) {
+        const stashed: PreflightExceptionItem[] = [];
+        client.setQueriesData<PreflightDiagnosticsSnapshot>(
+          { queryKey: PREFLIGHT_QUERY_KEY },
+          (prev) => {
+            if (!prev) return prev;
+            const removed = prev.items.filter((item) => excludedIds.has(item.elementId));
+            stashed.push(...removed);
+            const items = prev.items.filter((item) => !excludedIds.has(item.elementId));
+            const regionState = updateRegionStatuses(prev.regions, excludedIds);
+            const readyCount = prev.buildSummary ? prev.buildSummary.totalElements : prev.readyCount;
+            return {
+              ...prev,
+              readyCount,
+              amberCount: items.filter((i) => i.severity === 'amber' && i.suggestedCategory !== 'Ignore').length,
+              excludedSummary: {
+                elementCount: (prev.excludedSummary?.elementCount ?? 0) + removed.length,
+                layers: prev.excludedSummary?.layers ?? [],
+                regionCount: regionState.excludedRegionCount,
+              },
+              unknownLayers: deriveUnknownLayers(items),
+              selectedRegionId: regionState.selectedRegionId,
+              items,
+              regions: regionState.regions,
+            };
+          },
+        );
+        if (stashed.length > 0) {
+          usePreflightStore.getState().stashExcludedItems(stashed);
+        }
+        await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+      }
+      usePreflightStore.getState().acknowledgeScopeChange();
+    },
+    onError: (error) => {
+      usePreflightStore
+        .getState()
+        .failScopeChange(error instanceof Error ? error.message : 'Failed to update export scope.');
     },
   });
 }
@@ -216,7 +221,10 @@ export function useExcludeElementsMutation() {
 export function useRestoreElementsMutation() {
   const client = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
+    onMutate: () => {
+      usePreflightStore.getState().beginScopeChange();
+      return { revision: captureValidationRevision() };
+    },
     mutationFn: async (elementIds: readonly string[]) => {
       const uniqueIds = Array.from(new Set(elementIds.filter(Boolean)));
       let syncedWithHost = false;
@@ -231,25 +239,65 @@ export function useRestoreElementsMutation() {
       return { restoredIds: new Set(uniqueIds), syncedWithHost };
     },
     onSuccess: async ({ restoredIds, syncedWithHost }, _vars, context) => {
-      if (restoredIds.size === 0 || !isSameValidationRevision(context?.revision)) return;
-      client.setQueriesData<PreflightDiagnosticsSnapshot>(
-        { queryKey: PREFLIGHT_QUERY_KEY },
-        (prev) => {
-          if (!prev) return prev;
-          const regionState = updateRegionStatuses(prev.regions, new Set(), restoredIds);
+      if (!isSameValidationRevision(context?.revision)) {
+        usePreflightStore.getState().acknowledgeScopeChange();
+        return;
+      }
+      if (restoredIds.size > 0) {
+        const preflightStore = usePreflightStore.getState();
+        const recovered = preflightStore.popRestoredItems(restoredIds);
+        const overrides = preflightStore.overridesByElementId;
+        const recoveredWithMappings = recovered.map((item) => {
+          const manual = overrides[item.elementId];
+          if (!manual || manual.category === 'Ignore') return item;
           return {
-            ...prev,
-            selectedRegionId: regionState.selectedRegionId,
-            regions: regionState.regions,
-            excludedSummary: {
-              elementCount: Math.max(0, (prev.excludedSummary?.elementCount ?? 0) - restoredIds.size),
-              layers: prev.excludedSummary?.layers ?? [],
-              regionCount: regionState.excludedRegionCount,
-            },
+            ...item,
+            severity: 'green' as const,
+            reasonCode: 'READY' as const,
+            suggestedCategory: manual.category,
+            suggestedFamily: manual.family,
+            levelName: manual.levelName,
+            defaultHeightMm: manual.heightMm,
+            defaultSillMm: manual.sillMm,
+            resolved: true,
           };
-        },
-      );
-      await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+        });
+
+        client.setQueriesData<PreflightDiagnosticsSnapshot>(
+          { queryKey: PREFLIGHT_QUERY_KEY },
+          (prev) => {
+            if (!prev) return prev;
+            const regionState = updateRegionStatuses(prev.regions, new Set(), restoredIds);
+            const existingIds = new Set(prev.items.map((item) => item.elementId));
+            const mergedItems = [
+              ...prev.items,
+              ...recoveredWithMappings.filter((item) => !existingIds.has(item.elementId)),
+            ];
+            return {
+              ...prev,
+              amberCount: mergedItems.filter(
+                (i) => i.severity === 'amber' && i.suggestedCategory !== 'Ignore',
+              ).length,
+              unknownLayers: deriveUnknownLayers(mergedItems),
+              selectedRegionId: regionState.selectedRegionId,
+              items: mergedItems,
+              regions: regionState.regions,
+              excludedSummary: {
+                elementCount: Math.max(0, (prev.excludedSummary?.elementCount ?? 0) - restoredIds.size),
+                layers: prev.excludedSummary?.layers ?? [],
+                regionCount: regionState.excludedRegionCount,
+              },
+            };
+          },
+        );
+        await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+      }
+      usePreflightStore.getState().acknowledgeScopeChange();
+    },
+    onError: (error) => {
+      usePreflightStore
+        .getState()
+        .failScopeChange(error instanceof Error ? error.message : 'Failed to restore region elements.');
     },
   });
 }
@@ -257,7 +305,10 @@ export function useRestoreElementsMutation() {
 export function useIgnoreLayersMutation() {
   const client = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
+    onMutate: () => {
+      usePreflightStore.getState().beginScopeChange();
+      return { revision: captureValidationRevision() };
+    },
     mutationFn: async (layers: string[]) => {
       let syncedWithHost = false;
       try {
@@ -269,7 +320,10 @@ export function useIgnoreLayersMutation() {
       return { layers, syncedWithHost };
     },
     onSuccess: async ({ layers, syncedWithHost }, _vars, context) => {
-      if (!isSameValidationRevision(context?.revision)) return;
+      if (!isSameValidationRevision(context?.revision)) {
+        usePreflightStore.getState().acknowledgeScopeChange();
+        return;
+      }
       const ignored = new Set(layers.map((x) => x.toLowerCase()));
       client.setQueriesData<PreflightDiagnosticsSnapshot>(
         { queryKey: PREFLIGHT_QUERY_KEY },
@@ -294,6 +348,12 @@ export function useIgnoreLayersMutation() {
         },
       );
       await revalidateAfterOverride(client, syncedWithHost, layers, context?.revision);
+      usePreflightStore.getState().acknowledgeScopeChange();
+    },
+    onError: (error) => {
+      usePreflightStore
+        .getState()
+        .failScopeChange(error instanceof Error ? error.message : 'Failed to ignore layers.');
     },
   });
 }
@@ -579,7 +639,10 @@ export function useDuplicateWallTypeMutation() {
 export function useResetOverridesMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
+    onMutate: () => {
+      usePreflightStore.getState().beginScopeChange();
+      return { revision: captureValidationRevision() };
+    },
     mutationFn: async () => {
       let syncedWithHost = false;
       try {
@@ -591,7 +654,10 @@ export function useResetOverridesMutation() {
       return { syncedWithHost };
     },
     onSuccess: async ({ syncedWithHost }, _vars, context) => {
-      if (!isSameValidationRevision(context?.revision)) return;
+      if (!isSameValidationRevision(context?.revision)) {
+        usePreflightStore.getState().acknowledgeScopeChange();
+        return;
+      }
       usePreflightStore.getState().resetAll();
       if (!syncedWithHost) {
         const fresh = buildFallbackPreflightSnapshot();
@@ -601,7 +667,14 @@ export function useResetOverridesMutation() {
           .replaceHighlights(Object.fromEntries(fresh.items.map((item) => [item.elementId, item.severity])));
         return;
       }
+      usePreflightStore.getState().beginScopeChange();
       await revalidateAfterOverride(queryClient, true, undefined, context?.revision);
+      usePreflightStore.getState().acknowledgeScopeChange();
+    },
+    onError: (error) => {
+      usePreflightStore
+        .getState()
+        .failScopeChange(error instanceof Error ? error.message : 'Failed to reset overrides.');
     },
   });
 }

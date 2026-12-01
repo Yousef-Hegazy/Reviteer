@@ -327,4 +327,171 @@ describe('PreflightExceptions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(screen.queryByText(/Selected plan: Region 1/i)).not.toBeInTheDocument());
   });
+
+  it('supports 4-region isolate/restore scope, separates focus from inclusion, preserves manual mappings, and blocks build until host ack', async () => {
+    let resolveRestore: ((value: boolean) => void) | undefined;
+    let restoreCalls = 0;
+    const startSpy = vi.fn(() => ({ id: 'job-multi-region' }));
+    let hostSnapshot: ReturnType<typeof buildFallbackPreflightSnapshot> | undefined;
+
+    const makeSnapshot = (excludedRegionIds: Set<string>, manualMappedIds: Set<string>) => {
+      const regions = [
+        { id: 'region-1', boundsMm: { minX: 0, maxX: 20000, minY: 60000, maxY: 80000 }, elementCount: 2, elementIds: ['w5', 'w6'], layers: ['A-WALL-TEMP'] },
+        { id: 'region-2', boundsMm: { minX: 0, maxX: 20000, minY: 40000, maxY: 55000 }, elementCount: 1, elementIds: ['window-1'], layers: ['A-GLAZ-CW'] },
+        { id: 'region-3', boundsMm: { minX: 0, maxX: 20000, minY: 20000, maxY: 35000 }, elementCount: 1, elementIds: ['w4'], layers: ['A-PARAPET'] },
+        { id: 'region-4', boundsMm: { minX: 30000, maxX: 40000, minY: 0, maxY: 12000 }, elementCount: 1, elementIds: ['column-1'], layers: ['S-COLS-MISC'] },
+      ].map((r) => {
+        const excluded = excludedRegionIds.has(r.id);
+        return {
+          ...r,
+          activeCount: excluded ? 0 : r.elementCount,
+          excludedCount: excluded ? r.elementCount : 0,
+          status: (excluded ? 'excluded' : 'active') as 'excluded' | 'active',
+        };
+      });
+      const baseItems = buildFallbackPreflightSnapshot().items.map((item) =>
+        manualMappedIds.has(item.elementId)
+          ? { ...item, severity: 'green' as const, reasonCode: 'READY' as const, suggestedCategory: 'Walls', resolved: true }
+          : item,
+      );
+      const excludedElIds = new Set(regions.filter((r) => r.status === 'excluded').flatMap((r) => r.elementIds));
+      const activeItems = baseItems.filter((i) => !excludedElIds.has(i.elementId));
+      const activeRegions = regions.filter((r) => r.activeCount > 0);
+      return {
+        ...buildFallbackPreflightSnapshot(),
+        readyCount: 12,
+        amberCount: activeItems.filter((i) => i.severity === 'amber').length,
+        redCount: 0,
+        selectedRegionId: activeRegions.length === 1 ? activeRegions[0].id : null,
+        items: activeItems,
+        regions,
+        excludedSummary: { elementCount: excludedElIds.size, layers: [], regionCount: regions.length - activeRegions.length },
+      };
+    };
+
+    const excludedRegions = new Set<string>();
+    const manualMappedIds = new Set<string>(['w4']);
+    hostSnapshot = makeSnapshot(excludedRegions, manualMappedIds);
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+      if (method === 'preflight.getDiagnostics') return hostSnapshot;
+      if (method === 'preflight.excludeElements') {
+        const ids = new Set(payload as string[]);
+        for (const r of hostSnapshot!.regions ?? []) {
+          if (r.elementIds.some((id) => ids.has(id))) excludedRegions.add(r.id);
+        }
+        hostSnapshot = makeSnapshot(excludedRegions, manualMappedIds);
+        return true;
+      }
+      if (method === 'preflight.restoreElements') {
+        restoreCalls += 1;
+        const ids = new Set(payload as string[]);
+        if (restoreCalls === 1) {
+          await new Promise<boolean>((resolve) => {
+            resolveRestore = resolve;
+          });
+        }
+        for (const r of hostSnapshot!.regions ?? []) {
+          if (r.elementIds.some((id) => ids.has(id))) excludedRegions.delete(r.id);
+        }
+        hostSnapshot = makeSnapshot(excludedRegions, manualMappedIds);
+        return true;
+      }
+      if (method === 'conversion.start') return startSpy();
+      throw new Error('browser fallback');
+    });
+
+    const cadPath = 'D:/cad/multi-region.dwg';
+    const inputKey = JSON.stringify({
+      cadPaths: [cadPath],
+      profilePath: 'profiles/riyadh-villa-sbc1101.json',
+      templatePath: 'templates/Starter_Metric.rte',
+      outputPath: 'D:/cad/multi-region.rvt',
+    });
+    useProjectImportStore.setState({
+      files: [{ id: `${cadPath}::1`, name: 'multi-region.dwg', path: cadPath, sizeBytes: 1, kind: 'dwg', role: 'primary', status: 'ready' }],
+      selectedProfileId: 'riyadh-villa-sbc1101',
+      outputPath: 'D:/cad/multi-region.rvt',
+      validatedInputKey: inputKey,
+      jobStatus: 'validated',
+    });
+
+    usePreflightStore.setState({ drawerOpen: true });
+    renderPreflight('en');
+
+    expect(await screen.findByText('4 separate drawing regions detected')).toBeInTheDocument();
+    expect(screen.getByText('2 / 2 active')).toBeInTheDocument();
+    expect(screen.getByTestId('build-included-count')).toHaveTextContent('5 / 5 included');
+
+    // Focus Region 2 without altering export inclusion
+    const region2Row = screen.getByTestId('region-row-region-2');
+    const focusBtn = region2Row.querySelector('button')!;
+    fireEvent.click(focusBtn);
+    expect(useViewportStore.getState().focusedRegionId).toBe('region-2');
+    expect(useViewportStore.getState().focusBounds).toEqual({ minX: 0, maxX: 20000, minZ: 40000, maxZ: 55000 });
+    expect(screen.getByTestId('build-included-count')).toHaveTextContent('5 / 5 included');
+
+    // Isolate Region 1 -> Regions 2, 3, 4 become excluded, focus stays untouched
+    const keepOnlyButtons = screen.getAllByRole('button', { name: 'Keep Only This' });
+    fireEvent.click(keepOnlyButtons[0]);
+    await waitFor(() => expect(screen.getByTestId('build-included-count')).toHaveTextContent('2 / 5 included'));
+    expect(useViewportStore.getState().focusedRegionId).toBe('region-2');
+
+    // Restore Region 2 -> Build MUST be blocked until host acknowledges
+    const restoreButtonsAfterIsolate = screen.getAllByRole('button', { name: 'Restore' });
+    fireEvent.click(restoreButtonsAfterIsolate[0]);
+    await waitFor(() => expect(resolveRestore).toBeDefined());
+    const buildBtn = screen.getByRole('button', { name: 'Accept & Build in Revit' });
+    expect(buildBtn).toBeDisabled();
+    expect(screen.getByText(/Waiting for host confirmation/i)).toBeInTheDocument();
+
+    // Host acknowledges Region 2 restore -> unblocked
+    await act(async () => {
+      resolveRestore?.(true);
+    });
+    await waitFor(() => expect(screen.getByTestId('build-included-count')).toHaveTextContent('3 / 5 included'));
+    expect(buildBtn).not.toBeDisabled();
+
+    // Restore Region 3, leave Region 4 excluded
+    const restoreButtonsAfterR2 = screen.getAllByRole('button', { name: 'Restore' });
+    fireEvent.click(restoreButtonsAfterR2[0]);
+    await waitFor(() => expect(screen.getByTestId('build-included-count')).toHaveTextContent('4 / 5 included'));
+    expect(screen.getByText(/Export scope: 3 \/ 4 regions included · 4 \/ 5 elements/i)).toBeInTheDocument();
+    expect(screen.getByText('Excluded: Regions 4')).toBeInTheDocument();
+    // Manual mapping on w4 (in region-3) was preserved (still green/READY, not amber)
+    expect(hostSnapshot.items.find((i) => i.elementId === 'w4')?.reasonCode).toBe('READY');
+
+    // Build succeeds with Regions 1, 2, 3 included and Region 4 excluded
+    fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps Build blocked when host rejects a pending scope change and renders multi-region scope in Arabic RTL', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'preflight.getDiagnostics') {
+        return {
+          ...buildFallbackPreflightSnapshot(),
+          regions: [
+            { id: 'region-1', boundsMm: { minX: 0, maxX: 10000, minY: 20000, maxY: 30000 }, elementCount: 2, activeCount: 2, excludedCount: 0, status: 'active', elementIds: ['w5', 'w6'], layers: ['A-WALL-TEMP'] },
+            { id: 'region-2', boundsMm: { minX: 0, maxX: 10000, minY: 0, maxY: 10000 }, elementCount: 1, activeCount: 0, excludedCount: 1, status: 'excluded', elementIds: ['w4'], layers: ['A-PARAPET'] },
+          ],
+        };
+      }
+      if (method === 'preflight.restoreElements') {
+        throw new Error('Host rejected restore');
+      }
+      throw new Error('browser fallback');
+    });
+
+    await i18n.changeLanguage('ar');
+    useShellStore.setState({ locale: 'ar' });
+    usePreflightStore.setState({ drawerOpen: true });
+    renderPreflight('ar');
+
+    expect(await screen.findByTestId('build-included-count')).toHaveTextContent('2 / 3 مشمول');
+    fireEvent.click(screen.getByRole('button', { name: 'استعادة' }));
+
+    await waitFor(() => expect(screen.getByText('Host rejected restore')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'اعتماد والبناء في ريفيت' })).toBeDisabled();
+  });
 });

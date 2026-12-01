@@ -45,10 +45,11 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         var mappings = mapper.Map(profile, graphs.SelectMany(graph => graph.Layers.Select(layer => layer.Name))
             .Concat(entities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase));
         var categories = mappings.ToDictionary(item => item.Layer, item => item.Category, StringComparer.OrdinalIgnoreCase);
+        bool IsExcluded(CadEntity e) => settings.ExcludedElementIds?.Contains(e.Id) == true;
         Tier1Override? Remap(CadEntity e) =>
             settings.Tier1.LastOrDefault(x => !x.ApplyToLayer && x.ElementId == e.Id)
             ?? settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, e.Layer, StringComparison.OrdinalIgnoreCase));
-        string Category(CadEntity e) => Remap(e)?.Category switch { "Walls" => "WallsInterior", "Floors" => "Slabs", var category when category is not null => category, _ => categories.GetValueOrDefault(e.Layer, "Unmapped") };
+        string Category(CadEntity e) => IsExcluded(e) ? "Ignore" : Remap(e)?.Category switch { "Walls" => "WallsInterior", "Floors" => "Slabs", var category when category is not null => category, _ => categories.GetValueOrDefault(e.Layer, "Unmapped") };
         var wallSources = entities.Where(e => Category(e) is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls")
             .SelectMany(e => Segments(e).Select(segment => (Entity: e, Segment: segment))).ToArray();
         var walls = wallSources.Select(x => new WallFace(x.Segment.Start, x.Segment.End)).ToArray();
@@ -121,7 +122,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 return slab with { FamilyName = remap?.Family };
             }).ToArray()
         };
-        var warnings = mappings.Where(m => m.IsUnmapped && entities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
+        var warnings = mappings.Where(m => m.IsUnmapped && entities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && !IsExcluded(e) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
             .Concat(joined.UnhostedOpenings.Select(o => $"Unhosted opening: {o.Id}"))
             .Concat(entities.Where(e => e.XrefPath is not null).Select(e => $"External reference requires separate import: {e.XrefPath}"))
             .Concat(entities.Where(e => e.VertexBulges?.Any(b => b != 0) == true).Select(e => $"Curved polyline skipped: {e.Id}"))
@@ -157,8 +158,11 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         return (model, warnings, preflight);
     }
 
-    public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
-        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? null : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations)),
+    public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
+        BuildRevitAsync(model, templatePath, output, settings, overwriteExisting: false, token);
+
+    public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
+        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? null : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 

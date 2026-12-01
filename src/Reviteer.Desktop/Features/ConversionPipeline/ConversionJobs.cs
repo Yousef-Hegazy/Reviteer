@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.RevitIpc;
 using Reviteer.Enrichment.Features.DeterministicMapping;
 using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
 using Reviteer.GeometryEngine.Features.SingleFloorModel;
@@ -12,26 +13,61 @@ using Reviteer.Standards.Features.ProfileLoader;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
-public sealed record ConversionJobSnapshot(string Id, string Status, IReadOnlyList<ConversionProgress> Progress, ConversionResult? Result, string? Error);
+public sealed record ConversionJobSnapshot(
+    string Id,
+    string Status,
+    IReadOnlyList<ConversionProgress> Progress,
+    ConversionResult? Result,
+    string? Error,
+    string? OutcomeKind = null,
+    bool? OutputFileExistsOnDisk = null,
+    RevitAvailabilitySnapshot? RevitAvailability = null);
 
 public sealed class ConversionJobs(IServiceProvider services)
 {
+    private const int MaxRetainedTerminalJobs = 64;
     private readonly ConcurrentDictionary<string, Job> jobs = new(StringComparer.Ordinal);
+    private readonly object startGate = new();
+    private readonly Queue<string> terminalHistory = new();
 
     public string Start(ConversionRequest request)
     {
-        var id = Guid.NewGuid().ToString("N");
-        var job = new Job();
-        if (!jobs.TryAdd(id, job)) throw new InvalidOperationException("Could not start conversion.");
-        job.Task = Task.Run(() => RunAsync(job, request));
-        return id;
+        ArgumentNullException.ThrowIfNull(request);
+        lock (startGate)
+        {
+            if (jobs.Values.Any(existing => existing.Task is not { IsCompleted: true }))
+            {
+                throw new InvalidOperationException("CONVERSION_ALREADY_RUNNING");
+            }
+
+            var id = Guid.NewGuid().ToString("N");
+            var job = new Job(request.OutputPath);
+            if (!jobs.TryAdd(id, job))
+            {
+                throw new InvalidOperationException("Could not start conversion.");
+            }
+
+            job.Task = Task.Run(() => RunAsync(id, job, request));
+            return id;
+        }
     }
 
-    private async Task RunAsync(Job job, ConversionRequest request)
+    private async Task RunAsync(string id, Job job, ConversionRequest request)
     {
-        try { job.Outcome = await services.GetRequiredService<ConversionPipelineFacade>().ConvertAsync(request, new InlineProgress(job.Progress), job.Cancellation.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) { job.Cancelled = true; }
-        catch (TimeoutException ex) when (ex.Message.Contains("connecting to RevitBridge pipe", StringComparison.Ordinal)) { job.Error = "REVIT_NOT_CONNECTED"; }
+        try
+        {
+            job.Outcome = await services.GetRequiredService<ConversionPipelineFacade>()
+                .ConvertAsync(request, new InlineProgress(job.Progress), job.Cancellation.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            job.Cancelled = true;
+        }
+        catch (OutputFileExistsException)
+        {
+            job.Error = "OUTPUT_FILE_EXISTS";
+        }
         catch (InvalidOperationException ex) when (ex.Message == "NO_MAPPED_ELEMENTS")
         {
             job.Error = "NO_MAPPED_ELEMENTS";
@@ -43,36 +79,163 @@ public sealed class ConversionJobs(IServiceProvider services)
                 catch { /* Preserve NO_MAPPED_ELEMENTS if preview refresh fails. */ }
             }
         }
-        catch (Exception ex) { job.Error = ex.Message; }
+        catch (Exception ex) when (RevitIpcFailureClassifier.IsUnavailableFailure(ex))
+        {
+            job.Error = "REVIT_NOT_CONNECTED";
+            var detector = services.GetService<RevitAvailabilityDetector>();
+            if (detector is not null)
+            {
+                try { job.RevitAvailability = await detector.InspectAsync(CancellationToken.None).ConfigureAwait(false); }
+                catch { /* Best-effort diagnostic snapshot. */ }
+            }
+        }
+        catch (Exception ex) when (RevitIpcFailureClassifier.IsOutcomeUnknownFailure(ex))
+        {
+            job.OutcomeUnknown = true;
+            job.Error = ex is TimeoutException ? "REVIT_OUTCOME_TIMEOUT" : "REVIT_OUTCOME_DISCONNECTED";
+            job.OutputFileExistsOnDisk = SafeFileExists(job.OutputPath);
+        }
+        catch (Exception ex)
+        {
+            job.Error = ex.Message;
+        }
+        finally
+        {
+            job.DisposeCancellationOnce();
+            TrackTerminalHistory(id);
+        }
     }
 
     public ConversionJobSnapshot Poll(string id)
     {
-        if (!jobs.TryGetValue(id, out var job)) throw new KeyNotFoundException("Conversion job not found.");
+        if (!jobs.TryGetValue(id, out var job))
+        {
+            throw new KeyNotFoundException("Conversion job not found.");
+        }
+
         var progress = new List<ConversionProgress>();
-        while (job.Progress.TryDequeue(out var item)) progress.Add(item);
+        while (job.Progress.TryDequeue(out var item))
+        {
+            progress.Add(item);
+        }
+
         var finished = job.Task?.IsCompleted == true;
-        var status = !finished ? "running" : job.Cancelled ? "cancelled" : job.Error is not null ? "failed" : job.Outcome?.Build.Succeeded == true ? "completed" : "failed";
-        var snapshot = new ConversionJobSnapshot(id, status, progress, finished ? job.Outcome : null, finished ? job.Error : null);
-        if (finished && jobs.TryRemove(id, out var removed)) removed.Cancellation.Dispose();
-        return snapshot;
+        if (!finished)
+        {
+            return new ConversionJobSnapshot(id, "running", progress, null, null, "running");
+        }
+
+        job.DisposeCancellationOnce();
+        var (status, outcomeKind) = ResolveTerminalState(job);
+        return new ConversionJobSnapshot(
+            id,
+            status,
+            progress,
+            job.Outcome,
+            job.Error,
+            outcomeKind,
+            job.OutputFileExistsOnDisk,
+            job.RevitAvailability);
     }
 
     public void Cancel(string id)
     {
-        if (!jobs.TryGetValue(id, out var job)) throw new KeyNotFoundException("Conversion job not found.");
-        job.Cancellation.Cancel();
+        if (!jobs.TryGetValue(id, out var job))
+        {
+            throw new KeyNotFoundException("Conversion job not found.");
+        }
+
+        job.CancelSafely();
     }
 
-    private sealed class Job
+    private static (string Status, string OutcomeKind) ResolveTerminalState(Job job)
     {
+        if (job.Cancelled)
+        {
+            return ("cancelled", "cancelled");
+        }
+
+        if (job.OutcomeUnknown)
+        {
+            return ("unknown", "unknown");
+        }
+
+        if (job.Error is not null || job.Outcome?.Build.Succeeded != true)
+        {
+            return ("failed", "confirmed_failure");
+        }
+
+        var outcomeKind = job.Outcome.Build.Outcome == BuildOutcome.Partial ? "partial" : "succeeded";
+        return ("completed", outcomeKind);
+    }
+
+    private void TrackTerminalHistory(string id)
+    {
+        lock (startGate)
+        {
+            terminalHistory.Enqueue(id);
+            while (terminalHistory.Count > MaxRetainedTerminalJobs)
+            {
+                var oldestId = terminalHistory.Dequeue();
+                if (!string.Equals(oldestId, id, StringComparison.Ordinal))
+                {
+                    jobs.TryRemove(oldestId, out _);
+                }
+            }
+        }
+    }
+
+    private static bool? SafeFileExists(string path)
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private sealed class Job(string outputPath)
+    {
+        private int _cancellationDisposed;
+        public string OutputPath { get; } = outputPath;
         public CancellationTokenSource Cancellation { get; } = new();
         public ConcurrentQueue<ConversionProgress> Progress { get; } = new();
         public Task? Task { get; set; }
         public ConversionResult? Outcome { get; set; }
         public string? Error { get; set; }
         public bool Cancelled { get; set; }
+        public bool OutcomeUnknown { get; set; }
+        public bool? OutputFileExistsOnDisk { get; set; }
+        public RevitAvailabilitySnapshot? RevitAvailability { get; set; }
+
+        public void CancelSafely()
+        {
+            if (Volatile.Read(ref _cancellationDisposed) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                Cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        public void DisposeCancellationOnce()
+        {
+            if (Interlocked.Exchange(ref _cancellationDisposed, 1) == 0)
+            {
+                Cancellation.Dispose();
+            }
+        }
     }
+
     private sealed class InlineProgress(ConcurrentQueue<ConversionProgress> queue) : IProgress<ConversionProgress>
     {
         public void Report(ConversionProgress value) => queue.Enqueue(value);
@@ -90,16 +253,19 @@ public abstract class ConversionHandler(ConversionJobs jobs) : IIpcRequestHandle
     protected static T Parse<T>(IpcRequestEnvelope request) => JsonSerializer.Deserialize<T>(request.PayloadJson ?? "null", JsonOptions) ?? throw new JsonException("Payload is required.");
     protected static Task<IpcResponseEnvelope> Reply<T>(IpcRequestEnvelope request, T value) => Task.FromResult(new IpcResponseEnvelope(request.Id, true, JsonSerializer.Serialize(value, JsonOptions)));
 }
+
 public sealed class StartConversionHandler(ConversionJobs jobs) : ConversionHandler(jobs)
 {
     public override string Method => "conversion.start";
     public override Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) => Reply(request, new ConversionJobId(Jobs.Start(Parse<ConversionRequest>(request))));
 }
+
 public sealed class PollConversionHandler(ConversionJobs jobs) : ConversionHandler(jobs)
 {
     public override string Method => "conversion.poll";
     public override Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) => Reply(request, Jobs.Poll(Parse<ConversionJobId>(request).Id));
 }
+
 public sealed class CancelConversionHandler(ConversionJobs jobs) : ConversionHandler(jobs)
 {
     public override string Method => "conversion.cancel";
@@ -123,12 +289,15 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<ConversionJobs>();
         services.AddSingleton<NativeCadPicker>();
         services.AddSingleton<ICadPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
+        services.AddSingleton<IOutputPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
         services.AddSingleton(sp => new ProfileCatalog(
             roots.GetValueOrDefault(PipelineFileRole.Profile) ?? [],
             sp.GetRequiredService<IFirmProfileLoader>(),
             sp.GetRequiredService<TrustedPathGuard>(),
             roots.GetValueOrDefault(PipelineFileRole.Template)));
         services.AddSingleton<IIpcRequestHandler, BrowseCadHandler>();
+        services.AddSingleton<IIpcRequestHandler, BrowseOutputHandler>();
+        services.AddSingleton<IIpcRequestHandler, ResolveOutputPathHandler>();
         services.AddSingleton<IIpcRequestHandler, ListProfilesHandler>();
         services.AddSingleton<IIpcRequestHandler, OpenInRevitHandler>();
         services.AddSingleton<PreviewSession>();
@@ -139,6 +308,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<IIpcRequestHandler, Tier1Handler>();
         services.AddSingleton<IIpcRequestHandler, ApplyOverridesHandler>();
         services.AddSingleton<IIpcRequestHandler, IgnoreLayersHandler>();
+        services.AddSingleton<IIpcRequestHandler, ExcludeElementsHandler>();
         services.AddSingleton<IIpcRequestHandler, RestoreElementsHandler>();
         services.AddSingleton<IIpcRequestHandler, Tier2Handler>();
         services.AddSingleton<IIpcRequestHandler, Tier3Handler>();

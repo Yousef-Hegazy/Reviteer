@@ -288,6 +288,23 @@ public sealed class ResetOverridesHandler(PreviewSession session, OverrideStore 
     }
 }
 
+public sealed class ExcludeElementsHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "preflight.excludeElements";
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var elementIds = JsonSerializer.Deserialize<string[]>(request.PayloadJson ?? "null", Options)
+            ?? throw new JsonException("Element IDs are required.");
+        if (elementIds.Length == 0) return new(request.Id, true, "true");
+        var (active, preview, generation) = session.CaptureActive();
+        if (preview is null) throw new InvalidOperationException("Validate a conversion first.");
+        await store.ExcludeElementsAsync(active, elementIds, cancellationToken).ConfigureAwait(false);
+        await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, "true");
+    }
+}
+
 public sealed class RestoreElementsHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);

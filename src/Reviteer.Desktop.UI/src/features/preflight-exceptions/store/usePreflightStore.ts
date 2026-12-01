@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   ExceptionFilter,
+  PreflightExceptionItem,
   Tier1OverrideInput,
   Tier2Settings,
   Tier3WallTypeDuplication,
@@ -25,6 +26,9 @@ interface PreflightStoreState {
   searchQuery: string;
   tier2Settings: Tier2Settings;
   overridesByElementId: Record<string, Tier1OverrideInput>;
+  excludedItemsById: Record<string, PreflightExceptionItem>;
+  pendingScopeChanges: number;
+  scopeSyncError: string | null;
   duplicatedWallTypes: Tier3WallTypeDuplication[];
   lastSavedProfileAlert: string | null;
   setDrawerOpen: (open: boolean) => void;
@@ -33,18 +37,26 @@ interface PreflightStoreState {
   setSearchQuery: (query: string) => void;
   updateTier2Settings: (patch: Partial<Tier2Settings>) => void;
   recordOverride: (override: Tier1OverrideInput, affectedIds: string[]) => void;
+  beginScopeChange: () => void;
+  acknowledgeScopeChange: () => void;
+  failScopeChange: (message: string) => void;
+  stashExcludedItems: (items: readonly PreflightExceptionItem[]) => void;
+  popRestoredItems: (ids: ReadonlySet<string>) => PreflightExceptionItem[];
   recordWallTypeDuplication: (duplication: Tier3WallTypeDuplication) => void;
   clearTemporaryMappings: () => void;
   resetAll: () => void;
 }
 
-export const usePreflightStore = create<PreflightStoreState>((set) => ({
+export const usePreflightStore = create<PreflightStoreState>((set, get) => ({
   drawerOpen: false,
   activeTier: 'tier1',
   reasonFilter: 'all',
   searchQuery: '',
   tier2Settings: { ...DEFAULT_TIER2_SETTINGS },
   overridesByElementId: {},
+  excludedItemsById: {},
+  pendingScopeChanges: 0,
+  scopeSyncError: null,
   duplicatedWallTypes: [],
   lastSavedProfileAlert: null,
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
@@ -61,6 +73,46 @@ export const usePreflightStore = create<PreflightStoreState>((set) => ({
       }
       return { overridesByElementId: next };
     }),
+  beginScopeChange: () =>
+    set((s) => ({
+      pendingScopeChanges: s.pendingScopeChanges + 1,
+      scopeSyncError: null,
+    })),
+  acknowledgeScopeChange: () =>
+    set((s) => ({
+      pendingScopeChanges: Math.max(0, s.pendingScopeChanges - 1),
+      scopeSyncError: null,
+    })),
+  failScopeChange: (message) =>
+    set((s) => ({
+      pendingScopeChanges: Math.max(0, s.pendingScopeChanges - 1),
+      scopeSyncError: message,
+    })),
+  stashExcludedItems: (items) =>
+    set((s) => {
+      if (items.length === 0) return s;
+      const next = { ...s.excludedItemsById };
+      for (const item of items) {
+        next[item.elementId] = item;
+      }
+      return { excludedItemsById: next };
+    }),
+  popRestoredItems: (ids) => {
+    const current = get().excludedItemsById;
+    const restored: PreflightExceptionItem[] = [];
+    const remaining: Record<string, PreflightExceptionItem> = {};
+    for (const [id, item] of Object.entries(current)) {
+      if (ids.has(id)) {
+        restored.push(item);
+      } else {
+        remaining[id] = item;
+      }
+    }
+    if (restored.length > 0) {
+      set({ excludedItemsById: remaining });
+    }
+    return restored;
+  },
   recordWallTypeDuplication: (duplication) =>
     set((s) => ({
       duplicatedWallTypes: [...s.duplicatedWallTypes, duplication],
@@ -71,6 +123,9 @@ export const usePreflightStore = create<PreflightStoreState>((set) => ({
       reasonFilter: 'all',
       searchQuery: '',
       overridesByElementId: {},
+      excludedItemsById: {},
+      pendingScopeChanges: 0,
+      scopeSyncError: null,
     }),
   resetAll: () =>
     set({
@@ -78,6 +133,9 @@ export const usePreflightStore = create<PreflightStoreState>((set) => ({
       searchQuery: '',
       tier2Settings: { ...DEFAULT_TIER2_SETTINGS },
       overridesByElementId: {},
+      excludedItemsById: {},
+      pendingScopeChanges: 0,
+      scopeSyncError: null,
       duplicatedWallTypes: [],
       lastSavedProfileAlert: null,
     }),

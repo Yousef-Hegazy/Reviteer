@@ -34,6 +34,15 @@ export function PreflightSummaryCard({
     ? regions.findIndex((r) => r.id === selectedRegionId)
     : -1;
   const selectedRegion = selectedRegionIndex >= 0 ? regions[selectedRegionIndex] : null;
+  const multiRegionEntries = regions.map((region, index) => ({
+    region,
+    index: index + 1,
+    activeCount: region.activeCount ?? region.elementCount,
+  }));
+  const includedEntries = multiRegionEntries.filter((entry) => entry.activeCount > 0);
+  const excludedEntries = multiRegionEntries.filter((entry) => entry.activeCount === 0);
+  const totalActiveElements = multiRegionEntries.reduce((sum, entry) => sum + entry.activeCount, 0);
+  const totalRegionElements = multiRegionEntries.reduce((sum, entry) => sum + entry.region.elementCount, 0);
 
   const categoryRows = buildSummary
     ? [
@@ -58,7 +67,7 @@ export function PreflightSummaryCard({
 
   return (
     <div className="min-w-0 space-y-2 rounded-md border bg-card p-2.5 text-xs">
-      {selectedRegion && (
+      {selectedRegion ? (
         <div className="flex flex-wrap items-center gap-1.5 text-foreground">
           <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="font-medium">
@@ -75,6 +84,26 @@ export function PreflightSummaryCard({
             </span>
           )}
         </div>
+      ) : (
+        regions.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-foreground">
+            <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="font-medium tabular-nums">
+              {t('preflight.summary.multiRegionScope', {
+                included: includedEntries.map((e) => e.index).join(', ') || '—',
+                active: totalActiveElements,
+                total: totalRegionElements,
+              })}
+            </span>
+            {excludedEntries.length > 0 && (
+              <span className="text-muted-foreground tabular-nums">
+                {t('preflight.summary.excludedRegionsList', {
+                  excluded: excludedEntries.map((e) => e.index).join(', '),
+                })}
+              </span>
+            )}
+          </div>
+        )
       )}
 
       {buildSummary && (

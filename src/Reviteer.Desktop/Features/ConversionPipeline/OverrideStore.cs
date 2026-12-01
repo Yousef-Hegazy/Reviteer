@@ -7,7 +7,11 @@ namespace Reviteer.Desktop.Features.ConversionPipeline;
 public sealed record Tier1Override(string ElementId, string CadLayer, bool ApplyToLayer, string Category, string Family, string LevelName, double HeightMm, double SillMm);
 public sealed record Tier2Override(string TemplatePath, bool GenerateFloorPlans, bool GenerateElevations, bool GenerateSchedules, bool GenerateAnnotations, double GapHealingToleranceMm, double WallPairingMaxThicknessMm, double AngleSnapToleranceDeg);
 public sealed record Tier3Override(string SourceWallType, string NewWallTypeName, double ThicknessMm, string ProfileName);
-public sealed record ConversionOverrides(IReadOnlyList<Tier1Override> Tier1, Tier2Override? Tier2, IReadOnlyList<Tier3Override> Tier3)
+public sealed record ConversionOverrides(
+    IReadOnlyList<Tier1Override> Tier1,
+    Tier2Override? Tier2,
+    IReadOnlyList<Tier3Override> Tier3,
+    IReadOnlySet<string>? ExcludedElementIds = null)
 {
     public static ConversionOverrides Empty { get; } = new([], null, []);
 }
@@ -26,7 +30,7 @@ public sealed class OverrideStore : IDisposable
                 pair.First.Length == pair.Second.Length &&
                 pair.First.LastWriteTimeUtcTicks == pair.Second.LastWriteTimeUtcTicks);
     }
-    private sealed record SessionEntry(SessionInputSignature Signature, List<Tier1Override> Overrides);
+    private sealed record SessionEntry(SessionInputSignature Signature, List<Tier1Override> Overrides, HashSet<string> ExcludedElementIds);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TrustedPathGuard paths;
@@ -99,7 +103,13 @@ public sealed class OverrideStore : IDisposable
                 session.Remove(project);
                 entry = null;
             }
-            return new(entry?.Overrides.ToArray() ?? [], tier2, tier3);
+            return new(
+                entry?.Overrides.ToArray() ?? [],
+                tier2,
+                tier3,
+                entry is null || entry.ExcludedElementIds.Count == 0
+                    ? null
+                    : new HashSet<string>(entry.ExcludedElementIds, StringComparer.Ordinal));
         }
         finally { mutex.Release(); }
     }
@@ -112,12 +122,36 @@ public sealed class OverrideStore : IDisposable
         try
         {
             if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
-                session[project] = entry = new SessionEntry(signature, []);
+                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal));
+            if (!value.ApplyToLayer && string.Equals(value.Category, "Ignore", StringComparison.OrdinalIgnoreCase))
+            {
+                // Keep any manual per-element mapping intact so Restore recovers it cleanly.
+                entry.ExcludedElementIds.Add(value.ElementId);
+                return;
+            }
             if (value.ApplyToLayer)
                 entry.Overrides.RemoveAll(x => x.ApplyToLayer && string.Equals(x.CadLayer, value.CadLayer, StringComparison.OrdinalIgnoreCase));
             else
+            {
+                entry.ExcludedElementIds.Remove(value.ElementId);
                 entry.Overrides.RemoveAll(x => !x.ApplyToLayer && string.Equals(x.ElementId, value.ElementId, StringComparison.Ordinal));
+            }
             entry.Overrides.Add(value);
+        }
+        finally { mutex.Release(); }
+    }
+
+    public async Task ExcludeElementsAsync(ConversionRequest request, IEnumerable<string> elementIds, CancellationToken token)
+    {
+        var (project, _, signature) = Check(request);
+        var ids = elementIds.Where(id => !string.IsNullOrWhiteSpace(id)).ToArray();
+        if (ids.Length == 0) return;
+        await mutex.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
+                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal));
+            foreach (var id in ids) entry.ExcludedElementIds.Add(id);
         }
         finally { mutex.Release(); }
     }
@@ -131,7 +165,8 @@ public sealed class OverrideStore : IDisposable
         try
         {
             if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature)) return;
-            entry.Overrides.RemoveAll(x => !x.ApplyToLayer && ids.Contains(x.ElementId));
+            foreach (var id in ids) entry.ExcludedElementIds.Remove(id);
+            entry.Overrides.RemoveAll(x => !x.ApplyToLayer && string.Equals(x.Category, "Ignore", StringComparison.OrdinalIgnoreCase) && ids.Contains(x.ElementId));
         }
         finally { mutex.Release(); }
     }

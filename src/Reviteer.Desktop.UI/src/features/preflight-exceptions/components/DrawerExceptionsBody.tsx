@@ -32,6 +32,7 @@ interface DrawerExceptionsBodyProps {
   excludedSummary?: ExcludedSummary;
   unknownLayers?: readonly UnknownLayerSummary[];
   selectedRegionId?: string | null;
+  focusedRegionId?: string | null;
   groups: readonly PreflightExceptionItem[][];
   regions?: readonly PreflightRegionSummary[];
   expanded: string | null;
@@ -41,6 +42,7 @@ interface DrawerExceptionsBodyProps {
   onToggleLayer: (layer: string, isExpanded: boolean) => void;
   onMapLayer: (elementId: string, layer: string) => void;
   onIgnoreLayer: (layer: string) => void;
+  onFocusRegion?: (region: PreflightRegionSummary) => void;
   onKeepOnlyRegion: (region: PreflightRegionSummary) => void;
   onExcludeRegion: (region: PreflightRegionSummary) => void;
   onRestoreRegion: (region: PreflightRegionSummary) => void;
@@ -65,6 +67,7 @@ export function DrawerExceptionsBody({
   excludedSummary,
   unknownLayers = [],
   selectedRegionId,
+  focusedRegionId,
   groups,
   regions = [],
   expanded,
@@ -74,6 +77,7 @@ export function DrawerExceptionsBody({
   onToggleLayer,
   onMapLayer,
   onIgnoreLayer,
+  onFocusRegion,
   onKeepOnlyRegion,
   onExcludeRegion,
   onRestoreRegion,
@@ -148,7 +152,9 @@ export function DrawerExceptionsBody({
             <RegionSelectorAlert
               regions={regions}
               selectedRegionId={selectedRegionId}
+              focusedRegionId={focusedRegionId}
               disabled={isIgnorePending}
+              onFocusRegion={onFocusRegion}
               onKeepOnly={onKeepOnlyRegion}
               onExclude={onExcludeRegion}
               onRestore={onRestoreRegion}

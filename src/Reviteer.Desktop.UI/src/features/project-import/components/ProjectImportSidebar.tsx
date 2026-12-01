@@ -51,10 +51,17 @@ export function ProjectImportSidebar() {
   useConversionPollQuery();
 
   const isBusy = jobStatus === 'running' || jobStatus === 'validating' || isStartingJob;
+  const pendingScopeChanges = usePreflightStore((s) => s.pendingScopeChanges);
+  const scopeSyncError = usePreflightStore((s) => s.scopeSyncError);
+  const isScopeBlocked = pendingScopeChanges > 0 || Boolean(scopeSyncError);
   const canExecute = files.length > 0 && Boolean(selectedProfile) && !isBusy;
 
   const handleConvert = () => {
     if (!request || isBusy || startMutation.isPending) {
+      return;
+    }
+    if (isScopeBlocked) {
+      usePreflightStore.getState().setDrawerOpen(true);
       return;
     }
     if (hasValidatedCurrentInputs) {
@@ -158,7 +165,7 @@ export function ProjectImportSidebar() {
                 <Button
                   type="button"
                   className="min-w-0 flex-1 text-xs"
-                  disabled={!canExecute || startMutation.isPending}
+                  disabled={!canExecute || startMutation.isPending || isScopeBlocked}
                   onClick={handleConvert}
                 >
                   <Zap className="size-3.5" aria-hidden="true" />
