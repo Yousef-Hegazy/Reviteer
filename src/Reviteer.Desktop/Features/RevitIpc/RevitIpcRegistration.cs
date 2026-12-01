@@ -25,8 +25,11 @@ public static class RevitIpcRegistration
         services.AddLogging();
         services.TryAddSingleton(options);
         services.TryAddSingleton<IRevitIpcClient, RevitIpcClient>();
+        services.TryAddSingleton<RevitAvailabilityDetector>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, RevitPingIpcHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, RevitStatusHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LaunchRevitHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, RegisterRevitAddinHandler>());
 
         return services;
     }

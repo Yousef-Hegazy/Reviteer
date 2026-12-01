@@ -18,6 +18,7 @@ export interface BuildRevitModelRequest {
   readonly outputRvtPath: string;
   readonly jobId?: string | null;
   readonly documentOptions?: DocumentGenerationOptions | null;
+  readonly overwriteExisting: boolean;
 }
 
 export interface BuildRevitModelResponse {
@@ -280,6 +281,8 @@ export interface OpenRevitDocumentRequest {
 export interface OpenRevitDocumentResponse {
   readonly opened: boolean;
   readonly message?: string | null;
+  readonly activeViewName?: string | null;
+  readonly is3DView: boolean;
 }
 
 export interface OpeningElement {

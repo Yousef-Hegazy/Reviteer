@@ -12,7 +12,8 @@ public interface IModelBuildDocument : IDisposable
 {
     IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model) => [];
     RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken);
-    void Save(string outputPath);
+    void Save(string outputPath) => Save(outputPath, overwriteExisting: false);
+    void Save(string outputPath, bool overwriteExisting) => Save(outputPath);
 }
 
 public interface IRevitModelBuildAdapter
@@ -77,7 +78,7 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
                 var zeroGeometryError = "No meaningful building geometry was created (all planned geometry elements were skipped or missing families).";
                 return new(false, null, passes, finalWarnings, [zeroGeometryError], watch.ElapsedMilliseconds, BuildOutcome.Failed);
             }
-            document.Save(request.OutputRvtPath);
+            document.Save(request.OutputRvtPath, request.OverwriteExisting);
             var totalSkipped = passes.Sum(p => p.SkippedCount);
             var outcome = totalSkipped > 0 ? BuildOutcome.Partial : BuildOutcome.Usable;
             return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds, outcome);

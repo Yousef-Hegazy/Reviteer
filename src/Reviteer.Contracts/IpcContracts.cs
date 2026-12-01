@@ -36,12 +36,12 @@ public sealed record PongResponse(
 public enum BuildOutcome { Usable, Partial, Failed }
 
 public sealed record DocumentGenerationOptions(bool GenerateFloorPlans, bool GenerateElevations, bool GenerateSchedules, bool GenerateAnnotations);
-public sealed record BuildRevitModelRequest(SemanticBuildingModel Model, string? TemplatePath, string OutputRvtPath, string? JobId = null, DocumentGenerationOptions? DocumentOptions = null);
+public sealed record BuildRevitModelRequest(SemanticBuildingModel Model, string? TemplatePath, string OutputRvtPath, string? JobId = null, DocumentGenerationOptions? DocumentOptions = null, bool OverwriteExisting = false);
 public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int TotalPasses, string Status);
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, int PlannedCount = 0, int SkippedCount = 0);
 public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPath, IReadOnlyList<RevitBuildPassSummary> Passes, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, long ElapsedMs, BuildOutcome Outcome = BuildOutcome.Failed);
 public sealed record OpenRevitDocumentRequest(string Path);
-public sealed record OpenRevitDocumentResponse(bool Opened, string? Message = null);
+public sealed record OpenRevitDocumentResponse(bool Opened, string? Message = null, string? ActiveViewName = null, bool Is3DView = false);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);

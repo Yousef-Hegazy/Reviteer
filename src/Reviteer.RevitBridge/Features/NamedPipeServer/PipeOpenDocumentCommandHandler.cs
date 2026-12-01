@@ -2,6 +2,7 @@ using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.RevitBridge.Features.ExecutionHost;
 #if REVIT_API_AVAILABLE
+using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 #endif
 
@@ -32,11 +33,31 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
         {
             var ui = context.NativeUiApplication as UIApplication
                 ?? throw new InvalidOperationException("Revit UI application is unavailable.");
-            ui.OpenAndActivateDocument(full);
-            return new OpenRevitDocumentResponse(true);
+            var uiDoc = ui.OpenAndActivateDocument(full);
+            var doc = uiDoc.Document;
+            var view3D = new FilteredElementCollector(doc)
+                .OfClass(typeof(View3D))
+                .Cast<View3D>()
+                .Where(v => !v.IsTemplate && !v.IsPerspective)
+                .OrderByDescending(v => string.Equals(v.Name, "Reviteer 3D", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(v => string.Equals(v.Name, "{3D}", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(v => v.Id.Value)
+                .FirstOrDefault();
+
+            if (view3D is not null && uiDoc.ActiveView?.Id != view3D.Id)
+            {
+                uiDoc.ActiveView = view3D;
+            }
+
+            var activeView = uiDoc.ActiveView;
+            return new OpenRevitDocumentResponse(
+                Opened: true,
+                ActiveViewName: activeView?.Name,
+                Is3DView: activeView is View3D);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else
+        _ = dispatcher;
         return new(request.Id, true, JsonSerializer.Serialize(
             new OpenRevitDocumentResponse(false, "Revit API is unavailable for this build."),
             ReviteerJsonContext.Default.OpenRevitDocumentResponse));

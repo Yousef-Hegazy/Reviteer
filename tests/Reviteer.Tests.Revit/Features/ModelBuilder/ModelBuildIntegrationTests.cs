@@ -23,6 +23,7 @@ public sealed class ModelBuildIntegrationTests
         Assert.Equal(Enum.GetNames<ModelBuildPass>(), response.Passes.Select(x => x.PassName));
         Assert.Contains("warning", response.Warnings);
         Assert.True(document.Saved);
+        Assert.False(document.LastOverwriteExisting);
     }
 
     [Fact]
@@ -108,6 +109,7 @@ public sealed class ModelBuildIntegrationTests
         public bool CreateCountZero { get; init; }
         public bool SkipColumns { get; init; }
         public bool Saved { get; private set; }
+        public bool LastOverwriteExisting { get; private set; }
         public bool Disposed { get; private set; }
         public RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken)
         {
@@ -116,7 +118,12 @@ public sealed class ModelBuildIntegrationTests
             var skipped = pass.Elements.Count - created;
             return new(pass.Pass.ToString(), created, 0, pass.Pass == ModelBuildPass.Levels ? ["warning"] : [], Fail && pass.Pass == ModelBuildPass.Walls ? ["fatal"] : [], pass.Elements.Count, skipped);
         }
-        public void Save(string outputPath) => Saved = true;
+        public void Save(string outputPath) => Save(outputPath, overwriteExisting: false);
+        public void Save(string outputPath, bool overwriteExisting)
+        {
+            Saved = true;
+            LastOverwriteExisting = overwriteExisting;
+        }
         public void Dispose() => Disposed = true;
     }
     private sealed class InlineDispatcher : IRevitCommandDispatcher

@@ -121,6 +121,7 @@ describe('useProjectImportStore', () => {
           build: {
             succeeded: true,
             outputRvtPath: 'output/Ground_Floor_Plan.rvt',
+            outcome: 'Usable',
             passes: [],
             warnings: ['Unmapped layer: A-HATCH'],
             errors: [],
@@ -303,5 +304,68 @@ describe('useProjectImportStore', () => {
     expect(next.jobStatus).toBe('completed');
     expect(next.stages.find((s) => s.id === 'RevitBridge')?.state).toBe('warning');
     expect(next.lastResult?.build.outcome).toBe('Partial');
+  });
+
+  it('transitions to unknown outcome when poll reports timeout or disconnect after dispatch', () => {
+    const store = useProjectImportStore.getState();
+    store.startJob('job-unknown', 100);
+    store.applyPollSnapshot({
+      id: 'job-unknown',
+      status: 'unknown',
+      outcomeKind: 'unknown',
+      outputFileExistsOnDisk: true,
+      progress: [{ stage: 'RevitBridge', percent: 75 }],
+      result: null,
+      error: 'REVIT_OUTCOME_TIMEOUT',
+    });
+    const next = useProjectImportStore.getState();
+    expect(next.jobStatus).toBe('unknown');
+    expect(next.outcomeKind).toBe('unknown');
+    expect(next.outputFileExistsOnDisk).toBe(true);
+    expect(next.jobId).toBeNull();
+    expect(next.stages.find((s) => s.id === 'RevitBridge')?.state).toBe('warning');
+  });
+
+  it('clears preview, focused region, temporary mappings, and pending scope on Output path change while preserving Tier 2 and Tier 3', () => {
+    const store = useProjectImportStore.getState();
+    const file = createQueuedCadFile({
+      name: 'Drawing-.dwg',
+      path: 'D:/Downloads/Documents/Reviteer/Drawing-.dwg',
+      sizeBytes: 1523415,
+    })!;
+
+    store.addFiles([file]);
+    store.startValidation('input-out-1');
+    store.finishValidation({ valid: true, warnings: ['Unmapped layer: HH'], errors: [] }, 'input-out-1');
+
+    useViewportStore.getState().select('w-1');
+    useViewportStore.getState().focusRegion({ id: 'region-1', boundsMm: { minX: 0, maxX: 10000, minY: 0, maxY: 10000 } });
+    usePreflightStore.getState().beginScopeChange();
+    usePreflightStore.getState().updateTier2Settings({ gapHealingToleranceMm: 40 });
+    usePreflightStore.getState().recordWallTypeDuplication({
+      sourceWallType: 'Basic Wall: Exterior 200mm',
+      newWallTypeName: 'Reviteer_Wall_250mm',
+      thicknessMm: 250,
+      profileName: 'Metric residential',
+    });
+
+    const prevRev = useProjectImportStore.getState().validationRevision;
+    const prevImportRev = useProjectImportStore.getState().importRevision;
+    store.setOutputPath('D:/out/Drawing-_test.rvt', null);
+
+    const next = useProjectImportStore.getState();
+    expect(next.outputPath).toBe('D:/out/Drawing-_test.rvt');
+    expect(next.jobStatus).toBe('idle');
+    expect(next.validatedInputKey).toBeNull();
+    expect(next.warnings).toEqual([]);
+    expect(next.validationRevision).toBeGreaterThan(prevRev);
+    expect(next.importRevision).toBeGreaterThan(prevImportRev);
+    expect(useViewportStore.getState().selected).toBeNull();
+    expect(useViewportStore.getState().focusedRegionId).toBeNull();
+    expect(useViewportStore.getState().focusBounds).toBeNull();
+    expect(usePreflightStore.getState().pendingScopeChanges).toBe(0);
+    expect(usePreflightStore.getState().scopeSyncError).toBeNull();
+    expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(40);
+    expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
   });
 });

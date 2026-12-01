@@ -2,11 +2,13 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   browseCadFilesFromHost,
+  browseOutputPathFromHost,
   buildConversionRequest,
   cancelConversionJob,
   getConversionInputKey,
   openOutputInRevit,
   pollConversionJob,
+  resolveOutputPathFromHost,
   startConversionJob,
   validateConversionInputs,
 } from '@/features/project-import/api/projectImportIpc';
@@ -31,12 +33,33 @@ export function useCurrentConversionRequest() {
 
 export function useBrowseCadMutation() {
   const addFiles = useProjectImportStore((s) => s.addFiles);
+  const setOutputPath = useProjectImportStore((s) => s.setOutputPath);
 
   return useMutation({
     mutationFn: browseCadFilesFromHost,
-    onSuccess: (files) => {
+    onSuccess: async (files) => {
       if (files && files.length > 0) {
         addFiles(files);
+        const currentFiles = useProjectImportStore.getState().files;
+        if (currentFiles.length > 0) {
+          const resolved = await resolveOutputPathFromHost(currentFiles.map((f) => f.path)).catch(() => null);
+          if (resolved) {
+            setOutputPath(resolved.outputPath, resolved.autoRenamedFrom);
+          }
+        }
+      }
+    },
+  });
+}
+
+export function useBrowseOutputMutation() {
+  const setOutputPath = useProjectImportStore((s) => s.setOutputPath);
+
+  return useMutation({
+    mutationFn: (currentOutputPath?: string) => browseOutputPathFromHost(currentOutputPath),
+    onSuccess: (selected) => {
+      if (selected?.path) {
+        setOutputPath(selected.path, null);
       }
     },
   });

@@ -261,6 +261,42 @@ public sealed class NamedPipeIpcRoundTripTests
     }
 
     [Fact]
+    public async Task DisconnectedReusedPipeDoesNotResendAlreadyDispatchedRequest()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var pipeName = CreateTestPipeName();
+        var ct = TestContext.Current.CancellationToken;
+        var invokeCount = 0;
+
+        await using var server = new RevitNamedPipeServer(
+            new NamedPipeServerOptions { PipeName = pipeName },
+            [
+                new PipePingCommandHandler(),
+                new DelegateCommandHandler("drop.after.read", async (_, _) =>
+                {
+                    Interlocked.Increment(ref invokeCount);
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
+                    throw new EndOfStreamException("Simulated drop");
+                })
+            ],
+            NullLogger<RevitNamedPipeServer>.Instance);
+        await server.StartAsync(ct);
+
+        await using var client = new RevitIpcClient(
+            new RevitIpcOptions { PipeName = pipeName, RequestTimeout = TimeSpan.FromSeconds(5) },
+            NullLogger<RevitIpcClient>.Instance);
+
+        await client.PingAsync("warm", ct);
+        var response = await client.SendAsync(new IpcRequestEnvelope("drop-1", "drop.after.read"), ct);
+        Assert.False(response.Ok);
+        Assert.Equal(1, invokeCount);
+    }
+
+    [Fact]
     public async Task CallerCancellationThrowsOperationCanceledException()
     {
         if (!OperatingSystem.IsWindows())
@@ -350,5 +386,13 @@ public sealed class NamedPipeIpcRoundTripTests
             await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             return new IpcResponseEnvelope(request.Id, Ok: true);
         }
+    }
+
+    private sealed class DelegateCommandHandler(string method, Func<IpcRequestEnvelope, CancellationToken, Task<IpcResponseEnvelope>> callback)
+        : IRevitPipeCommandHandler
+    {
+        public string Method => method;
+        public Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) =>
+            callback(request, cancellationToken);
     }
 }

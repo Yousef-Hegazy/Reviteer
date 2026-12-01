@@ -51,7 +51,7 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
             {
                 return await SendOnStreamAsync(stream, request, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (wasReused && ex is IOException or EndOfStreamException)
+            catch (Exception ex) when (wasReused && ex is IOException or EndOfStreamException && !RevitIpcFailureClassifier.IsOutcomeUnknownFailure(ex))
             {
                 LogReconnectingStalePipe(_logger, ex, _options.PipeName);
                 await ResetConnectionAsync().ConfigureAwait(false);
@@ -167,12 +167,19 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             await clientStream.DisposeAsync().ConfigureAwait(false);
-            throw new TimeoutException(
+            var timeout = new TimeoutException(
                 $"Timed out after {_options.ConnectTimeout.TotalSeconds:F1}s connecting to RevitBridge pipe '{_options.PipeName}'.");
+            RevitIpcFailureClassifier.MarkConnectFailure(timeout);
+            throw timeout;
         }
-        catch
+        catch (Exception ex)
         {
             await clientStream.DisposeAsync().ConfigureAwait(false);
+            if (ex is not OperationCanceledException)
+            {
+                RevitIpcFailureClassifier.MarkConnectFailure(ex);
+            }
+
             throw;
         }
     }
@@ -184,6 +191,7 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
     {
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         requestCts.CancelAfter(_options.RequestTimeout);
+        var requestDispatched = false;
 
         try
         {
@@ -192,6 +200,7 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
                 request,
                 _options.MaxPayloadBytes,
                 requestCts.Token).ConfigureAwait(false);
+            requestDispatched = true;
 
             var response = await PipeClientFrameCodec.ReadResponseAsync(
                 stream,
@@ -200,8 +209,10 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
 
             if (!string.Equals(response.Id, request.Id, StringComparison.Ordinal))
             {
-                throw new RevitIpcException(
+                var mismatch = new RevitIpcException(
                     $"Mismatched IPC response id '{response.Id}' for request '{request.Id}'.");
+                RevitIpcFailureClassifier.MarkAfterDispatchFailure(mismatch);
+                throw mismatch;
             }
 
             return response;
@@ -209,12 +220,23 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             await ResetConnectionAsync().ConfigureAwait(false);
-            throw new TimeoutException(
+            var timeout = new TimeoutException(
                 $"IPC request '{request.Method}' timed out after {_options.RequestTimeout.TotalSeconds:F1}s.");
+            if (requestDispatched)
+            {
+                RevitIpcFailureClassifier.MarkAfterDispatchFailure(timeout);
+            }
+
+            throw timeout;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             await ResetConnectionAsync().ConfigureAwait(false);
+            if (requestDispatched && ex is not OperationCanceledException)
+            {
+                RevitIpcFailureClassifier.MarkAfterDispatchFailure(ex);
+            }
+
             throw;
         }
     }

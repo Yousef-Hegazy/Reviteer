@@ -13,15 +13,12 @@ using Reviteer.Desktop.Features.RevitIpc;
 
 namespace Reviteer.Desktop;
 
-internal static partial class Program
+public static partial class Program
 {
     [STAThread]
     private static void Main(string[] args)
     {
-        var services = new ServiceCollection();
-        ConfigureServices(services);
-
-        using var serviceProvider = services.BuildServiceProvider();
+        using var serviceProvider = BuildServiceProvider();
         var dispatcher = serviceProvider.GetRequiredService<IpcDispatcher>();
         var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Reviteer.Desktop");
 
@@ -167,6 +164,14 @@ internal static partial class Program
             """;
     }
 #endif
+
+    public static ServiceProvider BuildServiceProvider(Action<IServiceCollection>? configureOverrides = null)
+    {
+        var services = new ServiceCollection();
+        ConfigureServices(services);
+        configureOverrides?.Invoke(services);
+        return services.BuildServiceProvider();
+    }
 
     private static void ConfigureServices(IServiceCollection services)
     {

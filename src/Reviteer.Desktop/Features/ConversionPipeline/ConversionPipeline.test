@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.RevitIpc;
@@ -19,7 +20,7 @@ public sealed class ConversionPipelineTests
     public async Task RevitStatusReportsDisconnectedWhenPipeIsAbsent()
     {
         var options = new RevitIpcOptions { PipeName = "reviteer-test-" + Guid.NewGuid().ToString("N"), ConnectTimeout = TimeSpan.FromMilliseconds(100) };
-        var handler = new RevitStatusHandler(options, Microsoft.Extensions.Logging.Abstractions.NullLogger<RevitIpcClient>.Instance);
+        var handler = RevitStatusHandler.Create(options, Microsoft.Extensions.Logging.Abstractions.NullLogger<RevitIpcClient>.Instance);
         var result = await handler.HandleAsync(new IpcRequestEnvelope("status", "revit.status", null), TestContext.Current.CancellationToken);
         Assert.True(result.Ok);
         Assert.Contains("\"connected\":false", result.PayloadJson);
@@ -193,6 +194,168 @@ public sealed class ConversionPipelineTests
         Assert.All(diagnostics, d => Assert.StartsWith("gf-", d.ElementId));
     }
 
+    [Fact]
+    public async Task ConversionJobsRetainTerminalOutcomesAcrossRepeatedPollsAndPreventDuplicates()
+    {
+        using var fixture = new Fixture();
+        var stages = new FakeStages { BlockRevit = true };
+        var services = new ServiceCollection();
+        services.AddSingleton(fixture.Guard);
+        services.AddSingleton<IConversionStages>(stages);
+        services.AddSingleton<ConversionPipelineFacade>();
+        services.AddSingleton<ConversionJobs>();
+        await using var provider = services.BuildServiceProvider();
+
+        var jobs = provider.GetRequiredService<ConversionJobs>();
+        var id = jobs.Start(fixture.Request);
+        await stages.RevitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var runningPoll = jobs.Poll(id);
+        Assert.Equal("running", runningPoll.Status);
+        var duplicateEx = Assert.Throws<InvalidOperationException>(() => jobs.Start(fixture.Request));
+        Assert.Equal("CONVERSION_ALREADY_RUNNING", duplicateEx.Message);
+
+        stages.ReleaseRevit.SetResult();
+        ConversionJobSnapshot? terminal = null;
+        for (var i = 0; i < 40; i++)
+        {
+            terminal = jobs.Poll(id);
+            if (terminal.Status != "running") break;
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+        }
+
+        Assert.NotNull(terminal);
+        Assert.Equal("completed", terminal!.Status);
+        Assert.Equal("succeeded", terminal.OutcomeKind);
+        Assert.True(terminal.Result?.Build.Succeeded);
+
+        var secondPoll = jobs.Poll(id);
+        var thirdPoll = jobs.Poll(id);
+        Assert.Equal("completed", secondPoll.Status);
+        Assert.Equal("succeeded", secondPoll.OutcomeKind);
+        Assert.Empty(secondPoll.Progress);
+        Assert.Equal(terminal.Result, secondPoll.Result);
+        Assert.Equal("completed", thirdPoll.Status);
+        Assert.Equal(terminal.Result, thirdPoll.Result);
+    }
+
+    [Fact]
+    public async Task ConversionJobsDistinguishConfirmedFailureFromUnknownOutcomeAfterDispatch()
+    {
+        using var fixture = new Fixture();
+        var timeoutAfterDispatch = new TimeoutException("IPC request 'buildModel' timed out after 300.0s.");
+        RevitIpcFailureClassifier.MarkAfterDispatchFailure(timeoutAfterDispatch);
+
+        var unknownStages = new ThrowingRevitStages(timeoutAfterDispatch);
+        var unknownServices = new ServiceCollection();
+        unknownServices.AddSingleton(fixture.Guard);
+        unknownServices.AddSingleton<IConversionStages>(unknownStages);
+        unknownServices.AddSingleton<ConversionPipelineFacade>();
+        unknownServices.AddSingleton<ConversionJobs>();
+        await using var unknownProvider = unknownServices.BuildServiceProvider();
+
+        var unknownJobs = unknownProvider.GetRequiredService<ConversionJobs>();
+        var unknownId = unknownJobs.Start(fixture.Request);
+        ConversionJobSnapshot unknownPoll = unknownJobs.Poll(unknownId);
+        for (var i = 0; i < 40 && unknownPoll.Status == "running"; i++)
+        {
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+            unknownPoll = unknownJobs.Poll(unknownId);
+        }
+
+        Assert.Equal("unknown", unknownPoll.Status);
+        Assert.Equal("unknown", unknownPoll.OutcomeKind);
+        Assert.Equal("REVIT_OUTCOME_TIMEOUT", unknownPoll.Error);
+        Assert.False(unknownPoll.OutputFileExistsOnDisk);
+        Assert.Equal("unknown", unknownJobs.Poll(unknownId).Status);
+
+        var connectTimeout = new TimeoutException("Timed out connecting to pipe.");
+        RevitIpcFailureClassifier.MarkConnectFailure(connectTimeout);
+        var unavailableStages = new ThrowingRevitStages(connectTimeout);
+        var unavailableServices = new ServiceCollection();
+        unavailableServices.AddSingleton(fixture.Guard);
+        unavailableServices.AddSingleton<IConversionStages>(unavailableStages);
+        unavailableServices.AddSingleton<ConversionPipelineFacade>();
+        unavailableServices.AddSingleton<ConversionJobs>();
+        await using var unavailableProvider = unavailableServices.BuildServiceProvider();
+
+        var unavailableJobs = unavailableProvider.GetRequiredService<ConversionJobs>();
+        var unavailableId = unavailableJobs.Start(fixture.Request);
+        ConversionJobSnapshot unavailablePoll = unavailableJobs.Poll(unavailableId);
+        for (var i = 0; i < 40 && unavailablePoll.Status == "running"; i++)
+        {
+            await Task.Delay(25, TestContext.Current.CancellationToken);
+            unavailablePoll = unavailableJobs.Poll(unavailableId);
+        }
+
+        Assert.Equal("failed", unavailablePoll.Status);
+        Assert.Equal("confirmed_failure", unavailablePoll.OutcomeKind);
+        Assert.Equal("REVIT_NOT_CONNECTED", unavailablePoll.Error);
+        Assert.Equal("failed", unavailableJobs.Poll(unavailableId).Status);
+    }
+
+    [Fact]
+    public async Task OutputPathResolverAndFacadePreventSilentReplacementOfExistingRvt()
+    {
+        using var fixture = new Fixture();
+        var existingDefault = Path.Combine(Path.GetDirectoryName(fixture.Request.CadPaths[0])!, "drawing.rvt");
+        await File.WriteAllTextAsync(existingDefault, "existing-rvt", TestContext.Current.CancellationToken);
+
+        var resolved = OutputPathResolver.ResolveForCadPaths(fixture.Request.CadPaths, fixture.Guard);
+        Assert.True(resolved.DefaultOutputExists);
+        Assert.Equal(existingDefault, resolved.AutoRenamedFrom);
+        Assert.EndsWith("drawing_reviteer.rvt", resolved.OutputPath, StringComparison.OrdinalIgnoreCase);
+
+        var stages = new FakeStages();
+        var facade = new ConversionPipelineFacade(fixture.Guard, stages);
+        var collidingRequest = fixture.Request with { OutputPath = existingDefault };
+        await Assert.ThrowsAsync<OutputFileExistsException>(() =>
+            facade.ConvertAsync(collidingRequest, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Null(stages.Output);
+        Assert.Equal("existing-rvt", await File.ReadAllTextAsync(existingDefault, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task RevitAvailabilityDetectorReportsActionableStates()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-avail-" + Guid.NewGuid().ToString("N"));
+        var pf = Path.Combine(tempRoot, "pf");
+        var appData = Path.Combine(tempRoot, "appdata");
+        try
+        {
+            var revitDir = Path.Combine(pf, "Autodesk", "Revit 2027");
+            Directory.CreateDirectory(revitDir);
+            await File.WriteAllTextAsync(Path.Combine(revitDir, "Revit.exe"), "stub", TestContext.Current.CancellationToken);
+
+            var options = new RevitIpcOptions { PipeName = "unused-" + Guid.NewGuid().ToString("N") };
+            var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<RevitIpcClient>.Instance;
+
+            var missingAddin = new RevitAvailabilityDetector(options, logger, _ => Task.FromResult(false), pf, appData, () => false);
+            var s1 = await missingAddin.InspectAsync(TestContext.Current.CancellationToken);
+            Assert.Equal("addin_not_registered", s1.State);
+
+            var addinDir = Path.Combine(appData, "Autodesk", "Revit", "Addins", "2027");
+            Directory.CreateDirectory(addinDir);
+            var dllPath = Path.Combine(addinDir, "Reviteer.RevitBridge.dll");
+            await File.WriteAllTextAsync(dllPath, "dll", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(addinDir, "Reviteer.Dev.addin"), $"<RevitAddIns><AddIn><Assembly>{dllPath}</Assembly></AddIn></RevitAddIns>", TestContext.Current.CancellationToken);
+
+            var notRunning = new RevitAvailabilityDetector(options, logger, _ => Task.FromResult(false), pf, appData, () => false);
+            var s2 = await notRunning.InspectAsync(TestContext.Current.CancellationToken);
+            Assert.Equal("revit_not_running", s2.State);
+            Assert.True(s2.AddinRegistered);
+            Assert.True(s2.AddinAssemblyPresent);
+
+            var unresponsive = new RevitAvailabilityDetector(options, logger, _ => Task.FromResult(false), pf, appData, () => true);
+            var s3 = await unresponsive.InspectAsync(TestContext.Current.CancellationToken);
+            Assert.Equal("revit_running_addin_unresponsive", s3.State);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, true);
+        }
+    }
+
     private sealed class FakeIngestion(RawCadGraph graph) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) => Task.FromResult(graph);
@@ -245,6 +408,16 @@ public sealed class ConversionPipelineTests
             if (BlockRevit) await ReleaseRevit.Task.WaitAsync(token);
             return new BuildRevitModelResponse(true, output, [], [], [], 0);
         }
+    }
+
+    private sealed class ThrowingRevitStages(Exception exception) : IConversionStages
+    {
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph()]);
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides overrides, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Walls = [new WallElement("wall", "level", new Point2(0, 0), new Point2(1000, 0), 200, 3000)] }, [], []));
+        public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromException<BuildRevitModelResponse>(exception);
     }
     private sealed class Fixture : IDisposable
     {

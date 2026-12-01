@@ -54,6 +54,9 @@ try {
         if ($full -or @($dotnetChanged | Where-Object { $_ -match '^src/Reviteer\.RevitBridge/' }).Count) { $tests += 'Revit' }
         foreach ($file in $dotnetChanged) { if ($file -match '^tests/Reviteer\.Tests\.([^/]+)/') { $tests += $Matches[1] } }
         foreach ($test in @($tests | Sort-Object -Unique)) { Run dotnet @('test',"tests/Reviteer.Tests.$test/Reviteer.Tests.$test.csproj") }
+        if ($full -or @($dotnetChanged | Where-Object { $_ -match '^src/Reviteer\.Desktop/' }).Count) {
+            Run dotnet @('test','src/Reviteer.Desktop/Features/ConversionPipeline/ConversionPipeline.Tests.csproj')
+        }
     }
     $ui = @($files | Where-Object { $_ -match '^src/Reviteer\.Desktop\.UI/' })
     if ($ui.Count) {

@@ -1,3 +1,4 @@
+import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
 import type { BuildRevitModelResponse, FirmProfile } from '@/shared/contracts/generated';
 
 export type SidebarTab = 'import' | 'layers' | 'audit';
@@ -13,6 +14,8 @@ export interface QueuedCadFile {
   readonly role: 'primary' | 'xref';
   readonly detail?: string;
   readonly status: CadFileStatus;
+  readonly suggestedOutputPath?: string | null;
+  readonly autoRenamedFrom?: string | null;
 }
 
 export interface FirmProfileOption {
@@ -39,6 +42,7 @@ export interface ConversionStartRequest {
   readonly profilePath: string;
   readonly templatePath: string | null;
   readonly outputPath: string;
+  readonly overwriteExisting?: boolean;
 }
 
 export interface ConversionProgressEvent {
@@ -51,12 +55,23 @@ export interface ConversionResultPayload {
   readonly warnings: readonly string[];
 }
 
+export type ConversionOutcomeKind =
+  | 'running'
+  | 'succeeded'
+  | 'partial'
+  | 'cancelled'
+  | 'confirmed_failure'
+  | 'unknown';
+
 export interface ConversionJobSnapshot {
   readonly id: string;
-  readonly status: 'running' | 'completed' | 'cancelled' | 'failed';
+  readonly status: 'running' | 'completed' | 'cancelled' | 'failed' | 'unknown';
   readonly progress: readonly ConversionProgressEvent[];
   readonly result: ConversionResultPayload | null;
   readonly error: string | null;
+  readonly outcomeKind?: ConversionOutcomeKind | null;
+  readonly outputFileExistsOnDisk?: boolean | null;
+  readonly revitAvailability?: RevitAvailabilityStatus | null;
 }
 
 export interface ValidationOutcome {

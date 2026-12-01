@@ -9,6 +9,7 @@ import type {
 import { waitForPendingPreviewClear } from '@/features/project-import/api/previewSessionIpc';
 import { createQueuedCadFile } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import type { OpenRevitDocumentResponse } from '@/shared/contracts/generated';
 
 interface ConversionJobIdResponse {
   readonly id: string;
@@ -70,11 +71,59 @@ export async function listFirmProfiles(): Promise<readonly FirmProfileOption[]> 
 export async function browseCadFilesFromHost(): Promise<readonly QueuedCadFile[] | null> {
   try {
     const selected = await photinoBridge.invoke<
-      Array<{ name: string; path: string; sizeBytes: number; detail?: string }>
+      Array<{
+        name: string;
+        path: string;
+        sizeBytes: number;
+        detail?: string;
+        suggestedOutputPath?: string | null;
+        autoRenamedFrom?: string | null;
+      }>
     >('files.browseCad', undefined, 300_000);
     return selected
       .map((item) => createQueuedCadFile(item))
       .filter((item): item is QueuedCadFile => item !== null);
+  } catch (error) {
+    if (isMissingIpcMockOrHandler(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export interface OutputPathResolution {
+  readonly outputPath: string;
+  readonly defaultOutputExists: boolean;
+  readonly autoRenamedFrom: string | null;
+}
+
+export async function resolveOutputPathFromHost(
+  cadPaths: readonly string[],
+): Promise<OutputPathResolution | null> {
+  if (cadPaths.length === 0) {
+    return null;
+  }
+  try {
+    return await photinoBridge.invoke<OutputPathResolution>('files.resolveOutputPath', {
+      cadPaths,
+    });
+  } catch (error) {
+    if (isMissingIpcMockOrHandler(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function browseOutputPathFromHost(
+  currentOutputPath?: string,
+): Promise<{ path: string; exists: boolean } | null> {
+  try {
+    return await photinoBridge.invoke<{ path: string; exists: boolean } | null>(
+      'files.browseOutput',
+      { currentOutputPath },
+      300_000,
+    );
   } catch (error) {
     if (isMissingIpcMockOrHandler(error)) {
       return null;
@@ -160,12 +209,22 @@ export async function cancelConversionJob(id: string): Promise<boolean> {
   }
 }
 
-export async function openOutputInRevit(path: string): Promise<boolean> {
+export async function openOutputInRevit(
+  path: string,
+): Promise<OpenRevitDocumentResponse> {
   try {
-    return await photinoBridge.invoke<boolean>('files.openInRevit', { path }, 30_000);
+    const result = await photinoBridge.invoke<OpenRevitDocumentResponse | boolean>(
+      'files.openInRevit',
+      { path },
+      30_000,
+    );
+    if (typeof result === 'boolean') {
+      return { opened: result, is3DView: false };
+    }
+    return result;
   } catch (error) {
     if (isMissingIpcMockOrHandler(error)) {
-      return true;
+      return { opened: true, is3DView: false };
     }
     throw error;
   }

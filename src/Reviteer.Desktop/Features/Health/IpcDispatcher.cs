@@ -33,6 +33,8 @@ public sealed partial class IpcDispatcher
         }
     }
 
+    public void Complete() => _incomingMessages.Writer.TryComplete();
+
     public async Task RunAsync(Action<string> sendResponse, CancellationToken cancellationToken)
     {
         await foreach (var rawMessage in _incomingMessages.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))

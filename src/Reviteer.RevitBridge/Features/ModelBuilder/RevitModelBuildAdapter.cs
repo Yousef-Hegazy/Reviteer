@@ -148,7 +148,9 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     public IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model)
         => _typeLookup.PreflightRequiredCategories(model);
 
-    public void Save(string outputPath)
+    public void Save(string outputPath) => Save(outputPath, overwriteExisting: false);
+
+    public void Save(string outputPath, bool overwriteExisting)
     {
         if (_doc.IsFamilyDocument)
         {
@@ -160,12 +162,17 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
             throw new InvalidOperationException("Active Revit document is read-only and cannot be saved.");
         }
 
+        var fullOutputPath = Path.GetFullPath(outputPath);
+        if (!overwriteExisting && File.Exists(fullOutputPath))
+        {
+            throw new InvalidOperationException($"Refusing to overwrite existing Revit file '{fullOutputPath}'.");
+        }
+
         RevitDocumentationHelper.CreateRequestedDocuments(_doc, _documentOptions, _createdWalls, _warnings);
         RevitDocumentationHelper.EnsureFittedIsometricStartingView(_doc, _warnings);
         if (_group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Model transaction group failed.");
         _finished = true;
 
-        var fullOutputPath = Path.GetFullPath(outputPath);
         var parentDir = Path.GetDirectoryName(fullOutputPath);
         if (!string.IsNullOrWhiteSpace(parentDir))
         {
@@ -179,7 +186,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         }
         else
         {
-            _doc.SaveAs(fullOutputPath, new SaveAsOptions { OverwriteExistingFile = true, Compact = true });
+            _doc.SaveAs(fullOutputPath, new SaveAsOptions { OverwriteExistingFile = overwriteExisting, Compact = true });
         }
     }
 

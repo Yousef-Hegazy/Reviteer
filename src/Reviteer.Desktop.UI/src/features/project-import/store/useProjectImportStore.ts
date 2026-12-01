@@ -3,9 +3,11 @@ import { usePreflightStore } from '@/features/preflight-exceptions/store/usePref
 import { clearConversionPreview } from '@/features/project-import/api/previewSessionIpc';
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
+import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
 import type {
   CadFileKind,
   ConversionJobSnapshot,
+  ConversionOutcomeKind,
   ConversionResultPayload,
   PipelineStageId,
   PipelineStageItem,
@@ -21,7 +23,8 @@ export type JobStatus =
   | 'running'
   | 'completed'
   | 'cancelled'
-  | 'failed';
+  | 'failed'
+  | 'unknown';
 
 export type PipelineRunMode = 'idle' | 'validation' | 'build';
 
@@ -49,6 +52,9 @@ function idleInputReset(validationRevision: number) {
     stages: createInitialStages(),
     warnings: [] as string[],
     error: null,
+    outcomeKind: null as ConversionOutcomeKind | null,
+    outputFileExistsOnDisk: null as boolean | null,
+    revitAvailability: null as RevitAvailabilityStatus | null,
     elapsedMs: 0,
     startedAtMs: null,
     lastResult: null,
@@ -97,7 +103,8 @@ export function parseCadKind(fileName: string): CadFileKind | null {
 }
 
 export function createQueuedCadFile(
-  file: Pick<QueuedCadFile, 'name' | 'path' | 'sizeBytes'> & Partial<Pick<QueuedCadFile, 'detail'>>,
+  file: Pick<QueuedCadFile, 'name' | 'path' | 'sizeBytes'> &
+    Partial<Pick<QueuedCadFile, 'detail' | 'suggestedOutputPath' | 'autoRenamedFrom'>>,
 ): QueuedCadFile | null {
   const kind = parseCadKind(file.name);
   if (!kind) {
@@ -113,6 +120,8 @@ export function createQueuedCadFile(
     role: isXref ? 'xref' : 'primary',
     detail: file.detail,
     status: isXref ? 'xref' : 'ready',
+    suggestedOutputPath: file.suggestedOutputPath,
+    autoRenamedFrom: file.autoRenamedFrom,
   };
 }
 
@@ -123,6 +132,7 @@ export interface ProjectImportState {
   files: QueuedCadFile[];
   selectedProfileId: string;
   outputPath: string;
+  autoRenamedFrom: string | null;
   runMode: PipelineRunMode;
   activeInputKey: string | null;
   validatedInputKey: string | null;
@@ -135,6 +145,9 @@ export interface ProjectImportState {
   stages: PipelineStageItem[];
   warnings: string[];
   error: string | null;
+  outcomeKind: ConversionOutcomeKind | null;
+  outputFileExistsOnDisk: boolean | null;
+  revitAvailability: RevitAvailabilityStatus | null;
   elapsedMs: number;
   startedAtMs: number | null;
   lastResult: ConversionResultPayload | null;
@@ -143,6 +156,7 @@ export interface ProjectImportState {
   setRulesSheetOpen: (open: boolean) => void;
   addFiles: (incoming: readonly QueuedCadFile[]) => void;
   removeFile: (id: string) => void;
+  setOutputPath: (outputPath: string, autoRenamedFrom?: string | null) => void;
   selectProfile: (profileId: string) => void;
   startValidation: (inputKey?: string | null) => void;
   finishValidation: (outcome: ValidationOutcome, inputKey?: string | null, expectedRevision?: number) => void;
@@ -184,13 +198,18 @@ function advanceStages(
       if (i < stageIndex) {
         next[i].state = next[i].id === 'Enrichment' && hasWarnings ? 'warning' : 'completed';
       } else if (i === stageIndex) {
-        next[i].state = finalStatus === 'failed' ? 'failed' : 'running';
+        next[i].state =
+          finalStatus === 'failed'
+            ? 'failed'
+            : finalStatus === 'unknown'
+              ? 'warning'
+              : 'running';
       }
     }
-  } else if (finalStatus === 'failed') {
+  } else if (finalStatus === 'failed' || finalStatus === 'unknown') {
     const runningIdx = next.findIndex((s) => s.state === 'running');
     const targetIdx = runningIdx >= 0 ? runningIdx : 0;
-    next[targetIdx].state = 'failed';
+    next[targetIdx].state = finalStatus === 'unknown' ? 'warning' : 'failed';
   }
 
   return next;
@@ -203,6 +222,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   files: [],
   selectedProfileId: DEFAULT_FIRM_PROFILES[0]?.id ?? '',
   outputPath: 'output/Reviteer_Model.rvt',
+  autoRenamedFrom: null,
   runMode: 'idle',
   activeInputKey: null,
   validatedInputKey: null,
@@ -215,6 +235,9 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   stages: createInitialStages(),
   warnings: [],
   error: null,
+  outcomeKind: null,
+  outputFileExistsOnDisk: null,
+  revitAvailability: null,
   elapsedMs: 0,
   startedAtMs: null,
   lastResult: null,
@@ -239,7 +262,11 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         byPath.set(item.path.toLowerCase(), item);
       }
       const files = Array.from(byPath.values());
-      const outputPath = deriveOutputPath(files);
+      const hostSuggested = incoming.find((item) => item.suggestedOutputPath);
+      const outputPath = hostSuggested?.suggestedOutputPath ?? deriveOutputPath(files);
+      const autoRenamedFrom = hostSuggested?.suggestedOutputPath
+        ? (hostSuggested.autoRenamedFrom ?? null)
+        : null;
       useViewportStore.getState().clearPreviewState();
       usePreflightStore.getState().clearTemporaryMappings();
       if (hadActiveState) {
@@ -248,6 +275,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       return {
         files,
         outputPath,
+        autoRenamedFrom,
         importRevision: state.importRevision + 1,
         ...idleInputReset(state.validationRevision),
       };
@@ -270,6 +298,36 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       return {
         files,
         outputPath,
+        autoRenamedFrom: null,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
+    }),
+
+  setOutputPath: (outputPath, autoRenamedFrom = null) =>
+    set((state) => {
+      if (state.jobStatus === 'running' || state.isStartingJob) {
+        return state;
+      }
+      if (state.outputPath === outputPath && state.autoRenamedFrom === autoRenamedFrom) {
+        return state;
+      }
+      const pathChanged = state.outputPath !== outputPath;
+      if (!pathChanged) {
+        return { autoRenamedFrom };
+      }
+      const hadActiveState =
+        state.validatedInputKey !== null ||
+        state.activeInputKey !== null ||
+        state.jobStatus !== 'idle';
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      if (hadActiveState) {
+        void clearConversionPreview([state.outputPath, outputPath]);
+      }
+      return {
+        outputPath,
+        autoRenamedFrom,
         importRevision: state.importRevision + 1,
         ...idleInputReset(state.validationRevision),
       };
@@ -439,6 +497,9 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         stages: nextStages,
         warnings: combinedWarnings,
         error: snapshot.error ?? buildError ?? state.error,
+        outcomeKind: snapshot.outcomeKind ?? state.outcomeKind,
+        outputFileExistsOnDisk: snapshot.outputFileExistsOnDisk ?? state.outputFileExistsOnDisk,
+        revitAvailability: snapshot.revitAvailability ?? state.revitAvailability,
         validatedInputKey,
         lastResult: snapshot.result ?? state.lastResult,
         elapsedMs: state.startedAtMs ? Math.max(0, nowMs - state.startedAtMs) : state.elapsedMs,
@@ -496,6 +557,9 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       stages: createInitialStages(),
       warnings: [],
       error: null,
+      outcomeKind: null,
+      outputFileExistsOnDisk: null,
+      revitAvailability: null,
       elapsedMs: 0,
       startedAtMs: null,
       lastResult: null,

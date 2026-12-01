@@ -21,9 +21,8 @@ Check 'Static security, async and architecture' {
     Scan '(\beval\s*\(|dangerouslySetInnerHTML|tailwind\.config\.)' @('*.ts','*.tsx','!**/node_modules/**','!**/wwwroot/**')
     Scan '\bcreateContext\s*[<(]' @('*.ts','*.tsx','!**/node_modules/**','!**/wwwroot/**','!src/Reviteer.Desktop.UI/src/shared/ui/**')
 }
+Check 'Starter template manifest' { & powershell -ExecutionPolicy Bypass -File templates/verify-starter.ps1 }
 Check 'dotnet format' { & dotnet format Reviteer.sln --verify-no-changes }
-Check 'Release clean build' { & dotnet build Reviteer.sln -c Release --no-incremental }
-Check 'Full .NET tests' { & dotnet test Reviteer.sln -c Release --no-build }
 Push-Location 'src/Reviteer.Desktop.UI'
 try {
     Check 'ESLint' { & npx eslint . }
@@ -31,6 +30,12 @@ try {
     Check 'Vitest' { & npx vitest run }
     Check 'Frontend build' { & npm run build }
 } finally { Pop-Location }
+Check 'Release clean build' { & dotnet build Reviteer.sln -c Release --no-incremental }
+Check 'Full .NET tests' {
+    & dotnet test Reviteer.sln -c Release --no-build
+    if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }
+    & dotnet test src/Reviteer.Desktop/Features/ConversionPipeline/ConversionPipeline.Tests.csproj -c Release
+}
 Write-Host "`n========== Gate 2 Sign-Off Summary =========="
 Write-Host "UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss'))"
 foreach ($result in $results) { Write-Host "- $($result.Name): $($result.Result)" }
