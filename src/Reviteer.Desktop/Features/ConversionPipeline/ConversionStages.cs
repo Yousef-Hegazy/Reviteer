@@ -292,6 +292,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         SemanticBuildingModel model;
         var stackingWarnings = new List<string>();
         var levelAssignments = planResolution.LevelAssignments.ToArray();
+        var alignmentReportsByLevel = new Dictionary<string, FloorAlignmentReport>(StringComparer.Ordinal);
 
         if (floorInputs.Count > 0)
         {
@@ -319,12 +320,16 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             }
             stackingWarnings.AddRange(stacked.Warnings);
 
-            var alignmentByLevel = stacked.AlignmentReports.ToDictionary(r => r.LevelId, r => r.Method.ToString(), StringComparer.Ordinal);
+            foreach (var report in stacked.AlignmentReports)
+            {
+                alignmentReportsByLevel[report.LevelId] = report;
+            }
+
             for (var i = 0; i < levelAssignments.Length; i++)
             {
-                if (alignmentByLevel.TryGetValue(levelAssignments[i].LevelId, out var alignMethod))
+                if (alignmentReportsByLevel.TryGetValue(levelAssignments[i].LevelId, out var alignReport))
                 {
-                    levelAssignments[i] = levelAssignments[i] with { AlignmentMethod = alignMethod };
+                    levelAssignments[i] = levelAssignments[i] with { AlignmentMethod = alignReport.Method.ToString() };
                 }
             }
         }
@@ -334,11 +339,21 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             model = new SemanticBuildingModel { Levels = [fallbackLevel] };
         }
 
-        var activePlanGraphs = planResolution.PlanSlices.Count > 0
-            ? planResolution.PlanSlices.Select(s => s.Graph).ToArray()
-            : graphs;
+        var textSlices = planResolution.PlanSlices
+            .Select(slice =>
+            {
+                alignmentReportsByLevel.TryGetValue(slice.LevelId, out var report);
+                return new CadTextSlicePlacement(
+                    slice.Graph,
+                    slice.LevelId,
+                    slice.LevelName,
+                    report?.OffsetXMm ?? 0,
+                    report?.OffsetYMm ?? 0,
+                    report?.RotationDeg ?? 0);
+            })
+            .ToArray();
         var textResult = CadTextExtractor.Apply(
-            activePlanGraphs,
+            textSlices,
             model,
             settings,
             layer =>
@@ -395,7 +410,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         BuildRevitAsync(model, templatePath, output, settings, overwriteExisting: false, token);
 
     public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
-        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? null : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
+        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 

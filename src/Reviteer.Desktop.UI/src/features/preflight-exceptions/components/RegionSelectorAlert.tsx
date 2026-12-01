@@ -14,6 +14,7 @@ interface RegionSelectorAlertProps {
   onKeepOnly: (region: PreflightRegionSummary) => void;
   onExclude: (region: PreflightRegionSummary) => void;
   onRestore?: (region: PreflightRegionSummary) => void;
+  onEditRole?: (region: PreflightRegionSummary) => void;
 }
 
 export function RegionSelectorAlert({
@@ -25,6 +26,7 @@ export function RegionSelectorAlert({
   onKeepOnly,
   onExclude,
   onRestore,
+  onEditRole,
 }: RegionSelectorAlertProps) {
   const { t } = useTranslation();
 
@@ -33,6 +35,7 @@ export function RegionSelectorAlert({
   }
 
   const includedRegions = regions.filter((r) => (r.activeCount ?? r.elementCount) > 0);
+  const uncertainRegions = regions.filter((r) => r.roleConfidence === 'Uncertain');
   const totalActive = regions.reduce((sum, r) => sum + (r.activeCount ?? r.elementCount), 0);
   const totalElements = regions.reduce((sum, r) => sum + r.elementCount, 0);
 
@@ -44,6 +47,14 @@ export function RegionSelectorAlert({
           {t('preflight.regions.heading', { count: regions.length })}
         </p>
         <p className="text-muted-foreground">{t('preflight.regions.description')}</p>
+        {uncertainRegions.length > 0 && (
+          <p
+            data-testid="uncertain-regions-warning"
+            className="rounded border border-status-amber-border bg-card px-2 py-1 text-[11px] font-medium text-status-amber"
+          >
+            {t('preflight.regions.uncertainRolesWarning', { count: uncertainRegions.length })}
+          </p>
+        )}
         <div
           data-testid="region-export-scope-summary"
           className="flex flex-wrap items-center gap-1.5 rounded border bg-card px-2 py-1 text-[11px] font-medium text-foreground tabular-nums"
@@ -64,9 +75,24 @@ export function RegionSelectorAlert({
             const totalCount = region.elementCount;
             const activeCount = region.activeCount ?? totalCount;
             const isExcluded = region.status === 'excluded' || activeCount === 0;
+            const isRoleExcluded =
+              isExcluded &&
+              (region.exclusionKind === 'role' ||
+                region.role === 'SectionElevation' ||
+                region.role === 'Detail' ||
+                region.role === 'Reference');
+            const isManualExcluded = isExcluded && !isRoleExcluded;
+            const isUncertain = region.roleConfidence === 'Uncertain';
             const isPartial = !isExcluded && (region.status === 'partial' || activeCount < totalCount);
             const isSelected = selectedRegionId === region.id;
             const isFocused = focusedRegionId === region.id;
+            const translatedRole = region.role
+              ? t(`projectImport.coordination.regionRoles.${region.role}`, { defaultValue: region.role })
+              : t('projectImport.coordination.regionRoles.Reference');
+            const explanation =
+              region.roleUncertaintyReason ??
+              (isRoleExcluded ? t('preflight.regions.excludedByRoleHint') : null) ??
+              region.roleEvidence;
             return (
               <div
                 key={region.id}
@@ -84,9 +110,15 @@ export function RegionSelectorAlert({
                     <span className="text-muted-foreground tabular-nums">
                       {t('preflight.regions.activeOfTotal', { active: activeCount, total: totalCount })}
                     </span>
-                    {isExcluded ? (
+                    {isRoleExcluded ? (
                       <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                        {t('preflight.regions.excludedBadge')}
+                        {t('preflight.regions.excludedByRoleBadge', { role: translatedRole })}
+                      </Badge>
+                    ) : isManualExcluded ? (
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        {region.exclusionKind === 'manual'
+                          ? t('preflight.regions.excludedManualBadge')
+                          : t('preflight.regions.excludedBadge')}
                       </Badge>
                     ) : isPartial ? (
                       <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-[10px] text-status-amber">
@@ -95,6 +127,11 @@ export function RegionSelectorAlert({
                     ) : (
                       <Badge variant="outline" className="border-status-green-border bg-status-green-bg text-[10px] text-status-green">
                         {isSelected ? t('preflight.regions.selectedBadge') : t('preflight.regions.includedBadge')}
+                      </Badge>
+                    )}
+                    {isUncertain && (
+                      <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-[10px] text-status-amber">
+                        {t('preflight.regions.uncertainRoleBadge')}
                       </Badge>
                     )}
                     {isFocused && (
@@ -106,6 +143,11 @@ export function RegionSelectorAlert({
                   {region.sampleText && (
                     <p className="truncate font-mono text-[11px] text-muted-foreground">
                       {region.sampleText}
+                    </p>
+                  )}
+                  {(isUncertain || isRoleExcluded) && explanation && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {explanation}
                     </p>
                   )}
                 </div>
@@ -122,7 +164,19 @@ export function RegionSelectorAlert({
                       <span>{isFocused ? t('preflight.regions.unfocus') : t('preflight.regions.focus')}</span>
                     </Button>
                   )}
-                  {isExcluded && onRestore ? (
+                  {isRoleExcluded ? (
+                    onEditRole && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => onEditRole(region)}
+                      >
+                        {t('preflight.regions.editRole')}
+                      </Button>
+                    )
+                  ) : isManualExcluded && onRestore ? (
                     <Button
                       type="button"
                       size="xs"
@@ -143,6 +197,17 @@ export function RegionSelectorAlert({
                           onClick={() => onRestore(region)}
                         >
                           {t('preflight.regions.restore')}
+                        </Button>
+                      )}
+                      {isUncertain && onEditRole && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={disabled}
+                          onClick={() => onEditRole(region)}
+                        >
+                          {t('preflight.regions.editRole')}
                         </Button>
                       )}
                       <Button

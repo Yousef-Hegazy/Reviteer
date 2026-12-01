@@ -44,6 +44,7 @@ public sealed class RevitViewGenerationAdapter
             .OrderBy(t => t.Id.Value)
             .FirstOrDefault();
 
+        var claimedPlanIds = new HashSet<long>();
         var floorPlans = new List<ViewPlan>();
         foreach (var descriptor in plan.FloorPlans)
         {
@@ -52,7 +53,8 @@ public sealed class RevitViewGenerationAdapter
                 continue;
             }
 
-            var view = CreateOrReusePlan(doc, planType, level, descriptor, templates, usedNames, warnings);
+            var view = CreateOrReusePlan(doc, planType, level, descriptor, templates, usedNames, claimedPlanIds, warnings);
+            claimedPlanIds.Add(view.Id.Value);
             floorPlans.Add(view);
         }
 
@@ -60,7 +62,7 @@ public sealed class RevitViewGenerationAdapter
         if (plan.RoofPlan is { } roofDesc && planType is not null && roofDesc.LevelId is not null
             && levelsById.TryGetValue(roofDesc.LevelId, out var roofLevel))
         {
-            roofPlan = CreateOrReusePlan(doc, planType, roofLevel, roofDesc, templates, usedNames, warnings);
+            roofPlan = CreateOrReusePlan(doc, planType, roofLevel, roofDesc, templates, usedNames, claimedPlanIds, warnings);
         }
 
         var elevations = new List<ViewSection>();
@@ -126,16 +128,19 @@ public sealed class RevitViewGenerationAdapter
         ViewDescriptor descriptor,
         IReadOnlyList<View> templates,
         HashSet<string> usedNames,
+        HashSet<long> claimedPlanIds,
         ICollection<string> warnings)
     {
         var existing = new FilteredElementCollector(doc)
             .OfClass(typeof(ViewPlan))
             .Cast<ViewPlan>()
-            .FirstOrDefault(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan && v.GenLevel?.Id == level.Id
-                && string.Equals(v.Name, descriptor.Name, StringComparison.OrdinalIgnoreCase));
+            .Where(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan && v.GenLevel?.Id == level.Id && !claimedPlanIds.Contains(v.Id.Value))
+            .OrderByDescending(v => string.Equals(v.Name, descriptor.Name, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(v => v.Id.Value)
+            .FirstOrDefault();
 
         var view = existing ?? ViewPlan.Create(doc, planType.Id, level.Id);
-        if (existing is null)
+        if (existing is null || !string.Equals(existing.Name, descriptor.Name, StringComparison.OrdinalIgnoreCase))
         {
             usedNames.Remove(view.Name);
             var resolved = ElementNameResolver.ResolveUniqueName(descriptor.Name, usedNames, "FloorPlan");
@@ -143,6 +148,9 @@ public sealed class RevitViewGenerationAdapter
         }
 
         TryApplyTemplate(view, descriptor.ViewTemplateName, templates);
+        if (view.CropBoxActive) view.CropBoxActive = false;
+        if (view.CropBoxVisible) view.CropBoxVisible = false;
+        try { view.DetailLevel = ViewDetailLevel.Medium; } catch { /* View template may lock detail level. */ }
         return view;
     }
 

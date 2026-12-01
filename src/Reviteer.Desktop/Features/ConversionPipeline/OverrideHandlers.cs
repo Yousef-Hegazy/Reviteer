@@ -109,7 +109,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
             matchedRoomName = t.MatchedRoomName,
             matchedRoomNumber = t.MatchedRoomNumber,
             hasEntityOverride = t.HasEntityOverride,
-            levelName = defaultLevelName
+            levelName = t.LevelName ?? defaultLevelName
         }).ToArray();
         var textReviewCount = textDiagnostics.Count(t =>
             t.Disposition != CadTextDisposition.Ignore &&
@@ -141,12 +141,25 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
             .OrderBy(layer => layer, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
+        var coordRegions = preview.Coordination?.Regions ?? [];
         var detectedRegions = CadSpatialRegions.Detect(preview.RawCadGraph);
         var regions = detectedRegions.Select(region =>
         {
+            var coordRegion = coordRegions.FirstOrDefault(r =>
+                string.Equals(r.RegionId, region.Id, StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(r.BoundsMinMm.X - region.BoundsMm.MinX) <= 1.0 &&
+                Math.Abs(r.BoundsMinMm.Y - region.BoundsMm.MinY) <= 1.0)
+                ?? coordRegions.FirstOrDefault(r => string.Equals(r.RegionId, region.Id, StringComparison.OrdinalIgnoreCase));
             var activeCount = region.ElementIds.Count(id => activeIds.Contains(id));
             var excludedCount = region.ElementIds.Count - activeCount;
             var status = activeCount == 0 ? "excluded" : excludedCount == 0 ? "active" : "partial";
+            var isRoleExcluded = coordRegion is not null &&
+                coordRegion.Role is CadRegionRole.SectionElevation or CadRegionRole.Detail or CadRegionRole.Reference;
+            var exclusionKind = isRoleExcluded
+                ? "role"
+                : activeCount < region.ElementCount
+                    ? "manual"
+                    : "none";
             return new
             {
                 id = region.Id,
@@ -155,9 +168,17 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                 activeCount,
                 excludedCount,
                 status,
+                exclusionKind,
+                filePath = coordRegion?.FilePath,
+                role = coordRegion?.Role.ToString(),
+                roleConfidence = coordRegion?.RoleConfidence.ToString(),
+                roleEvidence = coordRegion?.RoleEvidence,
+                roleUncertaintyReason = coordRegion?.RoleUncertaintyReason,
+                assignedLevelName = coordRegion?.AssignedLevelName,
+                assignedElevationMm = coordRegion?.AssignedElevationMm,
                 elementIds = region.ElementIds,
                 layers = region.Layers,
-                sampleText = region.SampleText
+                sampleText = coordRegion?.SampleText ?? region.SampleText
             };
         }).ToArray();
 
@@ -237,7 +258,7 @@ public sealed class Tier1Handler(PreviewSession session, OverrideStore store) : 
         var (_, preview, generation) = Session.CaptureActive();
         if (preview is null) throw new InvalidOperationException("Validate a conversion first.");
         if (!preview.RawCadGraph.Entities.Any(e => e.Id == value.ElementId && string.Equals(e.Layer, value.CadLayer, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("Override element and layer do not match the preview.");
-        if (!preview.SemanticModel.Levels.Any(level => string.Equals(level.Name, value.LevelName, StringComparison.OrdinalIgnoreCase)) || !string.Equals(preview.SemanticModel.Levels[0].Name, value.LevelName, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The override must use the current floor level.");
+        if (!preview.SemanticModel.Levels.Any(level => string.Equals(level.Name, value.LevelName, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("The override must use a valid level in the current preview.");
         await Store.SetTier1Async(request, value, token).ConfigureAwait(false);
         if (!Session.IsGenerationCurrent(generation))
         {

@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Compass, GitBranch, Loader2 } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Compass, GitBranch, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
@@ -40,9 +40,15 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
     Math.abs(decision.sharedOriginMm.z) > 1e-3;
   const hasRotation = Math.abs(decision.trueNorthAngleDeg) > 1e-4;
 
+  const uncertainRegions = (decision.regions ?? []).filter((r) => r.roleConfidence === 'Uncertain');
+  const firstUncertainFile =
+    uncertainRegions.length > 0
+      ? files.find((f) => f.path.toLowerCase() === uncertainRegions[0].filePath.toLowerCase()) ?? files[0]
+      : null;
+
   const statusBadgeClass = !decision.canBuild
     ? 'border-status-red-border bg-status-red-bg text-status-red'
-    : decision.alignmentStatus === 'Rebased'
+    : decision.alignmentStatus === 'Rebased' || uncertainRegions.length > 0
       ? 'border-status-amber-border bg-status-amber-bg text-status-amber'
       : 'border-status-green-border bg-status-green-bg text-status-green';
 
@@ -174,6 +180,38 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
             ))}
           </ul>
         </div>
+      )}
+
+      {uncertainRegions.length > 0 && (
+        <Alert
+          data-testid="uncertain-roles-alert"
+          className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber"
+        >
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          <AlertDescription className="min-w-0 space-y-1.5 text-[11px] text-status-amber">
+            <p className="font-semibold">{t('projectImport.coordination.uncertainRolesTitle')}</p>
+            <ul className="space-y-1">
+              {uncertainRegions.map((region) => (
+                <li key={`${region.filePath}:${region.regionId}`} className="whitespace-normal break-words">
+                  <span className="font-mono font-medium">{region.regionId}</span>
+                  {region.sampleText ? ` (${region.sampleText})` : ''} ·{' '}
+                  {t(`projectImport.coordination.regionRoles.${region.role}`)}:{' '}
+                  {region.roleUncertaintyReason ?? region.roleEvidence}
+                </li>
+              ))}
+            </ul>
+            {firstUncertainFile && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setEditingId(firstUncertainFile.id)}
+              >
+                {t('projectImport.coordination.editRoleAction')}
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
       )}
 
       {!decision.canBuild && decision.blockingReasons.length > 0 && (

@@ -23,6 +23,14 @@ public sealed record CadTextItem(
     string? DiagnosticDetail,
     string? XrefPath);
 
+public sealed record CadTextSlicePlacement(
+    RawCadGraph Graph,
+    string LevelId,
+    string LevelName,
+    double OffsetXMm = 0,
+    double OffsetYMm = 0,
+    double RotationDeg = 0);
+
 public sealed record CadTextPreviewDiagnostic(
     string Id,
     string SourceEntityId,
@@ -48,7 +56,9 @@ public sealed record CadTextPreviewDiagnostic(
     string? MatchedRoomName,
     string? MatchedRoomNumber,
     bool HasEntityOverride,
-    string? XrefPath);
+    string? XrefPath,
+    string? LevelId = null,
+    string? LevelName = null);
 
 public sealed record TextPipelineResult(
     SemanticBuildingModel Model,
@@ -60,8 +70,13 @@ public static class CadTextExtractor
     public static IReadOnlyList<CadTextItem> Extract(IReadOnlyList<RawCadGraph> graphs)
     {
         ArgumentNullException.ThrowIfNull(graphs);
-        var items = new List<CadTextItem>();
         var usedIds = new HashSet<string>(StringComparer.Ordinal);
+        return graphs.SelectMany(g => ExtractFromGraph(g, usedIds)).ToArray();
+    }
+
+    private static List<CadTextItem> ExtractFromGraph(RawCadGraph graph, HashSet<string> usedIds)
+    {
+        var items = new List<CadTextItem>();
 
         string ReserveId(string preferred)
         {
@@ -74,7 +89,7 @@ public static class CadTextExtractor
             return id;
         }
 
-        foreach (var entity in graphs.SelectMany(g => g.Entities))
+        foreach (var entity in graph.Entities)
         {
             if (entity.Type is "TEXT" or "MTEXT" or "ATTRIB")
             {
@@ -146,23 +161,73 @@ public static class CadTextExtractor
     {
         ArgumentNullException.ThrowIfNull(graphs);
         ArgumentNullException.ThrowIfNull(model);
+        var defaultLevelId = model.Levels.Count > 0 ? model.Levels[0].Id : "level-1";
+        var defaultLevelName = model.Levels.Count > 0 ? model.Levels[0].Name : "Level 1";
+        var slices = graphs.Select(g => new CadTextSlicePlacement(g, defaultLevelId, defaultLevelName)).ToArray();
+        return Apply(slices, model, settings, layerCategoryResolver, cancellationToken);
+    }
+
+    public static TextPipelineResult Apply(
+        IReadOnlyList<CadTextSlicePlacement> slices,
+        SemanticBuildingModel model,
+        ConversionOverrides settings,
+        Func<string, string> layerCategoryResolver,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(slices);
+        ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(layerCategoryResolver);
 
-        var items = Extract(graphs);
-        if (items.Count == 0)
+        var usedIds = new HashSet<string>(StringComparer.Ordinal);
+        var slicedItems = new List<(CadTextItem Item, CadTextSlicePlacement Slice)>();
+        foreach (var slice in slices)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var item in ExtractFromGraph(slice.Graph, usedIds))
+            {
+                slicedItems.Add((item, slice));
+            }
+        }
+
+        if (slicedItems.Count == 0)
         {
             return new TextPipelineResult(model, [], []);
         }
 
-        var textOverrides = settings.TextDispositions ?? [];
-        var resolvedItems = new List<(CadTextItem Item, CadTextDisposition Disposition, string? RoomRole, string? LevelName, bool HasEntityOverride)>(items.Count);
+        var defaultLevelId = model.Levels.Count > 0 ? model.Levels[0].Id : "level-1";
+        var levelIdByName = model.Levels
+            .GroupBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+        var levelNameById = model.Levels
+            .GroupBy(l => l.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.Ordinal);
 
-        foreach (var item in items)
+        var textOverrides = settings.TextDispositions ?? [];
+        var resolvedItems = new List<(
+            CadTextItem Item,
+            CadTextSlicePlacement Slice,
+            CadTextDisposition Disposition,
+            string? RoomRole,
+            string TargetLevelId,
+            string TargetLevelName,
+            Point2 StackedPosition,
+            double StackedRotationDeg,
+            bool HasEntityOverride)>(slicedItems.Count);
+
+        foreach (var (item, slice) in slicedItems)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (disposition, roomRole, levelName, hasEntityOverride) = ResolveDisposition(item, settings, textOverrides, layerCategoryResolver);
-            resolvedItems.Add((item, disposition, roomRole, levelName, hasEntityOverride));
+            var (disposition, roomRole, levelNameOverride, hasEntityOverride) = ResolveDisposition(item, settings, textOverrides, layerCategoryResolver);
+            var targetLevelId = levelNameOverride is not null && levelIdByName.TryGetValue(levelNameOverride, out var foundLevelId)
+                ? foundLevelId
+                : (!string.IsNullOrWhiteSpace(slice.LevelId) ? slice.LevelId : defaultLevelId);
+            var targetLevelName = levelNameById.TryGetValue(targetLevelId, out var resolvedName)
+                ? resolvedName
+                : (!string.IsNullOrWhiteSpace(slice.LevelName) ? slice.LevelName : "Level 1");
+            var stackedPos = ApplyStackTransform(item.Position, slice);
+            var stackedRot = NormalizeAngleDeg(item.RotationDeg + slice.RotationDeg);
+            resolvedItems.Add((item, slice, disposition, roomRole, targetLevelId, targetLevelName, stackedPos, stackedRot, hasEntityOverride));
         }
 
         var roomCandidates = resolvedItems
@@ -171,27 +236,23 @@ public static class CadTextExtractor
                 x.Item.Id,
                 x.Item.Text,
                 x.Item.OriginalText,
-                new Point2(x.Item.Position.X, x.Item.Position.Y),
+                x.StackedPosition,
                 x.Item.Layer,
                 x.Item.SourceKind,
                 x.Item.TagName,
-                x.RoomRole))
+                x.RoomRole,
+                x.TargetLevelId))
             .ToArray();
 
         var matchSummary = RoomLabelMatcher.Match(model.Rooms, roomCandidates, cancellationToken);
         var roomsById = matchSummary.Rooms.ToDictionary(r => r.Id, StringComparer.Ordinal);
         var matchById = matchSummary.Results.ToDictionary(r => r.CandidateId, StringComparer.Ordinal);
 
-        var defaultLevelId = model.Levels.Count > 0 ? model.Levels[0].Id : "level-1";
-        var levelIdByName = model.Levels
-            .GroupBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-
         var textNotes = new List<TextNoteElement>();
         var diagnostics = new List<CadTextPreviewDiagnostic>(resolvedItems.Count);
         var warnings = new List<string>();
 
-        foreach (var (item, disposition, roomRole, levelName, hasEntityOverride) in resolvedItems)
+        foreach (var (item, _, disposition, roomRole, targetLevelId, targetLevelName, stackedPos, stackedRot, hasEntityOverride) in resolvedItems)
         {
             cancellationToken.ThrowIfCancellationRequested();
             matchById.TryGetValue(item.Id, out var match);
@@ -222,15 +283,12 @@ public static class CadTextExtractor
 
             if (disposition == CadTextDisposition.ExportTextNote && !string.IsNullOrWhiteSpace(item.Text))
             {
-                var targetLevelId = levelName is not null && levelIdByName.TryGetValue(levelName, out var foundLevelId)
-                    ? foundLevelId
-                    : defaultLevelId;
                 textNotes.Add(new TextNoteElement(
                     Id: $"textnote-{item.Id}",
                     LevelId: targetLevelId,
                     Text: item.Text,
-                    Position: new Point2(item.Position.X, item.Position.Y),
-                    RotationDeg: item.RotationDeg,
+                    Position: stackedPos,
+                    RotationDeg: stackedRot,
                     HeightMm: item.HeightMm,
                     HorizontalAlignment: MapHorizontal(item.HorizontalAlignment),
                     VerticalAlignment: MapVertical(item.VerticalAlignment))
@@ -248,6 +306,7 @@ public static class CadTextExtractor
                 warnings.Add($"[Text:{item.Id}] {reviewFlag}: {reviewDetail}");
             }
 
+            // Preserve raw sheet coordinates & rotation for 2D preview diagnostics.
             diagnostics.Add(new CadTextPreviewDiagnostic(
                 Id: item.Id,
                 SourceEntityId: item.SourceEntityId,
@@ -273,7 +332,9 @@ public static class CadTextExtractor
                 MatchedRoomName: matchedRoom?.Name,
                 MatchedRoomNumber: matchedRoom?.Number,
                 HasEntityOverride: hasEntityOverride,
-                XrefPath: item.XrefPath));
+                XrefPath: item.XrefPath,
+                LevelId: targetLevelId,
+                LevelName: targetLevelName));
         }
 
         var updatedModel = model with
@@ -283,6 +344,24 @@ public static class CadTextExtractor
         };
 
         return new TextPipelineResult(updatedModel, diagnostics, warnings);
+    }
+
+    private static Point2 ApplyStackTransform(Point3 p, CadTextSlicePlacement slice)
+    {
+        var rad = slice.RotationDeg * Math.PI / 180.0;
+        var cos = Math.Cos(rad);
+        var sin = Math.Sin(rad);
+        return new Point2(
+            Math.Round(cos * p.X - sin * p.Y + slice.OffsetXMm, 6),
+            Math.Round(sin * p.X + cos * p.Y + slice.OffsetYMm, 6));
+    }
+
+    private static double NormalizeAngleDeg(double deg)
+    {
+        var normalized = deg % 360.0;
+        if (normalized > 180.0) normalized -= 360.0;
+        if (normalized <= -180.0) normalized += 360.0;
+        return normalized == 0 ? 0 : Math.Round(normalized, 6);
     }
 
     private static (CadTextDisposition Disposition, string? RoomRole, string? LevelName, bool HasEntityOverride) ResolveDisposition(
@@ -311,20 +390,20 @@ public static class CadTextExtractor
         if (entityTier1 is not null)
         {
             var mapped = MapCategoryToDisposition(entityTier1.Category);
-            if (mapped.HasValue) return (mapped.Value, null, entityTier1.LevelName, true);
+            if (mapped.HasValue) return (mapped.Value, null, null, true);
         }
 
         var layerTextOverride = textOverrides.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, item.Layer, StringComparison.OrdinalIgnoreCase));
         if (layerTextOverride is not null)
         {
-            return (layerTextOverride.Disposition, layerTextOverride.RoomRole, layerTextOverride.LevelName, false);
+            return (layerTextOverride.Disposition, layerTextOverride.RoomRole, null, false);
         }
 
         var layerTier1 = settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, item.Layer, StringComparison.OrdinalIgnoreCase));
         if (layerTier1 is not null)
         {
             var mapped = MapCategoryToDisposition(layerTier1.Category);
-            if (mapped.HasValue) return (mapped.Value, null, layerTier1.LevelName, false);
+            if (mapped.HasValue) return (mapped.Value, null, null, false);
         }
 
         var category = layerCategoryResolver(item.Layer);

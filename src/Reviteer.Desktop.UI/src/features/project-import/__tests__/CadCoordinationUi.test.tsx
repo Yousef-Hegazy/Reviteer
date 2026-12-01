@@ -276,4 +276,57 @@ describe('CAD coordination pre-build UI', () => {
       expect(screen.getByText(/Mezzanine · 3\.60m/i)).toBeInTheDocument(),
     );
   });
+
+  it('explains uncertain region roles before Build and opens Edit role sheet', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') return [];
+      if (method === 'coordination.inspect') {
+        return makeDecision({
+          canBuild: true,
+          alignmentStatus: 'Resolved',
+          blockingReasons: [],
+          files: [
+            {
+              ...makeDecision().files[0],
+              fileName: 'Ambiguous_Regions.dxf',
+              path: 'Ambiguous_Regions.dxf',
+              unitStatus: 'Verified',
+              effectiveMillimetersPerUnit: 1,
+              unitEvidence: '$INSUNITS=4 (mm)',
+              blockingReasons: [],
+            },
+          ],
+          regions: [
+            {
+              regionId: 'region-1',
+              filePath: 'Ambiguous_Regions.dxf',
+              fileName: 'Ambiguous_Regions.dxf',
+              role: 'Storey',
+              sampleText: 'No title',
+              elementCount: 14,
+              boundsMinMm: { x: 0, y: 0 },
+              boundsMaxMm: { x: 5000, y: 5000 },
+              roleConfidence: 'Uncertain',
+              roleEvidence: 'No explicit title and sparse geometry.',
+              roleUncertaintyReason: 'No explicit plan or elevation title detected; confirm role before building.',
+            },
+          ],
+        });
+      }
+      return true;
+    });
+
+    renderSidebar();
+    const dropzone = screen.getByTestId('cad-dropzone');
+    const file = new File(['dxf'], 'Ambiguous_Regions.dxf', { type: 'application/octet-stream' });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+
+    const alert = await screen.findByTestId('uncertain-roles-alert');
+    expect(alert).toBeInTheDocument();
+    expect(alert).toHaveTextContent(/Uncertain region roles/i);
+    expect(alert).toHaveTextContent(/No explicit plan or elevation title detected/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit role' }));
+    expect(await screen.findByText('Uncertain role')).toBeInTheDocument();
+  });
 });

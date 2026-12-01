@@ -43,6 +43,8 @@ internal static class RevitDocumentationHelper
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var view = ViewPlan.Create(doc, planType.Id, level.Id);
+        if (view.CropBoxActive) view.CropBoxActive = false;
+        if (view.CropBoxVisible) view.CropBoxVisible = false;
         var desiredSafe = ElementNameResolver.SanitizeRevitName(view.Name, "FloorPlan");
         if (!string.Equals(view.Name, desiredSafe, StringComparison.Ordinal) || usedViewNames.Contains(desiredSafe))
         {

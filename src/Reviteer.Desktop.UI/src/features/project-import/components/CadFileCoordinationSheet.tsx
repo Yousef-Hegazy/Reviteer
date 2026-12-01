@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { KnownDistanceCheckField } from '@/features/project-import/components/KnownDistanceCheckField';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { CadFileRole, CadRegionOverride, CadRegionRole, KnownDistanceCheck } from '@/shared/contracts/generated';
+import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
@@ -396,13 +397,25 @@ export function CadFileCoordinationSheet() {
                           className="space-y-1.5 rounded-md border border-border bg-muted p-2 text-xs"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[11px] font-medium text-foreground">
-                              {region.regionId}
-                            </span>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-medium text-foreground">
+                                {region.regionId}
+                              </span>
+                              {region.roleConfidence === 'Uncertain' && (
+                                <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg px-1 py-0 text-[10px] font-medium text-status-amber">
+                                  {t('projectImport.coordination.uncertainRoleBadge')}
+                                </Badge>
+                              )}
+                            </div>
                             <span className="truncate text-[11px] text-muted-foreground">
                               {region.sampleText ?? `${region.elementCount} entities`}
                             </span>
                           </div>
+                          {(region.roleUncertaintyReason || region.roleEvidence) && (
+                            <p className="text-[11px] text-muted-foreground">
+                              {region.roleUncertaintyReason ?? region.roleEvidence}
+                            </p>
+                          )}
                           <div className="grid grid-cols-3 gap-1.5">
                             <Select
                               value={activeRegionRole}

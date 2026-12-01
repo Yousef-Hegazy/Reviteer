@@ -50,6 +50,7 @@ interface DrawerExceptionsBodyProps {
   onKeepOnlyRegion: (region: PreflightRegionSummary) => void;
   onExcludeRegion: (region: PreflightRegionSummary) => void;
   onRestoreRegion: (region: PreflightRegionSummary) => void;
+  onEditRegionRole?: (region: PreflightRegionSummary) => void;
   onSelectElement: (elementId: string) => void;
   onPageChange: (nextPage: number) => void;
 }
@@ -87,6 +88,7 @@ export function DrawerExceptionsBody({
   onKeepOnlyRegion,
   onExcludeRegion,
   onRestoreRegion,
+  onEditRegionRole,
   onSelectElement,
   onPageChange,
 }: DrawerExceptionsBodyProps) {
@@ -164,6 +166,7 @@ export function DrawerExceptionsBody({
               onKeepOnly={onKeepOnlyRegion}
               onExclude={onExcludeRegion}
               onRestore={onRestoreRegion}
+              onEditRole={onEditRegionRole}
             />
             <TextDispositionsSection
               textItems={textItems}

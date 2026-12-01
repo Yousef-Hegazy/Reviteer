@@ -66,4 +66,28 @@ public sealed class RoomLabelMatcherTests
             Assert.Equal(RoomLabelReasonCodes.AmbiguousRoomLabel, summary.Results.Single(r => r.CandidateId == id).ReasonCode));
         Assert.Equal(string.Empty, summary.Rooms[1].Name);
     }
+
+    [Fact]
+    public void MatchesStackedIdenticalCoordinatesStrictlyWithinOwningLevelId()
+    {
+        var rooms = new RoomElement[]
+        {
+            new("room-gf", "level-1", string.Empty, RoomA),
+            new("room-ff", "level-2", string.Empty, RoomA),
+            new("room-ax", "level-3", string.Empty, RoomA)
+        };
+        var candidates = new RoomLabelCandidate[]
+        {
+            new("lbl-gf", "Living Room", "Living Room", new(2000, 2000), "TEXT", "TEXT", LevelId: "level-1"),
+            new("lbl-ff", "Master Suite", "Master Suite", new(2000, 2000), "TEXT", "TEXT", LevelId: "level-2"),
+            new("lbl-ax", "Annex Lounge", "Annex Lounge", new(2000, 2000), "TEXT", "TEXT", LevelId: "level-3")
+        };
+
+        var summary = RoomLabelMatcher.Match(rooms, candidates, TestContext.Current.CancellationToken);
+
+        Assert.Equal("Living Room", summary.Rooms.Single(r => r.Id == "room-gf").Name);
+        Assert.Equal("Master Suite", summary.Rooms.Single(r => r.Id == "room-ff").Name);
+        Assert.Equal("Annex Lounge", summary.Rooms.Single(r => r.Id == "room-ax").Name);
+        Assert.All(summary.Results, r => Assert.Equal(RoomLabelMatchStatus.Matched, r.Status));
+    }
 }

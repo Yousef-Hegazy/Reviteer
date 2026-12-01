@@ -12,7 +12,8 @@ public sealed record RoomLabelCandidate(
     string Layer,
     string SourceKind,
     string? TagName = null,
-    string? RoleHint = null);
+    string? RoleHint = null,
+    string? LevelId = null);
 
 public enum RoomLabelMatchStatus
 {
@@ -81,7 +82,7 @@ public static partial class RoomLabelMatcher
         var resultsById = new Dictionary<string, RoomLabelMatchResult>(StringComparer.Ordinal);
         var byRoom = new Dictionary<string, List<RoomLabelCandidate>>(StringComparer.Ordinal);
 
-        // Check exact spatial+text duplicates across room label candidates first.
+        // Check exact spatial+text duplicates across room label candidates on the same level first.
         var duplicateCoordinateIds = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < orderedCandidates.Length; i++)
         {
@@ -89,7 +90,10 @@ public static partial class RoomLabelMatcher
             {
                 var a = orderedCandidates[i];
                 var b = orderedCandidates[j];
-                if (string.Equals(a.Text.Trim(), b.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                var sameLevel = (a.LevelId is null && b.LevelId is null)
+                    || string.Equals(a.LevelId, b.LevelId, StringComparison.Ordinal);
+                if (sameLevel &&
+                    string.Equals(a.Text.Trim(), b.Text.Trim(), StringComparison.OrdinalIgnoreCase) &&
                     Math.Abs(a.Position.X - b.Position.X) <= 1.0 &&
                     Math.Abs(a.Position.Y - b.Position.Y) <= 1.0)
                 {
@@ -116,7 +120,10 @@ public static partial class RoomLabelMatcher
 
             var pt = factory.CreatePoint(new Coordinate(candidate.Position.X, candidate.Position.Y));
             var containingRooms = polygons
-                .Where(entry => entry.Polygon is not null && entry.Polygon.Covers(pt))
+                .Where(entry =>
+                    (candidate.LevelId is null || string.Equals(entry.Room.LevelId, candidate.LevelId, StringComparison.Ordinal)) &&
+                    entry.Polygon is not null &&
+                    entry.Polygon.Covers(pt))
                 .Select(entry => entry.Room)
                 .ToArray();
 

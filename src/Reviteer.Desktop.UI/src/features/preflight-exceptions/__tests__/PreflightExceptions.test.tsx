@@ -8,6 +8,8 @@ import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components
 import { buildFallbackPreflightSnapshot, PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
+import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
+import { buildConversionRequest, getConversionInputKey } from '@/features/project-import/api/projectImportIpc';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
@@ -496,5 +498,122 @@ describe('PreflightExceptions', () => {
 
     await waitFor(() => expect(screen.getByText('Host rejected restore')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'اعتماد والبناء في ريفيت' })).toBeDisabled();
+  });
+
+  it('distinguishes role-based exclusion from manual exclusion and offers Edit role instead of Restore', async () => {
+    const cadPath = 'D:/cad/Drawing-.dwg';
+    const files = [
+      {
+        id: 'cad-1',
+        name: 'Drawing-.dwg',
+        path: cadPath,
+        sizeBytes: 1,
+        kind: 'dwg' as const,
+        role: 'primary' as const,
+        cadRole: 'PrimaryPlan' as const,
+        status: 'ready' as const,
+      },
+    ];
+    const req = buildConversionRequest(files, DEFAULT_FIRM_PROFILES, 'riyadh-villa-sbc1101', 'D:/cad/Drawing-.rvt', true);
+    const inputKey = getConversionInputKey(req);
+    useProjectImportStore.setState({
+      files,
+      selectedProfileId: 'riyadh-villa-sbc1101',
+      outputPath: 'D:/cad/Drawing-.rvt',
+      validatedInputKey: inputKey,
+      jobStatus: 'validated',
+    });
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'preflight.getDiagnostics') {
+        return {
+          ...buildFallbackPreflightSnapshot(),
+          regions: [
+            {
+              id: 'region-1',
+              boundsMm: { minX: 0, maxX: 20000, minY: 40000, maxY: 60000 },
+              elementCount: 10,
+              activeCount: 10,
+              excludedCount: 0,
+              status: 'active',
+              exclusionKind: 'none',
+              filePath: 'D:/cad/Drawing-.dwg',
+              role: 'Storey',
+              roleConfidence: 'Confident',
+              elementIds: ['w1'],
+              layers: ['WALLG'],
+              sampleText: 'الدور الأرضي',
+            },
+            {
+              id: 'region-2',
+              boundsMm: { minX: 0, maxX: 20000, minY: 20000, maxY: 35000 },
+              elementCount: 8,
+              activeCount: 0,
+              excludedCount: 8,
+              status: 'excluded',
+              exclusionKind: 'manual',
+              filePath: 'D:/cad/Drawing-.dwg',
+              role: 'Storey',
+              roleConfidence: 'Confident',
+              elementIds: ['w2'],
+              layers: ['WALLG'],
+              sampleText: 'الدور الأول',
+            },
+            {
+              id: 'region-3',
+              boundsMm: { minX: 30000, maxX: 40000, minY: 5000, maxY: 18000 },
+              elementCount: 14,
+              activeCount: 0,
+              excludedCount: 14,
+              status: 'excluded',
+              exclusionKind: 'role',
+              filePath: 'D:/cad/Drawing-.dwg',
+              role: 'SectionElevation',
+              roleConfidence: 'Confident',
+              roleEvidence: "Elevation title 'الأرتفعات' with 13 non-plan lines.",
+              elementIds: [],
+              layers: ['HH', 'TEXT'],
+              sampleText: 'الأرتفعات',
+            },
+            {
+              id: 'region-4',
+              boundsMm: { minX: 45000, maxX: 50000, minY: 5000, maxY: 10000 },
+              elementCount: 5,
+              activeCount: 5,
+              excludedCount: 0,
+              status: 'active',
+              exclusionKind: 'none',
+              filePath: 'D:/cad/Drawing-.dwg',
+              role: 'Storey',
+              roleConfidence: 'Uncertain',
+              roleUncertaintyReason: 'No explicit floor title found; confirm before building.',
+              elementIds: ['w3'],
+              layers: ['HH'],
+              sampleText: null,
+            },
+          ],
+        };
+      }
+      throw new Error('browser fallback');
+    });
+
+    usePreflightStore.setState({ drawerOpen: true });
+    renderPreflight('en');
+
+    expect(await screen.findByTestId('uncertain-regions-warning')).toBeInTheDocument();
+
+    const manualRow = screen.getByTestId('region-row-region-2');
+    expect(manualRow).toHaveTextContent('Manually excluded');
+    expect(manualRow.querySelector('button')?.parentElement).toHaveTextContent('Restore');
+
+    const roleRow = screen.getByTestId('region-row-region-3');
+    expect(roleRow).toHaveTextContent('Excluded by role: Section / Elevation');
+    expect(roleRow).not.toHaveTextContent('Restore');
+    const editButtons = Array.from(roleRow.querySelectorAll('button')).filter((b) => b.textContent === 'Edit role');
+    expect(editButtons).toHaveLength(1);
+
+    fireEvent.click(editButtons[0]);
+    expect(useProjectImportStore.getState().editingCoordinationFileId).toBe('cad-1');
+    expect(usePreflightStore.getState().drawerOpen).toBe(false);
   });
 });

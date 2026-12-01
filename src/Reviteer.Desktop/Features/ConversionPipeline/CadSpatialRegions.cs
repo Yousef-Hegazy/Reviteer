@@ -64,10 +64,13 @@ public static class CadSpatialRegions
                 var maxX = members.Max(m => m.Bounds.MaxX);
                 var minY = members.Min(m => m.Bounds.MinY);
                 var maxY = members.Max(m => m.Bounds.MaxY);
-                var sample = members
+                var candidateTexts = members
                     .Select(m => m.Entity.Text?.Trim())
                     .Where(t => !string.IsNullOrWhiteSpace(t) && t.Any(ch => char.IsLetterOrDigit(ch)))
-                    .FirstOrDefault(t => t!.Length is >= 2 and <= 40);
+                    .Cast<string>()
+                    .ToArray();
+                var sample = CadRegionRoleClassifier.FindPreferredTitle(candidateTexts)
+                    ?? candidateTexts.FirstOrDefault(t => t.Length is >= 2 and <= 40);
                 return new
                 {
                     Bounds = new CadBoundsMm(minX, maxX, minY, maxY),

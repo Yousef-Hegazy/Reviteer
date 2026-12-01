@@ -118,6 +118,14 @@ function updateRegionStatuses(
     return { regions: undefined, selectedRegionId: null, excludedRegionCount: 0 };
   }
   const updated = regions.map((region) => {
+    if (region.exclusionKind === 'role') {
+      return {
+        ...region,
+        activeCount: 0,
+        excludedCount: region.elementCount,
+        status: 'excluded' as const,
+      };
+    }
     let activeCount = region.activeCount ?? region.elementIds.length;
     if (excludedIds.size > 0) {
       const newlyExcluded = region.elementIds.filter((id) => excludedIds.has(id)).length;
@@ -130,7 +138,9 @@ function updateRegionStatuses(
     const excludedCount = Math.max(0, region.elementCount - activeCount);
     const status: PreflightRegionSummary['status'] =
       activeCount === 0 ? 'excluded' : excludedCount === 0 ? 'active' : 'partial';
-    return { ...region, activeCount, excludedCount, status };
+    const exclusionKind: PreflightRegionSummary['exclusionKind'] =
+      excludedCount > 0 ? 'manual' : 'none';
+    return { ...region, activeCount, excludedCount, status, exclusionKind };
   });
   const activeRegions = updated.filter((r) => (r.activeCount ?? 0) > 0);
   return {

@@ -488,6 +488,18 @@ export function AmberExceptionDrawer() {
             excludeElementsMutation.mutate(region.elementIds);
           }}
           onRestoreRegion={(region) => restoreElementsMutation.mutate(region.elementIds)}
+          onEditRegionRole={(region) => {
+            const importStore = useProjectImportStore.getState();
+            const targetFile =
+              (region.filePath
+                ? importStore.files.find(
+                    (f) => f.path.toLowerCase() === region.filePath!.toLowerCase(),
+                  )
+                : null) ?? importStore.files[0];
+            if (!targetFile) return;
+            closeDrawer();
+            importStore.setEditingCoordinationFileId(targetFile.id);
+          }}
           onSelectElement={selectViewportElement}
           onPageChange={setPage}
         />

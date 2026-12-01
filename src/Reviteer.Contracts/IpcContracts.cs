@@ -53,6 +53,22 @@ public sealed record OpenRevitDocumentRequest(
     string Path,
     IReadOnlyList<CoordinateControlPoint>? ControlPoints = null);
 public sealed record DocumentViewBoundsMm(double MinX, double MinY, double MaxX, double MaxY);
+public sealed record ReopenedTextNoteInfo(
+    string Text,
+    string OwnerViewName,
+    string? OwnerLevelName,
+    double PositionXMm,
+    double PositionYMm,
+    double RotationDeg);
+public sealed record ReopenedFloorPlanInfo(
+    string ViewName,
+    string LevelName,
+    double ElevationMm,
+    int VisibleWallCount,
+    int VisibleElementCount,
+    int TextNoteCount,
+    DocumentViewBoundsMm? VisibleBoundsMm = null,
+    IReadOnlyList<ReopenedTextNoteInfo>? TextNotes = null);
 public sealed record OpenRevitDocumentResponse(
     bool Opened,
     string? Message = null,
@@ -66,7 +82,8 @@ public sealed record OpenRevitDocumentResponse(
     double? TrueNorthAngleDeg = null,
     Point3? ProjectBasePointMm = null,
     Point3? SurveyPointMm = null,
-    IReadOnlyList<ControlPointVerificationResult>? ControlPointResults = null);
+    IReadOnlyList<ControlPointVerificationResult>? ControlPointResults = null,
+    IReadOnlyList<ReopenedFloorPlanInfo>? FloorPlans = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
@@ -90,6 +107,8 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(BuildRevitModelResponse))]
 [JsonSerializable(typeof(OpenRevitDocumentRequest))]
 [JsonSerializable(typeof(DocumentViewBoundsMm))]
+[JsonSerializable(typeof(ReopenedTextNoteInfo))]
+[JsonSerializable(typeof(ReopenedFloorPlanInfo))]
 [JsonSerializable(typeof(OpenRevitDocumentResponse))]
 [JsonSerializable(typeof(RevitBuildPassProgress))]
 [JsonSerializable(typeof(ComplianceAdvisory))]
@@ -114,6 +133,8 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(CancelConversionPreviewRequest))]
 [JsonSerializable(typeof(ViewportPreviewChunkResponse))]
 [JsonSerializable(typeof(CadFileRole))]
+[JsonSerializable(typeof(CadRegionRoleConfidence))]
+[JsonSerializable(typeof(CadRegionSummary))]
 [JsonSerializable(typeof(CadUnitResolutionStatus))]
 [JsonSerializable(typeof(CadAlignmentStatus))]
 [JsonSerializable(typeof(CadTransformSpec))]
