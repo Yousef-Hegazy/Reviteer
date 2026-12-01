@@ -3,7 +3,7 @@ import { create } from 'zustand';
 export type Highlight = 'green' | 'amber' | 'red';
 export interface ViewportBounds { minX: number; maxX: number; minZ: number; maxZ: number }
 interface ViewportState {
-  hiddenLayers: string[]; grid: boolean; xref: boolean; selected: string | null; hovered: string | null;
+  hiddenLayers: string[]; grid: boolean; xref: boolean; labels: boolean; selected: string | null; hovered: string | null;
   focusedLayer: string | null; focusLayer: (layer: string | null) => void;
   focusedRegionId: string | null;
   focusBounds: ViewportBounds | null;
@@ -15,7 +15,7 @@ interface ViewportState {
   previewCancelled: boolean;
   setPreviewProgress: (progress: { loaded: number; total: number } | null) => void;
   setPreviewCancelled: (cancelled: boolean) => void;
-  toggleLayer: (layer: string) => void; toggleGrid: () => void; toggleXref: () => void;
+  toggleLayer: (layer: string) => void; toggleGrid: () => void; toggleXref: () => void; toggleLabels: () => void;
   select: (id: string | null) => void; hover: (id: string | null) => void;
   setHighlight: (id: string, value: Highlight) => void; fit: () => void; setZoom: (zoom: number) => void;
   setHighlights: (values: Record<string, Highlight>) => void;
@@ -25,7 +25,7 @@ interface ViewportState {
 }
 
 export const useViewportStore = create<ViewportState>(set => ({
-  hiddenLayers: [], grid: true, xref: true, selected: null, hovered: null, focusedLayer: null,
+  hiddenLayers: [], grid: true, xref: true, labels: true, selected: null, hovered: null, focusedLayer: null,
   focusedRegionId: null, focusBounds: null, focusVersion: 0, ambiguousLayers: [],
   focusLayer: focusedLayer => set({focusedLayer}),
   focusRegion: region => set(s => region
@@ -50,6 +50,7 @@ export const useViewportStore = create<ViewportState>(set => ({
   toggleLayer: layer => set(s => ({hiddenLayers: s.hiddenLayers.includes(layer) ? s.hiddenLayers.filter(x => x !== layer) : [...s.hiddenLayers, layer]})),
   toggleGrid: () => set(s => ({grid: !s.grid})),
   toggleXref: () => set(s => ({xref: !s.xref})),
+  toggleLabels: () => set(s => ({labels: !s.labels})),
   select: selected => set({selected}),
   hover: hovered => set({hovered}),
   setHighlight: (id, value) => set(s => ({highlights: {...s.highlights, [id]: value}})),

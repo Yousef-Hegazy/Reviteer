@@ -17,6 +17,7 @@ function toGeometryRequest(input: GeometryWorkerInput): GeometryRequest {
       id: input.id,
       entities: parsed.rawCadGraph.entities,
       blocks: parsed.rawCadGraph.blocks,
+      textLabels: parsed.rawCadGraph.textLabels ?? [],
       walls: parsed.semanticModel.walls,
       openings: parsed.semanticModel.openings,
       levels: parsed.semanticModel.levels,

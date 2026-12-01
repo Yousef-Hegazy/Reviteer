@@ -143,6 +143,23 @@ export function AmberExceptionDrawer() {
     return result;
   }, [items]);
 
+  const nonBuildingIgnoreSummary = useMemo(() => {
+    const layers = new Map<string, string>();
+    const elementIds = new Set<string>();
+    for (const item of items) {
+      if (item.severity !== 'green' && item.suggestedCategory === 'Ignore') {
+        const key = item.cadLayer.toLowerCase();
+        if (!layers.has(key)) layers.set(key, item.cadLayer);
+        elementIds.add(item.elementId);
+      }
+    }
+    return {
+      layers: Array.from(layers.values()),
+      layerCount: layers.size,
+      elementCount: elementIds.size,
+    };
+  }, [items]);
+
   const countsByFilter = useMemo(() => {
     const counts: Record<ExceptionFilter, number> = {
       all: items.length,
@@ -367,19 +384,14 @@ export function AmberExceptionDrawer() {
               disabled={
                 isBuildSubmitting ||
                 ignoreMutation.isPending ||
-                !items.some((item) => item.severity !== 'green' && item.suggestedCategory === 'Ignore')
+                nonBuildingIgnoreSummary.layerCount === 0
               }
-              onClick={() =>
-                ignoreMutation.mutate([
-                  ...new Set(
-                    items
-                      .filter((item) => item.severity !== 'green' && item.suggestedCategory === 'Ignore')
-                      .map((item) => item.cadLayer),
-                  ),
-                ])
-              }
+              onClick={() => ignoreMutation.mutate(nonBuildingIgnoreSummary.layers)}
             >
-              {t('preflight.ignoreNonBuilding')}
+              {t('preflight.ignoreNonBuilding', {
+                layerCount: nonBuildingIgnoreSummary.layerCount,
+                elementCount: nonBuildingIgnoreSummary.elementCount,
+              })}
             </Button>
           </div>
           <div className="relative">
@@ -439,6 +451,8 @@ export function AmberExceptionDrawer() {
           selectedRegionId={data?.selectedRegionId}
           focusedRegionId={focusedRegionId}
           groups={groups}
+          textItems={data?.textItems ?? []}
+          searchQuery={searchQuery}
           regions={regions}
           expanded={expanded}
           page={page}

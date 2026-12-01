@@ -25,6 +25,7 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
     private readonly Dictionary<RevitElementCategoryKind, Dictionary<long, FamilySymbol>> _symbolsByCategory = [];
     private readonly Dictionary<RevitElementCategoryKind, List<FamilySymbolSnapshot>> _symbolSnapshotsByCategory = [];
     private readonly Dictionary<string, (FamilySymbol? Symbol, string? Warning)> _preResolvedPassSymbols = new(StringComparer.Ordinal);
+    private List<TextNoteType>? _textNoteTypes;
 
     public void ResetPassCaches()
     {
@@ -33,6 +34,7 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         _usedWallTypeNames = null;
         _floorTypesById = null;
         _floorTypeSnapshots = null;
+        _textNoteTypes = null;
         _symbolsByCategory.Clear();
         _symbolSnapshotsByCategory.Clear();
         _preResolvedPassSymbols.Clear();
@@ -489,6 +491,53 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         {
             _warnings.Add($"Wall {elementId}: could not adjust thickness on '{wallType.Name}' ({ex.Message}); using duplicated type width.");
         }
+    }
+
+    public TextNoteType? ResolveTextNoteType(double modelHeightMm, int viewScale)
+    {
+        _textNoteTypes ??= new FilteredElementCollector(_doc)
+            .OfClass(typeof(TextNoteType))
+            .Cast<TextNoteType>()
+            .OrderBy(t => t.Id.Value)
+            .ToList();
+
+        if (_textNoteTypes.Count == 0)
+        {
+            _warnings.Add("[TextNotes] No TextNoteType found in Revit template.");
+            return null;
+        }
+
+        var safeScale = Math.Max(1, viewScale);
+        var rawPaperMm = modelHeightMm > 0 && double.IsFinite(modelHeightMm) ? modelHeightMm / safeScale : 2.5;
+        var targetPaperMm = Math.Clamp(rawPaperMm, 1.0, 50.0);
+        var targetFeet = UnitUtils.ConvertToInternalUnits(targetPaperMm, UnitTypeId.Millimeters);
+
+        var existing = _textNoteTypes
+            .Select(t => (Type: t, SizeFeet: t.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0))
+            .FirstOrDefault(x => x.SizeFeet > 0 && Math.Abs(UnitUtils.ConvertFromInternalUnits(x.SizeFeet, UnitTypeId.Millimeters) - targetPaperMm) <= 0.15);
+        if (existing.Type is not null)
+        {
+            return existing.Type;
+        }
+
+        var baseType = _textNoteTypes[0];
+        var usedNames = _textNoteTypes.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var desiredName = ElementNameResolver.ResolveUniqueName($"Reviteer {targetPaperMm:0.##}mm", usedNames, "ReviteerText");
+        try
+        {
+            if (baseType.Duplicate(desiredName) is TextNoteType duplicated)
+            {
+                RevitParameterHelper.TrySetDouble(duplicated, BuiltInParameter.TEXT_SIZE, targetFeet, $"TextNoteType {desiredName}", _warnings, "Text Size");
+                _textNoteTypes.Add(duplicated);
+                return duplicated;
+            }
+        }
+        catch (Exception ex)
+        {
+            _warnings.Add($"[TextNotes] Could not duplicate TextNoteType '{desiredName}': {ex.Message}; using '{baseType.Name}'.");
+        }
+
+        return baseType;
     }
 }
 #endif

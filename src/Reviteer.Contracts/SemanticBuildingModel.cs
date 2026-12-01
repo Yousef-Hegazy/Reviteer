@@ -12,6 +12,12 @@ public enum ColumnShape { Rectangular, Circular }
 public enum OpeningKind { Door, Window }
 [JsonConverter(typeof(JsonStringEnumConverter<HeightSourceTier>))]
 public enum HeightSourceTier { Extracted, ProfileDefault, LevelBinding }
+[JsonConverter(typeof(JsonStringEnumConverter<CadTextDisposition>))]
+public enum CadTextDisposition { ReferenceOnly, ExportTextNote, RoomLabel, Ignore }
+[JsonConverter(typeof(JsonStringEnumConverter<TextHorizontalJustification>))]
+public enum TextHorizontalJustification { Left, Center, Right }
+[JsonConverter(typeof(JsonStringEnumConverter<TextVerticalJustification>))]
+public enum TextVerticalJustification { Top, Middle, Bottom }
 
 public sealed record TitleblockMetadata(string? ProjectName = null, string? ProjectNumber = null, string? Client = null, string? DrawingNumber = null);
 public sealed record ProjectInfo
@@ -39,7 +45,27 @@ public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> 
 {
     public string? FamilyName { get; init; }
 }
-public sealed record RoomElement(string Id, string LevelId, string Name, IReadOnlyList<Point2> Boundary);
+public sealed record RoomElement(string Id, string LevelId, string Name, IReadOnlyList<Point2> Boundary)
+{
+    public string? Number { get; init; }
+    public string? SourceTextId { get; init; }
+}
+public sealed record TextNoteElement(
+    string Id,
+    string LevelId,
+    string Text,
+    Point2 Position,
+    double RotationDeg = 0,
+    double HeightMm = 250,
+    TextHorizontalJustification HorizontalAlignment = TextHorizontalJustification.Left,
+    TextVerticalJustification VerticalAlignment = TextVerticalJustification.Bottom)
+{
+    public string? OriginalText { get; init; }
+    public string? SourceEntityId { get; init; }
+    public string? SourceLayer { get; init; }
+    public string? SourceKind { get; init; }
+    public string? FontName { get; init; }
+}
 public sealed record ColumnElement(string Id, string LevelId, Point2 Position, ColumnShape Shape, double WidthMm, double DepthMm, double HeightMm, double RotationDeg = 0)
 {
     public string? FamilyName { get; init; }
@@ -70,4 +96,5 @@ public sealed record SemanticBuildingModel
     public IReadOnlyList<CeilingElement> Ceilings { get; init; } = [];
     public IReadOnlyList<RoofElement> Roofs { get; init; } = [];
     public IReadOnlyList<ShaftOpeningElement> ShaftOpenings { get; init; } = [];
+    public IReadOnlyList<TextNoteElement> TextNotes { get; init; } = [];
 }

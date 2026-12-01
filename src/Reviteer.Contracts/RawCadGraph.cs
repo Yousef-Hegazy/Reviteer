@@ -15,8 +15,32 @@ public sealed record CadEntity(string Id, string Layer, string Type, IReadOnlyLi
     public Point3? Scale { get; init; }
     public IReadOnlyList<CadBlockTag>? Attributes { get; init; }
     public string? XrefPath { get; init; }
+    public string? OriginalText { get; init; }
+    public double? TextHeightMm { get; init; }
+    public string? HorizontalAlignment { get; init; }
+    public string? VerticalAlignment { get; init; }
+    public string? TextStyleName { get; init; }
+    public string? FontName { get; init; }
+    public string? BigFontName { get; init; }
+    public string? TextDiagnosticCode { get; init; }
+    public string? TextDiagnosticDetail { get; init; }
 }
-public sealed record CadBlockTag(string Tag, string Value);
+public sealed record CadBlockTag(string Tag, string Value)
+{
+    public string? Id { get; init; }
+    public string? Layer { get; init; }
+    public Point3? Position { get; init; }
+    public double? RotationDeg { get; init; }
+    public double? TextHeightMm { get; init; }
+    public string? HorizontalAlignment { get; init; }
+    public string? VerticalAlignment { get; init; }
+    public string? OriginalValue { get; init; }
+    public string? TextStyleName { get; init; }
+    public string? FontName { get; init; }
+    public string? BigFontName { get; init; }
+    public string? TextDiagnosticCode { get; init; }
+    public string? TextDiagnosticDetail { get; init; }
+}
 public sealed record CadBlock(string Name, IReadOnlyList<CadEntity> Entities, IReadOnlyList<CadBlockTag> Attributes)
 {
     public string? XrefPath { get; init; }

@@ -16,6 +16,7 @@ public sealed record SingleFloorInput
     public IReadOnlyList<ColumnFootprint> ColumnFootprints { get; init; } = [];
     public IReadOnlyList<WallElement> Walls { get; init; } = [];
     public IReadOnlyList<OpeningElement> Openings { get; init; } = [];
+    public IReadOnlyList<RoomLabelCandidate> RoomLabels { get; init; } = [];
     public double SlabThicknessMm { get; init; } = 200;
     public double ColumnHeightMm { get; init; } = 3000;
 }
@@ -42,8 +43,11 @@ public sealed class SingleFloorModelBuilder
             throw new ArgumentException("A valid level and positive finite dimensions are required.", nameof(input));
         var slabs = BoundaryPolygonizer.Polygonize(input.SlabEdges, token)
             .Select((p, i) => new FloorSlab($"slab-{i + 1:D6}", input.Level.Id, Freeze(p), input.SlabThicknessMm)).ToArray();
-        var rooms = BoundaryPolygonizer.Polygonize(input.RoomEdges, token)
+        var rawRooms = BoundaryPolygonizer.Polygonize(input.RoomEdges, token)
             .Select((p, i) => new RoomElement($"room-{i + 1:D6}", input.Level.Id, string.Empty, Freeze(p))).ToArray();
+        var rooms = input.RoomLabels.Count == 0
+            ? rawRooms
+            : RoomLabelMatcher.Match(rawRooms, input.RoomLabels, token).Rooms.ToArray();
         var footprints = input.CadGraph is null ? input.ColumnFootprints : input.ColumnFootprints.Concat(CadColumnFootprints.Extract(input.CadGraph, input.ColumnLayers, token)).ToArray();
         var columns = ColumnDetector.Detect(footprints, input.Level.Id, input.ColumnHeightMm, token);
         var walls = input.Walls.OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();

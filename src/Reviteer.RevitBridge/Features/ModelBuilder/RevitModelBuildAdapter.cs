@@ -225,6 +225,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         ColumnElement column => CreateColumnItem(column, ids),
         OpeningElement opening => CreateOpeningItem(opening, ids),
         RoomElement room => CreateRoomItem(room, ids),
+        TextNoteElement textNote => CreateTextNoteItem(textNote, ids),
         _ => throw new InvalidOperationException("Unsupported model element.")
     };
 

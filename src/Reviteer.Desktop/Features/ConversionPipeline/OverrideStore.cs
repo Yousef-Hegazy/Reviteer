@@ -1,17 +1,26 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Reviteer.Contracts;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
 public sealed record Tier1Override(string ElementId, string CadLayer, bool ApplyToLayer, string Category, string Family, string LevelName, double HeightMm, double SillMm);
 public sealed record Tier2Override(string TemplatePath, bool GenerateFloorPlans, bool GenerateElevations, bool GenerateSchedules, bool GenerateAnnotations, double GapHealingToleranceMm, double WallPairingMaxThicknessMm, double AngleSnapToleranceDeg);
 public sealed record Tier3Override(string SourceWallType, string NewWallTypeName, double ThicknessMm, string ProfileName);
+public sealed record TextDispositionOverride(
+    string ElementId,
+    string CadLayer,
+    bool ApplyToLayer,
+    CadTextDisposition Disposition,
+    string? RoomRole = null,
+    string? LevelName = null);
 public sealed record ConversionOverrides(
     IReadOnlyList<Tier1Override> Tier1,
     Tier2Override? Tier2,
     IReadOnlyList<Tier3Override> Tier3,
-    IReadOnlySet<string>? ExcludedElementIds = null)
+    IReadOnlySet<string>? ExcludedElementIds = null,
+    IReadOnlyList<TextDispositionOverride>? TextDispositions = null)
 {
     public static ConversionOverrides Empty { get; } = new([], null, []);
 }
@@ -30,7 +39,11 @@ public sealed class OverrideStore : IDisposable
                 pair.First.Length == pair.Second.Length &&
                 pair.First.LastWriteTimeUtcTicks == pair.Second.LastWriteTimeUtcTicks);
     }
-    private sealed record SessionEntry(SessionInputSignature Signature, List<Tier1Override> Overrides, HashSet<string> ExcludedElementIds);
+    private sealed record SessionEntry(
+        SessionInputSignature Signature,
+        List<Tier1Override> Overrides,
+        HashSet<string> ExcludedElementIds,
+        List<TextDispositionOverride> TextDispositions);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TrustedPathGuard paths;
@@ -109,7 +122,8 @@ public sealed class OverrideStore : IDisposable
                 tier3,
                 entry is null || entry.ExcludedElementIds.Count == 0
                     ? null
-                    : new HashSet<string>(entry.ExcludedElementIds, StringComparer.Ordinal));
+                    : new HashSet<string>(entry.ExcludedElementIds, StringComparer.Ordinal),
+                entry?.TextDispositions.ToArray() ?? []);
         }
         finally { mutex.Release(); }
     }
@@ -117,12 +131,12 @@ public sealed class OverrideStore : IDisposable
     public async Task SetTier1Async(ConversionRequest request, Tier1Override value, CancellationToken token)
     {
         var (project, _, signature) = Check(request);
-        if (value.Category is not ("Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Rooms" or "Ignore") || string.IsNullOrWhiteSpace(value.ElementId) || string.IsNullOrWhiteSpace(value.CadLayer) || string.IsNullOrWhiteSpace(value.Category) || string.IsNullOrWhiteSpace(value.Family) || string.IsNullOrWhiteSpace(value.LevelName) || !double.IsFinite(value.HeightMm) || value.HeightMm <= 0 || !double.IsFinite(value.SillMm) || value.SillMm < 0) throw new ArgumentException("Invalid element override.");
+        if (value.Category is not ("Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Rooms" or "TextNotes" or "Ignore") || string.IsNullOrWhiteSpace(value.ElementId) || string.IsNullOrWhiteSpace(value.CadLayer) || string.IsNullOrWhiteSpace(value.Category) || string.IsNullOrWhiteSpace(value.Family) || string.IsNullOrWhiteSpace(value.LevelName) || !double.IsFinite(value.HeightMm) || value.HeightMm <= 0 || !double.IsFinite(value.SillMm) || value.SillMm < 0) throw new ArgumentException("Invalid element override.");
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
-                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal));
+                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal), []);
             if (!value.ApplyToLayer && string.Equals(value.Category, "Ignore", StringComparison.OrdinalIgnoreCase))
             {
                 // Keep any manual per-element mapping intact so Restore recovers it cleanly.
@@ -150,8 +164,60 @@ public sealed class OverrideStore : IDisposable
         try
         {
             if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
-                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal));
+                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal), []);
             foreach (var id in ids) entry.ExcludedElementIds.Add(id);
+        }
+        finally { mutex.Release(); }
+    }
+
+    public async Task SetTextDispositionAsync(ConversionRequest request, TextDispositionOverride value, CancellationToken token)
+    {
+        var (project, _, signature) = Check(request);
+        if (string.IsNullOrWhiteSpace(value.ElementId) || string.IsNullOrWhiteSpace(value.CadLayer) || !Enum.IsDefined(value.Disposition))
+            throw new ArgumentException("Invalid text disposition override.");
+        if (value.RoomRole is not null && value.RoomRole is not ("Auto" or "Name" or "Number"))
+            throw new ArgumentException("Invalid room role.");
+
+        await mutex.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature))
+                session[project] = entry = new SessionEntry(signature, [], new HashSet<string>(StringComparer.Ordinal), []);
+
+            if (value.ApplyToLayer)
+            {
+                entry.TextDispositions.RemoveAll(x => x.ApplyToLayer && string.Equals(x.CadLayer, value.CadLayer, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                entry.ExcludedElementIds.Remove(value.ElementId);
+                entry.TextDispositions.RemoveAll(x => !x.ApplyToLayer && string.Equals(x.ElementId, value.ElementId, StringComparison.Ordinal));
+            }
+
+            entry.TextDispositions.Add(value);
+        }
+        finally { mutex.Release(); }
+    }
+
+    public async Task ResetTextDispositionAsync(ConversionRequest request, string elementId, bool applyToLayer, string cadLayer, CancellationToken token)
+    {
+        var (project, _, signature) = Check(request);
+        if (string.IsNullOrWhiteSpace(cadLayer) || (!applyToLayer && string.IsNullOrWhiteSpace(elementId)))
+            throw new ArgumentException("Invalid text disposition reset target.");
+
+        await mutex.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (!session.TryGetValue(project, out var entry) || !entry.Signature.Matches(signature)) return;
+            if (applyToLayer)
+            {
+                entry.TextDispositions.RemoveAll(x => x.ApplyToLayer && string.Equals(x.CadLayer, cadLayer, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                entry.ExcludedElementIds.Remove(elementId);
+                entry.TextDispositions.RemoveAll(x => !x.ApplyToLayer && string.Equals(x.ElementId, elementId, StringComparison.Ordinal));
+            }
         }
         finally { mutex.Release(); }
     }

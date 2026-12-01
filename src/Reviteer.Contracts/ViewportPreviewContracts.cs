@@ -15,6 +15,33 @@ public sealed record ViewportCadEntity(
     public double? RotationDeg { get; init; }
     public Point3? Scale { get; init; }
     public string? XrefPath { get; init; }
+    public string? Text { get; init; }
+    public double? TextHeightMm { get; init; }
+    public string? HorizontalAlignment { get; init; }
+    public string? VerticalAlignment { get; init; }
+}
+
+public sealed record ViewportTextLabel(
+    string Id,
+    string SourceEntityId,
+    string Layer,
+    string SourceKind,
+    string Text,
+    Point3 Position,
+    double RotationDeg,
+    double HeightMm,
+    string HorizontalAlignment,
+    string VerticalAlignment,
+    CadTextDisposition Disposition)
+{
+    public string? OriginalText { get; init; }
+    public string? BlockName { get; init; }
+    public string? TagName { get; init; }
+    public string? FontName { get; init; }
+    public string? DiagnosticCode { get; init; }
+    public string? DiagnosticDetail { get; init; }
+    public string? MatchedRoomId { get; init; }
+    public string? XrefPath { get; init; }
 }
 
 public sealed record ViewportCadBlock(
@@ -29,6 +56,7 @@ public sealed record ViewportCadGraph
     public IReadOnlyList<CadLayer> Layers { get; init; } = [];
     public IReadOnlyList<ViewportCadEntity> Entities { get; init; } = [];
     public IReadOnlyList<ViewportCadBlock> Blocks { get; init; } = [];
+    public IReadOnlyList<ViewportTextLabel> TextLabels { get; init; } = [];
 }
 
 public sealed record ViewportWallElement(
@@ -52,7 +80,11 @@ public sealed record ViewportOpeningElement(
 
 public sealed record ViewportFloorSlab(string Id, IReadOnlyList<Point2> Boundary);
 
-public sealed record ViewportRoomElement(string Id, IReadOnlyList<Point2> Boundary);
+public sealed record ViewportRoomElement(string Id, IReadOnlyList<Point2> Boundary)
+{
+    public string? Name { get; init; }
+    public string? Number { get; init; }
+}
 
 public sealed record ViewportColumnElement(
     string Id,

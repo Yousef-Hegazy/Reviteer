@@ -49,7 +49,8 @@ public sealed record OpenRevitDocumentResponse(
     bool Is3DView = false,
     int? VisibleWallCount = null,
     int? VisibleElementCount = null,
-    DocumentViewBoundsMm? VisibleBoundsMm = null);
+    DocumentViewBoundsMm? VisibleBoundsMm = null,
+    int? TextNoteCount = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
@@ -84,6 +85,11 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(ViewportOpeningElement))]
 [JsonSerializable(typeof(ViewportFloorSlab))]
 [JsonSerializable(typeof(ViewportRoomElement))]
+[JsonSerializable(typeof(ViewportTextLabel))]
+[JsonSerializable(typeof(TextNoteElement))]
+[JsonSerializable(typeof(CadTextDisposition))]
+[JsonSerializable(typeof(TextHorizontalJustification))]
+[JsonSerializable(typeof(TextVerticalJustification))]
 [JsonSerializable(typeof(ViewportColumnElement))]
 [JsonSerializable(typeof(ViewportSemanticModel))]
 [JsonSerializable(typeof(ViewportPreviewResponse))]

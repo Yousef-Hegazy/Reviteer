@@ -20,6 +20,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                 readyCount = 0,
                 amberCount = 0,
                 redCount = 0,
+                textReviewCount = 0,
                 buildSummary = new
                 {
                     levels = 0,
@@ -29,6 +30,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                     columns = 0,
                     floors = 0,
                     rooms = 0,
+                    textNotes = 0,
                     totalElements = 0,
                     buildableGeometryCount = 0,
                     missingCategories = LayerSuggestions.SupportedRevitCategories
@@ -42,6 +44,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                 unknownLayers = Array.Empty<object>(),
                 selectedRegionId = (string?)null,
                 items = Array.Empty<object>(),
+                textItems = Array.Empty<object>(),
                 regions = Array.Empty<object>()
             }, Options)));
         }
@@ -73,8 +76,44 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
         var columnsCount = model.Columns.Count;
         var floorsCount = model.FloorSlabs.Count;
         var roomsCount = model.Rooms.Count;
+        var textNotesCount = model.TextNotes.Count;
         var buildableGeometryCount = wallsCount + doorsCount + windowsCount + columnsCount + floorsCount;
-        var totalElements = buildableGeometryCount + roomsCount;
+        var totalElements = buildableGeometryCount + roomsCount + textNotesCount;
+
+        var textDiagnostics = preview.TextDiagnostics
+            ?? CadTextExtractor.Apply([preview.RawCadGraph], model, ConversionOverrides.Empty, _ => "Unmapped", cancellationToken).Diagnostics;
+        var defaultLevelName = model.Levels.Count > 0 ? model.Levels[0].Name : "Level 1";
+        var textItems = textDiagnostics.Select(t => new
+        {
+            id = t.Id,
+            sourceEntityId = t.SourceEntityId,
+            cadLayer = t.Layer,
+            sourceKind = t.SourceKind,
+            text = t.Text,
+            originalText = t.OriginalText,
+            position = new { x = t.Position.X, y = t.Position.Y, z = t.Position.Z },
+            rotationDeg = t.RotationDeg,
+            heightMm = t.HeightMm,
+            horizontalAlignment = t.HorizontalAlignment,
+            verticalAlignment = t.VerticalAlignment,
+            disposition = t.Disposition.ToString(),
+            roomRole = t.RoomRole,
+            blockName = t.BlockName,
+            tagName = t.TagName,
+            fontName = t.FontName,
+            diagnosticCode = t.DiagnosticCode,
+            diagnosticDetail = t.DiagnosticDetail,
+            reviewFlag = t.ReviewFlag,
+            reviewDetail = t.ReviewDetail,
+            matchedRoomId = t.MatchedRoomId,
+            matchedRoomName = t.MatchedRoomName,
+            matchedRoomNumber = t.MatchedRoomNumber,
+            hasEntityOverride = t.HasEntityOverride,
+            levelName = defaultLevelName
+        }).ToArray();
+        var textReviewCount = textDiagnostics.Count(t =>
+            t.Disposition != CadTextDisposition.Ignore &&
+            (!string.IsNullOrEmpty(t.ReviewFlag) || !string.IsNullOrEmpty(t.DiagnosticCode)));
 
         var categoryCounts = new Dictionary<string, int>(StringComparer.Ordinal)
         {
@@ -144,6 +183,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
             readyCount = totalElements,
             amberCount = items.Count(x => x.severity == "amber" && x.suggestedCategory != "Ignore"),
             redCount = 0,
+            textReviewCount,
             buildSummary = new
             {
                 levels = model.Levels.Count,
@@ -153,6 +193,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                 columns = columnsCount,
                 floors = floorsCount,
                 rooms = roomsCount,
+                textNotes = textNotesCount,
                 totalElements,
                 buildableGeometryCount,
                 missingCategories
@@ -166,6 +207,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
             unknownLayers,
             selectedRegionId,
             items,
+            textItems,
             regions
         }, Options)));
     }

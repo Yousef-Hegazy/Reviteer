@@ -16,6 +16,51 @@ export type ExceptionFilter =
 
 export type TierTab = 'tier1' | 'tier2' | 'tier3';
 
+export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
+
+export interface PreflightTextItem {
+  id: string;
+  sourceEntityId: string;
+  cadLayer: string;
+  sourceKind: string;
+  text: string;
+  originalText: string;
+  position: { x: number; y: number; z: number };
+  rotationDeg: number;
+  heightMm: number;
+  horizontalAlignment: string;
+  verticalAlignment: string;
+  disposition: CadTextDisposition;
+  roomRole?: string | null;
+  blockName?: string | null;
+  tagName?: string | null;
+  fontName?: string | null;
+  diagnosticCode?: string | null;
+  diagnosticDetail?: string | null;
+  reviewFlag?: string | null;
+  reviewDetail?: string | null;
+  matchedRoomId?: string | null;
+  matchedRoomName?: string | null;
+  matchedRoomNumber?: string | null;
+  hasEntityOverride?: boolean;
+  levelName: string;
+}
+
+export interface SetTextDispositionInput {
+  elementId: string;
+  cadLayer: string;
+  applyToLayer: boolean;
+  disposition: CadTextDisposition;
+  roomRole?: string | null;
+  levelName?: string | null;
+}
+
+export interface ResetTextDispositionInput {
+  elementId: string;
+  cadLayer: string;
+  applyToLayer: boolean;
+}
+
 export interface PreflightExceptionItem {
   id: string;
   elementId: string;
@@ -58,6 +103,7 @@ export interface BuildCategorySummary {
   columns: number;
   floors: number;
   rooms: number;
+  textNotes?: number;
   totalElements: number;
   buildableGeometryCount: number;
   missingCategories: string[];
@@ -79,11 +125,13 @@ export interface PreflightDiagnosticsSnapshot {
   readyCount: number;
   amberCount: number;
   redCount: number;
+  textReviewCount?: number;
   buildSummary?: BuildCategorySummary;
   excludedSummary?: ExcludedSummary;
   unknownLayers?: UnknownLayerSummary[];
   selectedRegionId?: string | null;
   items: PreflightExceptionItem[];
+  textItems?: PreflightTextItem[];
   regions?: PreflightRegionSummary[];
 }
 

@@ -28,17 +28,19 @@ public static class CadNormalizer
         var far = boundsPoints.Any(p => Math.Abs(p.X * scale) > RebaseThresholdMm || Math.Abs(p.Y * scale) > RebaseThresholdMm);
         var origin = far ? new Point3(boundsPoints.Min(p => p.X) * scale, boundsPoints.Min(p => p.Y) * scale, 0) : new Point3(0, 0, 0);
         var zero = new Point3(0, 0, 0);
+        var entities = source.Entities.Select(e => ConvertEntity(e, scale, origin, visualArabic, normalizeArabic)).ToArray();
+        var blocks = source.Blocks.Select(b => b with
+        {
+            BasePoint = b.BasePoint is null ? null : ConvertPoint(b.BasePoint, scale, zero),
+            Entities = b.Entities.Select(e => ConvertEntity(e, scale, zero, visualArabic, normalizeArabic)).ToArray(),
+            Attributes = b.Attributes.Select(a => NormalizeTag(a, scale, zero, visualArabic, normalizeArabic)).ToArray(),
+        }).ToArray();
         var graph = source with
         {
             Units = "mm",
             Origin = origin,
-            Entities = source.Entities.Select(e => ConvertEntity(e, scale, origin, visualArabic, normalizeArabic)).ToArray(),
-            Blocks = source.Blocks.Select(b => b with
-            {
-                BasePoint = b.BasePoint is null ? null : ConvertPoint(b.BasePoint, scale, zero),
-                Entities = b.Entities.Select(e => ConvertEntity(e, scale, zero, visualArabic, normalizeArabic)).ToArray(),
-                Attributes = b.Attributes.Select(a => NormalizeTag(a, visualArabic, normalizeArabic)).ToArray(),
-            }).ToArray(),
+            Entities = entities,
+            Blocks = blocks,
         };
         return new NormalizedCad(graph, new CadTransform(scale, origin, far, evidence));
     }
@@ -63,16 +65,51 @@ public static class CadNormalizer
         return (scale.Value, evidence);
     }
 
-    private static CadEntity ConvertEntity(CadEntity entity, double scale, Point3 origin, bool visualArabic, bool normalizeArabic) => entity with
+    private static CadEntity ConvertEntity(CadEntity entity, double scale, Point3 origin, bool visualArabic, bool normalizeArabic)
     {
-        Points = entity.Points.Select(p => ConvertPoint(p, scale, origin)).ToArray(),
-        RadiusMm = entity.RadiusMm * scale,
-        Text = entity.Text is null || !normalizeArabic ? entity.Text : ArabicTextNormalizer.Normalize(entity.Text, visualArabic),
-        Attributes = entity.Attributes?.Select(a => NormalizeTag(a, visualArabic, normalizeArabic)).ToArray(),
-    };
+        var isTextBearing = entity.Type is "TEXT" or "MTEXT" or "ATTRIB" || entity.Text is not null;
+        string? normalizedText = entity.Text;
+        string? originalText = entity.OriginalText;
+        string? diagnosticCode = entity.TextDiagnosticCode;
+        string? diagnosticDetail = entity.TextDiagnosticDetail;
 
-    private static CadBlockTag NormalizeTag(CadBlockTag tag, bool visualArabic, bool normalizeArabic) =>
-        normalizeArabic ? tag with { Value = ArabicTextNormalizer.Normalize(tag.Value, visualArabic) } : tag;
+        if (isTextBearing && (entity.OriginalText is not null || entity.Text is not null))
+        {
+            var raw = entity.OriginalText ?? entity.Text ?? string.Empty;
+            var processed = CadTextProcessor.Process(raw, entity.Type, entity.FontName, entity.BigFontName, visualArabic, normalizeArabic);
+            originalText = processed.OriginalText;
+            normalizedText = processed.NormalizedText;
+            diagnosticCode = processed.DiagnosticCode;
+            diagnosticDetail = processed.DiagnosticDetail;
+        }
+
+        return entity with
+        {
+            Points = entity.Points.Select(p => ConvertPoint(p, scale, origin)).ToArray(),
+            RadiusMm = entity.RadiusMm * scale,
+            TextHeightMm = entity.TextHeightMm * scale,
+            Text = normalizedText,
+            OriginalText = originalText,
+            TextDiagnosticCode = diagnosticCode,
+            TextDiagnosticDetail = diagnosticDetail,
+            Attributes = entity.Attributes?.Select(a => NormalizeTag(a, scale, origin, visualArabic, normalizeArabic)).ToArray(),
+        };
+    }
+
+    private static CadBlockTag NormalizeTag(CadBlockTag tag, double scale, Point3 origin, bool visualArabic, bool normalizeArabic)
+    {
+        var raw = tag.OriginalValue ?? tag.Value;
+        var processed = CadTextProcessor.Process(raw, "ATTRIB", tag.FontName, tag.BigFontName, visualArabic, normalizeArabic);
+        return tag with
+        {
+            Value = processed.NormalizedText,
+            OriginalValue = processed.OriginalText,
+            Position = tag.Position is null ? null : ConvertPoint(tag.Position, scale, origin),
+            TextHeightMm = tag.TextHeightMm * scale,
+            TextDiagnosticCode = processed.DiagnosticCode,
+            TextDiagnosticDetail = processed.DiagnosticDetail,
+        };
+    }
 
     private static Point3 ConvertPoint(Point3 point, double scale, Point3 origin) =>
         new(point.X * scale - origin.X, point.Y * scale - origin.Y, point.Z * scale - origin.Z);

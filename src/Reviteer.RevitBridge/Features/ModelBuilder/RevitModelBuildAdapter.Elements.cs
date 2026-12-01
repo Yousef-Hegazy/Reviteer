@@ -378,9 +378,75 @@ internal sealed partial class LiveModelBuildDocument
 
         var safeName = ElementNameResolver.SanitizeRevitName(x.Name, "Room");
         RevitParameterHelper.TrySetName(room, safeName, "Room", $"Room {x.Id}", _warnings);
-        var safeNumber = ElementNameResolver.SanitizeRevitName(x.Id, "Room");
+        var desiredNumber = !string.IsNullOrWhiteSpace(x.Number) ? x.Number : x.Id;
+        var safeNumber = ElementNameResolver.SanitizeRevitName(desiredNumber, "Room");
         RevitParameterHelper.TrySetString(room, BuiltInParameter.ROOM_NUMBER, safeNumber, $"Room {x.Id}", _warnings, "Number");
         return (x.Id, room);
+    }
+
+    private (string Key, Element Element)? CreateTextNoteItem(TextNoteElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.TextNotes, x.Id, out var level))
+        {
+            return null;
+        }
+
+        var sanitizedText = SanitizeTextNoteContent(x.Text);
+        if (string.IsNullOrWhiteSpace(sanitizedText))
+        {
+            _warnings.Add($"[TextNotes] Skipped {x.Id}: empty text content.");
+            return null;
+        }
+
+        if (!double.IsFinite(x.Position.X) || !double.IsFinite(x.Position.Y))
+        {
+            _warnings.Add($"[TextNotes] Skipped {x.Id}: non-finite coordinates.");
+            return null;
+        }
+
+        var plan = RevitDocumentationHelper.GetOrCreateFloorPlan(_doc, level, _warnings);
+        var textType = _typeLookup.ResolveTextNoteType(x.HeightMm, plan.Scale);
+        if (textType is null)
+        {
+            _warnings.Add($"[TextNotes] Skipped {x.Id}: no TextNoteType available.");
+            return null;
+        }
+
+        var xFeet = UnitUtils.ConvertToInternalUnits(x.Position.X, UnitTypeId.Millimeters);
+        var yFeet = UnitUtils.ConvertToInternalUnits(x.Position.Y, UnitTypeId.Millimeters);
+        var options = new TextNoteOptions(textType.Id)
+        {
+            HorizontalAlignment = x.HorizontalAlignment switch
+            {
+                TextHorizontalJustification.Center => HorizontalTextAlignment.Center,
+                TextHorizontalJustification.Right => HorizontalTextAlignment.Right,
+                _ => HorizontalTextAlignment.Left
+            },
+            VerticalAlignment = x.VerticalAlignment switch
+            {
+                TextVerticalJustification.Top => VerticalTextAlignment.Top,
+                TextVerticalJustification.Middle => VerticalTextAlignment.Middle,
+                _ => VerticalTextAlignment.Bottom
+            },
+            Rotation = double.IsFinite(x.RotationDeg) ? x.RotationDeg * Math.PI / 180.0 : 0.0,
+            KeepRotatedTextReadable = false
+        };
+
+        var note = TextNote.Create(_doc, plan.Id, new XYZ(xFeet, yFeet, 0), sanitizedText, options);
+        if (note is null || !note.IsValidObject)
+        {
+            throw new InvalidOperationException($"TextNote {x.Id} could not be created.");
+        }
+
+        return (x.Id, note);
+    }
+
+    private static string SanitizeTextNoteContent(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var normalized = raw.Replace("\r\n", "\r", StringComparison.Ordinal).Replace("\n", "\r", StringComparison.Ordinal);
+        var chars = normalized.Where(c => !char.IsControl(c) || c is '\r' or '\t').ToArray();
+        return new string(chars).Trim();
     }
 }
 #endif

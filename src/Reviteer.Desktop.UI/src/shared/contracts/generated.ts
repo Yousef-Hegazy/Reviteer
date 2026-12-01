@@ -48,6 +48,19 @@ export interface CadBlock {
 export interface CadBlockTag {
   readonly tag: string;
   readonly value: string;
+  readonly id?: string | null;
+  readonly layer?: string | null;
+  readonly position?: Point3 | null;
+  readonly rotationDeg?: number | null;
+  readonly textHeightMm?: number | null;
+  readonly horizontalAlignment?: string | null;
+  readonly verticalAlignment?: string | null;
+  readonly originalValue?: string | null;
+  readonly textStyleName?: string | null;
+  readonly fontName?: string | null;
+  readonly bigFontName?: string | null;
+  readonly textDiagnosticCode?: string | null;
+  readonly textDiagnosticDetail?: string | null;
 }
 
 export interface CadEntity {
@@ -67,6 +80,15 @@ export interface CadEntity {
   readonly scale?: Point3 | null;
   readonly attributes?: ReadonlyArray<CadBlockTag> | null;
   readonly xrefPath?: string | null;
+  readonly originalText?: string | null;
+  readonly textHeightMm?: number | null;
+  readonly horizontalAlignment?: string | null;
+  readonly verticalAlignment?: string | null;
+  readonly textStyleName?: string | null;
+  readonly fontName?: string | null;
+  readonly bigFontName?: string | null;
+  readonly textDiagnosticCode?: string | null;
+  readonly textDiagnosticDetail?: string | null;
 }
 
 export interface CadLayer {
@@ -74,6 +96,8 @@ export interface CadLayer {
   readonly colorIndex: number;
   readonly isVisible: boolean;
 }
+
+export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
 
 export interface CancelConversionPreviewRequest {
   readonly revision?: number | null;
@@ -308,6 +332,7 @@ export interface OpenRevitDocumentResponse {
   readonly visibleWallCount?: number | null;
   readonly visibleElementCount?: number | null;
   readonly visibleBoundsMm?: DocumentViewBoundsMm | null;
+  readonly textNoteCount?: number | null;
 }
 
 export interface OpeningElement {
@@ -410,6 +435,8 @@ export interface RoomElement {
   readonly levelId: string;
   readonly name: string;
   readonly boundary: ReadonlyArray<Point2>;
+  readonly number?: string | null;
+  readonly sourceTextId?: string | null;
 }
 
 export interface SemanticBuildingModel {
@@ -427,6 +454,7 @@ export interface SemanticBuildingModel {
   readonly ceilings: ReadonlyArray<CeilingElement>;
   readonly roofs: ReadonlyArray<RoofElement>;
   readonly shaftOpenings: ReadonlyArray<ShaftOpeningElement>;
+  readonly textNotes: ReadonlyArray<TextNoteElement>;
 }
 
 export interface ShaftOpeningElement {
@@ -445,6 +473,26 @@ export interface StairElement {
   readonly treadDepthMm: number;
   readonly riserCount: number;
 }
+
+export type TextHorizontalJustification = 'Left' | 'Center' | 'Right';
+
+export interface TextNoteElement {
+  readonly id: string;
+  readonly levelId: string;
+  readonly text: string;
+  readonly position: Point2;
+  readonly rotationDeg: number;
+  readonly heightMm: number;
+  readonly horizontalAlignment: TextHorizontalJustification;
+  readonly verticalAlignment: TextVerticalJustification;
+  readonly originalText?: string | null;
+  readonly sourceEntityId?: string | null;
+  readonly sourceLayer?: string | null;
+  readonly sourceKind?: string | null;
+  readonly fontName?: string | null;
+}
+
+export type TextVerticalJustification = 'Top' | 'Middle' | 'Bottom';
 
 export interface TitleblockMetadata {
   readonly projectName?: string | null;
@@ -473,12 +521,17 @@ export interface ViewportCadEntity {
   readonly rotationDeg?: number | null;
   readonly scale?: Point3 | null;
   readonly xrefPath?: string | null;
+  readonly text?: string | null;
+  readonly textHeightMm?: number | null;
+  readonly horizontalAlignment?: string | null;
+  readonly verticalAlignment?: string | null;
 }
 
 export interface ViewportCadGraph {
   readonly layers: ReadonlyArray<CadLayer>;
   readonly entities: ReadonlyArray<ViewportCadEntity>;
   readonly blocks: ReadonlyArray<ViewportCadBlock>;
+  readonly textLabels: ReadonlyArray<ViewportTextLabel>;
 }
 
 export interface ViewportColumnElement {
@@ -525,6 +578,8 @@ export interface ViewportPreviewResponse {
 export interface ViewportRoomElement {
   readonly id: string;
   readonly boundary: ReadonlyArray<Point2>;
+  readonly name?: string | null;
+  readonly number?: string | null;
 }
 
 export interface ViewportSemanticModel {
@@ -534,6 +589,28 @@ export interface ViewportSemanticModel {
   readonly floorSlabs: ReadonlyArray<ViewportFloorSlab>;
   readonly rooms: ReadonlyArray<ViewportRoomElement>;
   readonly columns: ReadonlyArray<ViewportColumnElement>;
+}
+
+export interface ViewportTextLabel {
+  readonly id: string;
+  readonly sourceEntityId: string;
+  readonly layer: string;
+  readonly sourceKind: string;
+  readonly text: string;
+  readonly position: Point3;
+  readonly rotationDeg: number;
+  readonly heightMm: number;
+  readonly horizontalAlignment: string;
+  readonly verticalAlignment: string;
+  readonly disposition: CadTextDisposition;
+  readonly originalText?: string | null;
+  readonly blockName?: string | null;
+  readonly tagName?: string | null;
+  readonly fontName?: string | null;
+  readonly diagnosticCode?: string | null;
+  readonly diagnosticDetail?: string | null;
+  readonly matchedRoomId?: string | null;
+  readonly xrefPath?: string | null;
 }
 
 export interface ViewportWallElement {

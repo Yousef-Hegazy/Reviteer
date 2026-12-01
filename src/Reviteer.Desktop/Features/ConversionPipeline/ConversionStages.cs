@@ -38,9 +38,16 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         }).ToArray();
     }
 
-    public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token) => BuildModelAsync(graphs, profilePath, ConversionOverrides.Empty, token);
-
     public async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
+    {
+        var result = await BuildCoreAsync(graphs, profilePath, settings, token).ConfigureAwait(false);
+        return (result.Model, result.Warnings, result.Preflight);
+    }
+
+    public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics)> BuildPreviewModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token) =>
+        BuildCoreAsync(graphs, profilePath, settings, token);
+
+    private async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics)> BuildCoreAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
     {
         await using var stream = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
         var profile = await profiles.LoadAsync(stream, token).ConfigureAwait(false);
@@ -125,10 +132,22 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 return slab with { FamilyName = remap?.Family };
             }).ToArray()
         };
+        var textResult = CadTextExtractor.Apply(
+            graphs,
+            model,
+            settings,
+            layer =>
+            {
+                var layerRemap = settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, layer, StringComparison.OrdinalIgnoreCase));
+                return layerRemap?.Category ?? categories.GetValueOrDefault(layer, "Unmapped");
+            },
+            token);
+        model = textResult.Model;
         var warnings = mappings.Where(m => m.IsUnmapped && entities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && !IsExcluded(e) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
             .Concat(joined.UnhostedOpenings.Select(o => $"Unhosted opening: {o.Id}"))
             .Concat(entities.Where(e => e.XrefPath is not null).Select(e => $"External reference requires separate import: {e.XrefPath}"))
             .Concat(entities.Where(e => e.VertexBulges?.Any(b => b != 0) == true).Select(e => $"Curved polyline skipped: {e.Id}"))
+            .Concat(textResult.Warnings)
             .ToArray();
         var mappingsByLayer = mappings.ToDictionary(m => m.Layer, StringComparer.OrdinalIgnoreCase);
         var heightByOpeningId = openingElements.ToDictionary(o => o.Id, o => o.HeightSource, StringComparer.Ordinal);
@@ -139,14 +158,14 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var remap = Remap(entity);
             if (remap is not null) mapping = mapping with { Category = Category(entity), Family = remap.Family, IsUnmapped = false, UsesFallbackFamily = false };
             var activeCategory = Category(entity);
-            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Rooms" or "Ignore";
+            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Rooms" or "TextNotes" or "Ignore";
             var suggestedCategory = mapping.IsUnmapped
                 ? LayerSuggestions.Classify(mapping.Layer)
                 : activeCategory switch
                 {
                     "WallsInterior" or "WallsExterior" or "WallsBoundary" or "CurtainWalls" => "Walls",
                     "Slabs" => "Floors",
-                    "Doors" or "Windows" or "Columns" or "Rooms" or "Ignore" => activeCategory,
+                    "Doors" or "Windows" or "Columns" or "Rooms" or "TextNotes" or "Ignore" => activeCategory,
                     _ => "Review"
                 };
             var found = openingIndexById.TryGetValue(entity.Id, out var index);
@@ -158,8 +177,10 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 HeightSource: found && heightByOpeningId.TryGetValue($"opening-{index + 1:D6}", out var source) ? source : null);
         });
         var preflight = await new PreflightDiagnosticsEngine().DiagnoseAsync(preflightInputs, token).ConfigureAwait(false);
-        return (model, warnings, preflight);
+        return (model, warnings, preflight, textResult.Diagnostics);
     }
+
+    public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token) => BuildModelAsync(graphs, profilePath, ConversionOverrides.Empty, token);
 
     public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
         BuildRevitAsync(model, templatePath, output, settings, overwriteExisting: false, token);

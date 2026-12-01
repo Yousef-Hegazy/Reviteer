@@ -526,7 +526,7 @@ async function main() {
     const reviewInfo = await cdp.eval(`(() => {
       const dlg = ${findDrawerExpr};
       const suggestBtn = Array.from(dlg.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Accept Suggested Mappings'));
-      const ignoreBtn = Array.from(dlg.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('Ignore Non-Building Layers'));
+      const ignoreBtn = Array.from(dlg.querySelectorAll('button')).find(b => b.textContent && b.textContent.includes('non-building layers from Revit'));
       return {
         hasSuggest: Boolean(suggestBtn && !suggestBtn.disabled),
         hasIgnore: Boolean(ignoreBtn && !ignoreBtn.disabled),

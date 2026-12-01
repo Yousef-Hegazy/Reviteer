@@ -4,7 +4,7 @@ using Reviteer.RevitBridge.Features.ExecutionHost;
 
 namespace Reviteer.RevitBridge.Features.ModelBuilder;
 
-public enum ModelBuildPass { Levels, Grids, Walls, Columns, Floors, Openings, Rooms }
+public enum ModelBuildPass { Levels, Grids, Walls, Columns, Floors, Openings, Rooms, TextNotes }
 public sealed record PlannedModelPass(ModelBuildPass Pass, IReadOnlyList<object> Elements);
 
 /// <summary>Runs on Revit's UI thread. Each pass must commit or roll back atomically.</summary>
@@ -107,6 +107,7 @@ public static class ModelBuildPlan
         var floors = Validate(model.FloorSlabs, x => x.Id, allIds);
         var openings = Validate(model.Openings, x => x.Id, allIds);
         var rooms = Validate(model.Rooms, x => x.Id, allIds);
+        var textNotes = Validate(model.TextNotes, x => x.Id, allIds);
         var levelIds = levels.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var wallIds = walls.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
         var levelsById = levels.ToDictionary(x => x.Id, StringComparer.Ordinal);
@@ -121,12 +122,14 @@ public static class ModelBuildPlan
                 throw new ArgumentException($"Unknown level '{column.TopLevelId}'.", nameof(model));
         }
         foreach (var id in walls.Select(x => x.LevelId).Concat(columns.Select(x => x.LevelId))
-                     .Concat(floors.Select(x => x.LevelId)).Concat(rooms.Select(x => x.LevelId)))
+                     .Concat(floors.Select(x => x.LevelId)).Concat(rooms.Select(x => x.LevelId))
+                     .Concat(textNotes.Select(x => x.LevelId)))
             if (!levelIds.Contains(id)) throw new ArgumentException($"Unknown level '{id}'.", nameof(model));
         foreach (var opening in openings)
             if (!wallIds.Contains(opening.WallId)) throw new ArgumentException($"Unknown wall '{opening.WallId}'.", nameof(model));
         return [Pass(ModelBuildPass.Levels, levels), Pass(ModelBuildPass.Grids, grids), Pass(ModelBuildPass.Walls, walls),
-            Pass(ModelBuildPass.Columns, columns), Pass(ModelBuildPass.Floors, floors), Pass(ModelBuildPass.Openings, openings), Pass(ModelBuildPass.Rooms, rooms)];
+            Pass(ModelBuildPass.Columns, columns), Pass(ModelBuildPass.Floors, floors), Pass(ModelBuildPass.Openings, openings),
+            Pass(ModelBuildPass.Rooms, rooms), Pass(ModelBuildPass.TextNotes, textNotes)];
     }
 
     private static T[] Validate<T>(IReadOnlyList<T> items, Func<T, string> id, HashSet<string> allIds)

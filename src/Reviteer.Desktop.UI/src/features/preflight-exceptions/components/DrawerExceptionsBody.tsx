@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { BUILDING_SUGGESTION_CATEGORIES } from '@/features/preflight-exceptions/api/preflightFixtures';
 import { PreflightSummaryCard } from '@/features/preflight-exceptions/components/PreflightSummaryCard';
 import { RegionSelectorAlert } from '@/features/preflight-exceptions/components/RegionSelectorAlert';
+import { TextDispositionsSection } from '@/features/preflight-exceptions/components/TextDispositionsSection';
 import type {
   BuildCategorySummary,
   ExcludedSummary,
   PreflightExceptionItem,
   PreflightRegionSummary,
+  PreflightTextItem,
   UnknownLayerSummary,
 } from '@/features/preflight-exceptions/types';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
@@ -34,6 +36,8 @@ interface DrawerExceptionsBodyProps {
   selectedRegionId?: string | null;
   focusedRegionId?: string | null;
   groups: readonly PreflightExceptionItem[][];
+  textItems?: readonly PreflightTextItem[];
+  searchQuery?: string;
   regions?: readonly PreflightRegionSummary[];
   expanded: string | null;
   page: number;
@@ -69,6 +73,8 @@ export function DrawerExceptionsBody({
   selectedRegionId,
   focusedRegionId,
   groups,
+  textItems = [],
+  searchQuery = '',
   regions = [],
   expanded,
   page,
@@ -158,6 +164,12 @@ export function DrawerExceptionsBody({
               onKeepOnly={onKeepOnlyRegion}
               onExclude={onExcludeRegion}
               onRestore={onRestoreRegion}
+            />
+            <TextDispositionsSection
+              textItems={textItems}
+              searchQuery={searchQuery}
+              disabled={isIgnorePending}
+              onSelectElement={onSelectElement}
             />
             {groups.map((group) => {
               const item = group[0];

@@ -51,13 +51,18 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
 
             var activeView = uiDoc.ActiveView;
             var (visibleWalls, visibleElements, visibleBounds) = InspectActiveView(doc, activeView);
+            var textNoteCount = new FilteredElementCollector(doc)
+                .OfClass(typeof(TextNote))
+                .WhereElementIsNotElementType()
+                .GetElementCount();
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
                 Is3DView: activeView is View3D,
                 VisibleWallCount: visibleWalls,
                 VisibleElementCount: visibleElements,
-                VisibleBoundsMm: visibleBounds);
+                VisibleBoundsMm: visibleBounds,
+                TextNoteCount: textNoteCount);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else

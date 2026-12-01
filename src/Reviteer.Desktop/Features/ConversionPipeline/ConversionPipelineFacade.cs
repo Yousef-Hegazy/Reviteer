@@ -25,12 +25,23 @@ public interface IConversionStages
     Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, bool arabicCadNormalization, CancellationToken token) =>
         IngestAsync(paths, token);
     Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token);
+    async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics)> BuildPreviewModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
+    {
+        var (model, warnings, preflight) = await BuildModelAsync(graphs, profilePath, settings, token).ConfigureAwait(false);
+        var textResult = CadTextExtractor.Apply(graphs, model, settings, _ => "Unmapped", token);
+        return (textResult.Model, warnings, preflight, textResult.Diagnostics);
+    }
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
         BuildRevitAsync(model, templatePath, output, settings, token);
 }
 
-public sealed record ConversionPreview(RawCadGraph RawCadGraph, SemanticBuildingModel SemanticModel, IReadOnlyList<PreflightDiagnostic> Diagnostics, IReadOnlyList<string> Warnings);
+public sealed record ConversionPreview(
+    RawCadGraph RawCadGraph,
+    SemanticBuildingModel SemanticModel,
+    IReadOnlyList<PreflightDiagnostic> Diagnostics,
+    IReadOnlyList<string> Warnings,
+    IReadOnlyList<CadTextPreviewDiagnostic>? TextDiagnostics = null);
 
 public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversionStages stages, OverrideStore? overrides = null)
 {
@@ -44,10 +55,10 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         paths.Validate(request.OutputPath, PipelineFileRole.Output);
         var graphs = await stages.IngestAsync(cad, request.ArabicCadNormalization, cancellationToken).ConfigureAwait(false);
         var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
-        var (model, warnings, diagnostics) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
+        var (model, warnings, diagnostics, textDiagnostics) = await stages.BuildPreviewModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
         var first = graphs.Count > 0 ? graphs[0] : new RawCadGraph();
         var combined = first with { Layers = graphs.SelectMany(g => g.Layers).ToArray(), Entities = graphs.SelectMany(g => g.Entities).ToArray(), Blocks = graphs.SelectMany(g => g.Blocks).ToArray() };
-        return new ConversionPreview(combined, model, diagnostics, warnings);
+        return new ConversionPreview(combined, model, diagnostics, warnings, textDiagnostics);
     }, cancellationToken);
 
     public async Task<ConversionResult> ConvertAsync(ConversionRequest request, IProgress<ConversionProgress>? progress = null, CancellationToken cancellationToken = default)

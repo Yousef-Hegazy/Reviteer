@@ -139,7 +139,7 @@ describe('PreflightExceptions', () => {
     usePreflightStore.setState({drawerOpen: true});
     renderPreflight('en', true);
     expect(await screen.findByRole('button', {name: /^A-FURN/})).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: 'Ignore Non-Building Layers'}));
+    fireEvent.click(screen.getByRole('button', {name: /Exclude 1 non-building layers from Revit \(1 elements\)/i}));
     await waitFor(() => expect(screen.queryByRole('button', {name: /^A-FURN/})).not.toBeInTheDocument());
   });
 

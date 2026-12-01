@@ -182,7 +182,7 @@ public sealed class RevitApiHardeningTests
         };
 
         var plan = ModelBuildPlan.Create(model);
-        Assert.Equal(7, plan.Count);
+        Assert.Equal(Enum.GetValues<ModelBuildPass>().Length, plan.Count);
 
         var sink = new InMemoryFailureCaptureSink();
         var processor = new RevitFailureProcessor(new ExecutionHostOptions(), sink, NullLogger<RevitFailureProcessor>.Instance);

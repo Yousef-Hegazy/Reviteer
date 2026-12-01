@@ -13,6 +13,8 @@ export function LayerControls() {
   const toggleGrid = useViewportStore(s => s.toggleGrid);
   const xref = useViewportStore(s => s.xref);
   const toggleXref = useViewportStore(s => s.toggleXref);
+  const labels = useViewportStore(s => s.labels);
+  const toggleLabels = useViewportStore(s => s.toggleLabels);
   const names = Array.from(new Set([
     ...(data?.layers ?? []),
     ...(data?.rawCadGraph.layers.map(l => l.name) ?? []),
@@ -28,5 +30,6 @@ export function LayerControls() {
     {names.map(name => <label key={name} onMouseEnter={() => useViewportStore.getState().focusLayer(name)} onMouseLeave={() => useViewportStore.getState().focusLayer(null)} onFocus={() => useViewportStore.getState().focusLayer(name)} onBlur={() => useViewportStore.getState().focusLayer(null)} className="flex items-center justify-between gap-3 rounded-md bg-muted p-2 text-sm"><span className="font-mono">{name}</span><Checkbox checked={!hidden.includes(name)} onCheckedChange={() => toggle(name)} aria-label={name}/></label>)}
     <label className="flex items-center justify-between gap-3 p-2 text-sm">{t('viewport.grid')}<Checkbox checked={grid} onCheckedChange={toggleGrid}/></label>
     <label className="flex items-center justify-between gap-3 p-2 text-sm">{t('viewport.xref')}<Checkbox checked={xref} onCheckedChange={toggleXref}/></label>
+    <label className="flex items-center justify-between gap-3 p-2 text-sm">{t('viewport.labels')}<Checkbox checked={labels} onCheckedChange={toggleLabels}/></label>
   </section>;
 }

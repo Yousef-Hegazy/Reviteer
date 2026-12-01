@@ -221,6 +221,7 @@ public static class ElementNameResolver
         ColumnElement x => x.Id,
         OpeningElement x => x.Id,
         RoomElement x => x.Id,
+        TextNoteElement x => x.Id,
         _ => item.GetType().Name
     };
 
@@ -233,6 +234,7 @@ public static class ElementNameResolver
         ColumnElement x => $"column '{x.FamilyName ?? x.Id}' ({x.Id})",
         OpeningElement x => $"opening '{x.FamilyName ?? x.Id}' ({x.Id})",
         RoomElement x => $"room '{x.Name ?? x.Id}' ({x.Id})",
+        TextNoteElement x => $"text note '{x.Text}' ({x.Id})",
         _ => item.GetType().Name
     };
 

@@ -12,11 +12,18 @@ public sealed class ModelBuildPlanTests
         var model = new SemanticBuildingModel
         {
             Levels = [new("b", "B", 100), new("a", "A", 0)],
-            Walls = [new("w", "a", new(0, 0), new(1000, 0), 100, 3000)]
+            Walls = [new("w", "a", new(0, 0), new(1000, 0), 100, 3000)],
+            Rooms = [new("r", "a", "Majlis", [new(0, 0), new(1000, 0), new(1000, 1000)]) { Number = "101" }],
+            TextNotes =
+            [
+                new("tn-2", "b", "غرفة", new(500, 500), 90, 250, TextHorizontalJustification.Center, TextVerticalJustification.Middle),
+                new("tn-1", "a", "Majlis", new(200, 200), 45, 220)
+            ]
         };
         var plan = ModelBuildPlan.Create(model);
         Assert.Equal(Enum.GetValues<ModelBuildPass>(), plan.Select(x => x.Pass));
         Assert.Equal(["a", "b"], plan[0].Elements.Cast<BuildingLevel>().Select(x => x.Id));
+        Assert.Equal(["tn-1", "tn-2"], plan[^1].Elements.Cast<TextNoteElement>().Select(x => x.Id));
     }
 
     [Fact]
@@ -30,6 +37,10 @@ public sealed class ModelBuildPlanTests
         Assert.Throws<ArgumentException>(() => ModelBuildPlan.Create(new SemanticBuildingModel
         {
             Walls = [new("wall", "missing", new(0, 0), new(1, 0), 100, 3000)]
+        }));
+        Assert.Throws<ArgumentException>(() => ModelBuildPlan.Create(new SemanticBuildingModel
+        {
+            TextNotes = [new("tn-bad", "missing", "Note", new(0, 0))]
         }));
     }
 }

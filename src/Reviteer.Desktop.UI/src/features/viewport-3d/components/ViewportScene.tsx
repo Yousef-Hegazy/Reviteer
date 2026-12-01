@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { useShellStore } from '@/shared/stores/useShellStore';
+import type { LabelCameraProjector } from '@/features/viewport-3d/components/ViewportLabelsOverlay';
 import { useViewportStore, type Highlight } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryBatch, GeometryRange, GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
 import type { ViewportPreview } from '@/features/viewport-3d/api/previewFixture';
@@ -91,7 +92,14 @@ function Batch({
   </>;
 }
 
-export function ViewportScene({data}: {data: GeometryResponse; preview: ViewportPreview}) {
+export function ViewportScene({
+  data,
+  labelProjectorRef,
+}: {
+  data: GeometryResponse;
+  preview: ViewportPreview;
+  labelProjectorRef?: MutableRefObject<LabelCameraProjector | null>;
+}) {
   const mode = useShellStore(s => s.cameraMode);
   const theme = useShellStore(s => s.theme);
   const hidden = useViewportStore(s => s.hiddenLayers);
@@ -119,8 +127,9 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
     camera.updateProjectionMatrix();
     controls.current?.target.set(cx, 0, cz);
     controls.current?.update();
+    labelProjectorRef?.current?.(camera, size.width, size.height);
     invalidate();
-  }, [camera, cx, cz, extent, fitVersion, focusVersion, invalidate, mode, size.width, size.height, zoom]);
+  }, [camera, cx, cz, extent, fitVersion, focusVersion, invalidate, labelProjectorRef, mode, size.width, size.height, zoom]);
   useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, focusedLayer, ambiguousLayers, highlights, invalidate]);
   const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const isAmbiguous = (layer: string) => ambiguousLayers.some(a => a.toLowerCase() === layer.toLowerCase());
@@ -138,7 +147,12 @@ export function ViewportScene({data}: {data: GeometryResponse; preview: Viewport
   return <>
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -20, cz]} onPointerMove={e => { useViewportStore.getState().setCoords(e.point.x, e.point.z, e.point.y); }}><planeGeometry args={[extent * 10, extent * 10]}/><meshBasicMaterial visible={false} side={THREE.DoubleSide}/></mesh>
     {mode === '2d' ? <OrthographicCamera makeDefault near={0.1} far={extent * 10}/> : <PerspectiveCamera makeDefault near={1} far={extent * 10} fov={45}/>}
-    <OrbitControls ref={controls} makeDefault enableRotate={mode === '3d'} />
+    <OrbitControls
+      ref={controls}
+      makeDefault
+      enableRotate={mode === '3d'}
+      onChange={() => labelProjectorRef?.current?.(camera, size.width, size.height)}
+    />
     {grid && <gridHelper args={[extent * 2, 20, token('--viewport-grid-major'), token('--viewport-grid-minor')]} position={[cx, -10, cz]}/>}
     {Object.entries(data.cad).map(([layer, batch]) => {
       const baseLayer = layer.replace(/::xref$/, '');

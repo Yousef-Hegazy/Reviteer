@@ -6,6 +6,7 @@ import type {
   ViewportFloorSlab,
   ViewportOpeningElement,
   ViewportRoomElement,
+  ViewportTextLabel,
   ViewportWallElement,
 } from '@/shared/contracts/generated';
 
@@ -14,6 +15,7 @@ export interface GeometryRequest {
   id: string;
   entities: readonly ViewportCadEntity[];
   blocks?: readonly ViewportCadBlock[];
+  textLabels?: readonly ViewportTextLabel[];
   walls: readonly ViewportWallElement[];
   openings: readonly ViewportOpeningElement[];
   levels: readonly BuildingLevel[];
@@ -38,6 +40,8 @@ export interface GeometryResponse {
   walls: Record<string, GeometryBatch>;
   /** 3D column mesh batches grouped by source CAD layer. */
   columns: Record<string, GeometryBatch>;
+  /** Projected 2D text labels (TEXT/MTEXT/ATTRIB). */
+  textLabels?: readonly ViewportTextLabel[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
@@ -241,8 +245,36 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
       }
     }
   }
+  const textLabels: ViewportTextLabel[] = [...(request.textLabels ?? [])];
+  if (textLabels.length === 0) {
+    for (const entity of request.entities) {
+      const kind = entity.type.toUpperCase();
+      if ((kind === 'TEXT' || kind === 'MTEXT' || kind === 'ATTRIB') && entity.text && entity.points.length > 0) {
+        textLabels.push({
+          id: entity.id,
+          sourceEntityId: entity.id,
+          layer: entity.layer,
+          sourceKind: kind,
+          text: entity.text,
+          position: entity.points[0],
+          rotationDeg: entity.rotationDeg ?? 0,
+          heightMm: entity.textHeightMm ?? 250,
+          horizontalAlignment: entity.horizontalAlignment ?? 'Left',
+          verticalAlignment: entity.verticalAlignment ?? 'Baseline',
+          disposition: 'ReferenceOnly',
+          xrefPath: entity.xrefPath ?? null,
+        });
+      }
+    }
+  }
+  for (const label of textLabels) {
+    if (label.position.x < minX) minX = label.position.x;
+    if (label.position.x > maxX) maxX = label.position.x;
+    if (label.position.y < minZ) minZ = label.position.y;
+    if (label.position.y > maxZ) maxZ = label.position.y;
+  }
   const freezeRecord = (map: Map<string, MutableBatch>) => Object.fromEntries([...map].map(([name, data]) => [name, freeze(data)]));
   const bounds = Number.isFinite(minX) ? {minX, maxX, minZ, maxZ} : {minX: -5000, maxX: 5000, minZ: -5000, maxZ: 5000};
-  return { id: request.id, cad: freezeRecord(layers), walls: freezeRecord(walls), columns: freezeRecord(columns), bounds };
+  return { id: request.id, cad: freezeRecord(layers), walls: freezeRecord(walls), columns: freezeRecord(columns), textLabels, bounds };
 }
 

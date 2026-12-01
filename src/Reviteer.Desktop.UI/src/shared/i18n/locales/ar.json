@@ -138,6 +138,7 @@
     "fit": "ملاءمة",
     "grid": "الشبكة",
     "xref": "المراجع الخارجية",
+    "labels": "التسميات",
     "layers": "رؤية الطبقات",
     "coords": "الإحداثيات",
     "level": "الطابق الأرضي 01",
@@ -247,7 +248,7 @@
     "openLayerMapper": "فتح معيّن الطبقات",
     "reviewLayers": "{{count}} طبقات غير معيّنة — مراجعة وتعيين",
     "ignore": "تجاهل",
-    "ignoreNonBuilding": "تجاهل الطبقات غير الإنشائية",
+    "ignoreNonBuilding": "استبعاد {{layerCount}} طبقات غير إنشائية من ريفيت ({{elementCount}} عنصراً)",
     "acceptSuggestedMappings": "اعتماد التعيينات المقترحة",
     "previous": "السابق",
     "next": "التالي",
@@ -298,8 +299,38 @@
         "Windows": "النوافذ",
         "Columns": "الأعمدة",
         "Floors": "البلاطات",
-        "Rooms": "الغرف"
+        "Rooms": "الغرف",
+        "TextNotes": "ملاحظات نصية"
       }
+    },
+    "textLabels": {
+      "heading": "النصوص والتسميات ({{count}})",
+      "reviewBadge": "{{count}} للمراجعة",
+      "filterAll": "الكل ({{count}})",
+      "filterReview": "للمراجعة ({{count}})",
+      "filterNotes": "ملاحظات ({{count}})",
+      "filterRooms": "غرف ({{count}})",
+      "filterIgnored": "متجاهلة ({{count}})",
+      "dispositionLabel": "التصرف",
+      "dispositions": {
+        "ReferenceOnly": "مرجع فقط",
+        "ExportTextNote": "ملاحظة نصية في ريفيت (المسقط)",
+        "RoomLabel": "اسم / رقم الغرفة",
+        "Ignore": "تجاهل"
+      },
+      "flags": {
+        "OUTSIDE_ROOM_BOUNDARY": "خارج حدود الغرفة",
+        "AMBIGUOUS_ROOM_LABEL": "تسمية غرفة غامضة",
+        "DUPLICATE_ROOM_LABEL": "تسمية غرفة مكررة",
+        "UNSUPPORTED_FONT": "خط غير مدعوم",
+        "UNSUPPORTED_FORMATTING": "تنسيق غير مدعوم",
+        "UNSUPPORTED_FONT_AND_FORMATTING": "خط وتنسيق غير مدعومين"
+      },
+      "originalPrefix": "الأصل",
+      "matchedRoom": "الغرفة: {{name}}",
+      "applyToLayer": "تطبيق على الطبقة",
+      "revert": "استعادة",
+      "noMatching": "لا توجد تسميات نصية مطابقة."
     }
   },
   "settings": {

@@ -45,21 +45,21 @@ export function getPreflightQueryKey(inputKey: string | null, validationRevision
   return [...PREFLIGHT_QUERY_KEY, inputKey ?? 'empty', validationRevision] as const;
 }
 
-function captureValidationRevision(): number {
+export function captureValidationRevision(): number {
   return useProjectImportStore.getState().validationRevision;
 }
 
-function isSameValidationRevision(revision: number | undefined): boolean {
+export function isSameValidationRevision(revision: number | undefined): boolean {
   return revision === undefined || useProjectImportStore.getState().validationRevision === revision;
 }
 
-interface OverrideSyncResult {
+export interface OverrideSyncResult {
   readonly ok?: boolean;
   readonly revision?: number;
   readonly warnings?: readonly string[];
 }
 
-function parseOverrideSyncResult(value: unknown): OverrideSyncResult | null {
+export function parseOverrideSyncResult(value: unknown): OverrideSyncResult | null {
   if (value && typeof value === 'object' && 'revision' in value) {
     return value as OverrideSyncResult;
   }
@@ -68,7 +68,7 @@ function parseOverrideSyncResult(value: unknown): OverrideSyncResult | null {
 
 let pendingPreflightMutation: Promise<void> = Promise.resolve();
 
-function enqueuePreflightMutation<T>(
+export function enqueuePreflightMutation<T>(
   expectedRevision: number | undefined,
   task: () => Promise<T>,
 ): Promise<T> {
@@ -85,12 +85,12 @@ function enqueuePreflightMutation<T>(
   return run;
 }
 
-function cancelPreviewAndDiagnosticsQueries(queryClient: QueryClient): void {
+export function cancelPreviewAndDiagnosticsQueries(queryClient: QueryClient): void {
   void queryClient.cancelQueries({ queryKey: PREFLIGHT_QUERY_KEY });
   void queryClient.cancelQueries({ queryKey: ['viewport', 'preview'] });
 }
 
-function isBrowserFallbackError(error: unknown): boolean {
+export function isBrowserFallbackError(error: unknown): boolean {
   if (isNativeHost() || !(error instanceof Error)) {
     return false;
   }
@@ -140,7 +140,7 @@ function updateRegionStatuses(
   };
 }
 
-async function revalidateAfterOverride(
+export async function revalidateAfterOverride(
   queryClient: QueryClient,
   syncedWithHost: boolean,
   affectedLayers?: readonly string[],

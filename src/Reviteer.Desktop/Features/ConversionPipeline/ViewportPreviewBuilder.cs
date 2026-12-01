@@ -17,11 +17,15 @@ public static class ViewportPreviewBuilder
         var raw = preview.RawCadGraph;
         var model = preview.SemanticModel;
 
+        var textDiagnostics = preview.TextDiagnostics
+            ?? CadTextExtractor.Apply([raw], model, ConversionOverrides.Empty, _ => "Unmapped", cancellationToken).Diagnostics;
+
         var cadGraph = new ViewportCadGraph
         {
             Layers = raw.Layers,
             Entities = ProjectEntities(raw.Entities, cancellationToken),
-            Blocks = ProjectReachableBlocks(raw, cancellationToken)
+            Blocks = ProjectReachableBlocks(raw, cancellationToken),
+            TextLabels = ProjectTextLabels(textDiagnostics, cancellationToken)
         };
 
         var semanticModel = new ViewportSemanticModel
@@ -33,7 +37,11 @@ public static class ViewportPreviewBuilder
             }).ToArray(),
             Openings = model.Openings.Select(o => new ViewportOpeningElement(o.Id, o.WallId, o.Position, o.WidthMm, o.HeightMm, o.SillHeightMm)).ToArray(),
             FloorSlabs = model.FloorSlabs.Select(s => new ViewportFloorSlab(s.Id, s.Boundary)).ToArray(),
-            Rooms = model.Rooms.Select(r => new ViewportRoomElement(r.Id, r.Boundary)).ToArray(),
+            Rooms = model.Rooms.Select(r => new ViewportRoomElement(r.Id, r.Boundary)
+            {
+                Name = string.IsNullOrWhiteSpace(r.Name) ? null : r.Name,
+                Number = string.IsNullOrWhiteSpace(r.Number) ? null : r.Number
+            }).ToArray(),
             Columns = model.Columns.Select(c => new ViewportColumnElement(c.Id, c.LevelId, c.Position, c.WidthMm, c.DepthMm, c.HeightMm, c.RotationDeg)
             {
                 SourceLayer = c.SourceLayer
@@ -54,6 +62,7 @@ public static class ViewportPreviewBuilder
             }
 
             var entity = entities[i];
+            var isTextEntity = entity.Type is "TEXT" or "MTEXT" or "ATTRIB";
             projected[i] = new ViewportCadEntity(entity.Id, entity.Layer, entity.Type, entity.Points, entity.BlockName)
             {
                 IsClosed = entity.IsClosed,
@@ -63,11 +72,58 @@ public static class ViewportPreviewBuilder
                 EndAngleDeg = entity.EndAngleDeg,
                 RotationDeg = entity.RotationDeg,
                 Scale = entity.Scale,
-                XrefPath = entity.XrefPath
+                XrefPath = entity.XrefPath,
+                Text = isTextEntity ? entity.Text : null,
+                TextHeightMm = isTextEntity ? entity.TextHeightMm : null,
+                HorizontalAlignment = isTextEntity ? entity.HorizontalAlignment : null,
+                VerticalAlignment = isTextEntity ? entity.VerticalAlignment : null
             };
         }
 
         return projected;
+    }
+
+    private static ViewportTextLabel[] ProjectTextLabels(IReadOnlyList<CadTextPreviewDiagnostic> diagnostics, CancellationToken cancellationToken)
+    {
+        if (diagnostics.Count == 0)
+        {
+            return [];
+        }
+
+        var labels = new ViewportTextLabel[diagnostics.Count];
+        for (var i = 0; i < diagnostics.Count; i++)
+        {
+            if ((i & 0x3FF) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            var item = diagnostics[i];
+            labels[i] = new ViewportTextLabel(
+                item.Id,
+                item.SourceEntityId,
+                item.Layer,
+                item.SourceKind,
+                item.Text,
+                item.Position,
+                item.RotationDeg,
+                item.HeightMm,
+                item.HorizontalAlignment,
+                item.VerticalAlignment,
+                item.Disposition)
+            {
+                OriginalText = string.Equals(item.OriginalText, item.Text, StringComparison.Ordinal) ? null : item.OriginalText,
+                BlockName = item.BlockName,
+                TagName = item.TagName,
+                FontName = item.FontName,
+                DiagnosticCode = item.ReviewFlag ?? item.DiagnosticCode,
+                DiagnosticDetail = item.ReviewDetail ?? item.DiagnosticDetail,
+                MatchedRoomId = item.MatchedRoomId,
+                XrefPath = item.XrefPath
+            };
+        }
+
+        return labels;
     }
 
     private static ViewportCadBlock[] ProjectReachableBlocks(RawCadGraph graph, CancellationToken cancellationToken)

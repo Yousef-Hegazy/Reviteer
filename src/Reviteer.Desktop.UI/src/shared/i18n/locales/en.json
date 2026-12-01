@@ -138,6 +138,7 @@
     "fit": "Fit",
     "grid": "Grid",
     "xref": "XREF",
+    "labels": "Labels",
     "layers": "Layer visibility",
     "coords": "COORDS",
     "level": "Level 01 Ground",
@@ -247,7 +248,7 @@
     "openLayerMapper": "Open Layer Mapper",
     "reviewLayers": "{{count}} unmapped layers — Review & Map",
     "ignore": "Ignore",
-    "ignoreNonBuilding": "Ignore Non-Building Layers",
+    "ignoreNonBuilding": "Exclude {{layerCount}} non-building layers from Revit ({{elementCount}} elements)",
     "acceptSuggestedMappings": "Accept Suggested Mappings",
     "previous": "Previous",
     "next": "Next",
@@ -298,8 +299,38 @@
         "Windows": "Windows",
         "Columns": "Columns",
         "Floors": "Floors",
-        "Rooms": "Rooms"
+        "Rooms": "Rooms",
+        "TextNotes": "Text Notes"
       }
+    },
+    "textLabels": {
+      "heading": "Text & Labels ({{count}})",
+      "reviewBadge": "{{count}} review",
+      "filterAll": "All ({{count}})",
+      "filterReview": "Review ({{count}})",
+      "filterNotes": "Notes ({{count}})",
+      "filterRooms": "Rooms ({{count}})",
+      "filterIgnored": "Ignored ({{count}})",
+      "dispositionLabel": "Disposition",
+      "dispositions": {
+        "ReferenceOnly": "Reference only",
+        "ExportTextNote": "Revit Text Note (plan)",
+        "RoomLabel": "Room name / number",
+        "Ignore": "Ignore"
+      },
+      "flags": {
+        "OUTSIDE_ROOM_BOUNDARY": "Outside room boundary",
+        "AMBIGUOUS_ROOM_LABEL": "Ambiguous room label",
+        "DUPLICATE_ROOM_LABEL": "Duplicate room label",
+        "UNSUPPORTED_FONT": "Unsupported font",
+        "UNSUPPORTED_FORMATTING": "Unsupported formatting",
+        "UNSUPPORTED_FONT_AND_FORMATTING": "Unsupported font & formatting"
+      },
+      "originalPrefix": "Original",
+      "matchedRoom": "Room: {{name}}",
+      "applyToLayer": "Apply to layer",
+      "revert": "Revert",
+      "noMatching": "No matching text labels."
     }
   },
   "settings": {

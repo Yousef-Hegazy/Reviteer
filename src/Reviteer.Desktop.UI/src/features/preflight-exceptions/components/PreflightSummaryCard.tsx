@@ -52,6 +52,7 @@ export function PreflightSummaryCard({
         { key: 'Columns', count: buildSummary.columns },
         { key: 'Floors', count: buildSummary.floors },
         { key: 'Rooms', count: buildSummary.rooms },
+        { key: 'TextNotes', count: buildSummary.textNotes ?? 0 },
       ].filter((row) => row.count > 0)
     : [];
 

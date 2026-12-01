@@ -15,6 +15,10 @@ import {
   VIEWPORT_PREVIEW_QUERY_KEY,
 } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { ViewportScene } from '@/features/viewport-3d/components/ViewportScene';
+import {
+  ViewportLabelsOverlay,
+  type LabelCameraProjector,
+} from '@/features/viewport-3d/components/ViewportLabelsOverlay';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
 import type { GeometryWorkerMessage } from '@/features/viewport-3d/workers/geometryWorker';
@@ -42,7 +46,10 @@ function hasRenderableGeometry(geometry: GeometryResponse): boolean {
     ...Object.values(geometry.walls),
     ...Object.values(geometry.columns),
   ];
-  return batches.some((batch) => batch.indices.length > 0 && batch.positions.length > 0);
+  return (
+    batches.some((batch) => batch.indices.length > 0 && batch.positions.length > 0) ||
+    (geometry.textLabels?.length ?? 0) > 0
+  );
 }
 
 function isWorkerErrorPayload(message: GeometryWorkerMessage): message is { id: string; error: string } {
@@ -61,6 +68,7 @@ export function ViewportCanvas() {
   const [workerRetry, setWorkerRetry] = useState(0);
   const workerSeqRef = useRef(0);
   const activeWorkerRef = useRef<Worker | null>(null);
+  const labelProjectorRef = useRef<LabelCameraProjector | null>(null);
   const previewProgress = useViewportStore((s) => s.previewProgress);
   const previewCancelled = useViewportStore((s) => s.previewCancelled);
   const setPreviewCancelled = useViewportStore((s) => s.setPreviewCancelled);
@@ -70,6 +78,8 @@ export function ViewportCanvas() {
   const toggleGrid = useViewportStore((s) => s.toggleGrid);
   const xref = useViewportStore((s) => s.xref);
   const toggleXref = useViewportStore((s) => s.toggleXref);
+  const labelsVisible = useViewportStore((s) => s.labels);
+  const toggleLabels = useViewportStore((s) => s.toggleLabels);
   const zoom = useViewportStore((s) => s.zoom);
   const setZoom = useViewportStore((s) => s.setZoom);
   const fit = useViewportStore((s) => s.fit);
@@ -155,6 +165,7 @@ export function ViewportCanvas() {
           id: requestId,
           entities: preview.rawCadGraph.entities,
           blocks: preview.rawCadGraph.blocks,
+          textLabels: 'textLabels' in preview.rawCadGraph ? (preview.rawCadGraph.textLabels ?? []) : [],
           walls: preview.semanticModel.walls,
           openings: preview.semanticModel.openings,
           levels: preview.semanticModel.levels,
@@ -301,9 +312,17 @@ export function ViewportCanvas() {
 
       <Canvas frameloop="demand" dpr={[1, 2]} onPointerMissed={() => useViewportStore.getState().select(null)}>
         {isReady && workerState.status === 'ready' && preview && (
-          <ViewportScene data={workerState.data} preview={preview} />
+          <ViewportScene data={workerState.data} preview={preview} labelProjectorRef={labelProjectorRef} />
         )}
       </Canvas>
+
+      {isReady && workerState.status === 'ready' && mode === '2d' && labelsVisible && (
+        <ViewportLabelsOverlay
+          labels={workerState.data.textLabels ?? []}
+          bounds={workerState.data.bounds}
+          projectorRef={labelProjectorRef}
+        />
+      )}
 
       {viewportState === 'loading' && (
         <div
@@ -429,6 +448,7 @@ export function ViewportCanvas() {
         <Button type="button" size="sm" variant="ghost" onClick={fit}>{t('viewport.fit')}</Button>
         <Button type="button" size="sm" variant={grid ? 'secondary' : 'ghost'} aria-pressed={grid} onClick={toggleGrid}>{t('viewport.grid')}</Button>
         <Button type="button" size="sm" variant={xref ? 'secondary' : 'ghost'} aria-pressed={xref} onClick={toggleXref}>{t('viewport.xref')}</Button>
+        <Button type="button" size="sm" variant={labelsVisible ? 'secondary' : 'ghost'} aria-pressed={labelsVisible} onClick={toggleLabels}>{t('viewport.labels')}</Button>
         <Button type="button" size="icon-sm" variant="ghost" aria-label={t('viewport.zoomOut')} onClick={() => setZoom(zoom - 25)}>−</Button>
         <span className="font-mono text-xs tabular-nums">{zoom}%</span>
         <Button type="button" size="icon-sm" variant="ghost" aria-label={t('viewport.zoomIn')} onClick={() => setZoom(zoom + 25)}>+</Button>
