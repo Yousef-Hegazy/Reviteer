@@ -1,12 +1,12 @@
 # Agent Queue
-Updated UTC: 2026-12-01 08:35:27 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 6 | Done: 28/41
+Updated UTC: 2026-12-01 08:40:33 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 5 | Done: 29/41
 
-## No milestone — Epic None (1/3 Done)
+## No milestone — Epic None (2/3 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#60](https://github.com/Yousef-Hegazy/Reviteer/issues/60) | Implement CAD TEXT/MTEXT/ATTRIB end-to-end: 2D labels, entity dispositions, room matching, and Revit TextNotes | DONE | Gemini · High |  | Unknown |  |
-| [#61](https://github.com/Yousef-Hegazy/Reviteer/issues/61) | Verify live Revit 2027 TextNote export and saved/reopened RVT round-trip | BLOCKED (missing Depends on) | — · Med |  | Unknown |  |
+| [#61](https://github.com/Yousef-Hegazy/Reviteer/issues/61) | Verify live Revit 2027 TextNote export and saved/reopened RVT round-trip | DONE | — · Med |  | Unknown |  |
 | [#62](https://github.com/Yousef-Hegazy/Reviteer/issues/62) | Add legacy xarb.shx Arabic SHX cipher transliteration during CAD text normalization | BLOCKED (missing Depends on) | — · Med |  | Unknown |  |
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
