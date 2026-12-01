@@ -62,12 +62,19 @@ public static partial class CadTextProcessor
             working = ReplaceCommonTextEscapes(working);
         }
 
+        var decodedLegacyShx = false;
         if (normalizeArabic && !string.IsNullOrEmpty(working))
         {
-            working = ArabicTextNormalizer.Normalize(working, visualArabic);
+            decodedLegacyShx = XarbShxTransliterator.TryDecode(working, fontName, bigFontName, out var decodedShx);
+            if (decodedLegacyShx)
+            {
+                working = decodedShx;
+            }
+
+            working = ArabicTextNormalizer.Normalize(working, visualArabic && !decodedLegacyShx);
         }
 
-        var hasUnsupportedFont = IsUnsupportedFont(fontName, bigFontName, original, out var fontReason);
+        var hasUnsupportedFont = IsUnsupportedFont(fontName, bigFontName, original, decodedLegacyShx, out var fontReason);
         string? diagnosticCode = (hasUnsupportedFont, hasUnsupportedFormatting) switch
         {
             (true, true) => "UNSUPPORTED_FONT_AND_FORMATTING",
@@ -156,7 +163,7 @@ public static partial class CadTextProcessor
             .Replace(escapedCloseBrace, "}", StringComparison.Ordinal);
     }
 
-    private static bool IsUnsupportedFont(string? fontName, string? bigFontName, string original, out string? reason)
+    private static bool IsUnsupportedFont(string? fontName, string? bigFontName, string original, bool decodedLegacyShx, out string? reason)
     {
         reason = null;
         var hasBigFont = !string.IsNullOrWhiteSpace(bigFontName);
@@ -181,7 +188,9 @@ public static partial class CadTextProcessor
 
         var hasAscii = original.Any(c => c is >= '!' and <= '~');
         reason = isLegacyArabicShx && hasAscii
-            ? $"Unsupported legacy Arabic SHX font '{fontDisplay}'; original glyph codes preserved."
+            ? decodedLegacyShx
+                ? $"Unsupported legacy Arabic SHX font '{fontDisplay}'; decoded to Unicode Arabic with original glyph codes preserved."
+                : $"Unsupported legacy Arabic SHX font '{fontDisplay}'; original glyph codes preserved."
             : $"Unsupported CAD SHX font '{fontDisplay}'.";
         return true;
     }

@@ -131,9 +131,10 @@ public sealed class CadTextIngestionTests
 
             var shxText = Assert.Single(graph.Entities, e => e.Type == "TEXT" && e.FontName == "xarb.shx");
             Assert.Equal("plhL", shxText.OriginalText);
-            Assert.Equal("plhL", shxText.Text);
+            Assert.Equal("حمام", shxText.Text);
             Assert.Equal("UNSUPPORTED_FONT", shxText.TextDiagnosticCode);
             Assert.Contains("xarb.shx", shxText.TextDiagnosticDetail);
+            Assert.Contains("decoded to Unicode Arabic", shxText.TextDiagnosticDetail);
 
             var ins = Assert.Single(graph.Entities, e => e.Type == "INSERT");
             var attr = Assert.Single(ins.Attributes!);
@@ -152,5 +153,39 @@ public sealed class CadTextIngestionTests
         {
             if (File.Exists(path)) File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void DecodesLegacyXarbShxArabicGlyphsWhilePreservingOriginalTextAndMixedNumbers()
+    {
+        var kitchen = Reviteer.Ingestion.Features.Normalization.CadTextProcessor.Process(
+            "l'f\u00b2", "TEXT", "xarb.shx", null, visualArabic: true, normalizeArabic: true);
+        Assert.Equal("l'f\u00b2", kitchen.OriginalText);
+        Assert.Equal("مطبخ", kitchen.NormalizedText);
+        Assert.Equal("UNSUPPORTED_FONT", kitchen.DiagnosticCode);
+        Assert.Contains("decoded to Unicode Arabic", kitchen.DiagnosticDetail);
+
+        var mixedRoom = Reviteer.Ingestion.Features.Normalization.CadTextProcessor.Process(
+            @"{\fXarb;yvt_m 3.50}", "MTEXT", "xarb.shx", null, visualArabic: false, normalizeArabic: true);
+        Assert.Equal("غرفة 3.50", mixedRoom.NormalizedText);
+        Assert.Equal("UNSUPPORTED_FONT_AND_FORMATTING", mixedRoom.DiagnosticCode);
+
+        var living = Reviteer.Ingestion.Features.Normalization.CadTextProcessor.Process(
+            " w__hg___m ", "TEXT", "xarb.shx", null, visualArabic: false, normalizeArabic: true);
+        Assert.Equal("صالة", living.NormalizedText);
+
+        var groundFloor = Reviteer.Ingestion.Features.Normalization.CadTextProcessor.Process(
+            "Hg],v HBvq\u00e5", "TEXT", "xarb.shx", null, visualArabic: false, normalizeArabic: true);
+        Assert.Equal("الدور الأرضي", groundFloor.NormalizedText);
+
+        var elevations = Reviteer.Ingestion.Features.Normalization.CadTextProcessor.Process(
+            "HBvj\u0153\u2013hJ", "TEXT", "xarb.shx", null, visualArabic: false, normalizeArabic: true);
+        Assert.Equal("الأرتفعات", elevations.NormalizedText);
+
+        var numericOnly = Reviteer.Ingestion.Features.Normalization.CadTextProcessor.Process(
+            "101.5", "TEXT", "xarb.shx", null, visualArabic: false, normalizeArabic: true);
+        Assert.Equal("101.5", numericOnly.NormalizedText);
+        Assert.Equal("UNSUPPORTED_FONT", numericOnly.DiagnosticCode);
+        Assert.DoesNotContain("decoded to Unicode Arabic", numericOnly.DiagnosticDetail);
     }
 }
