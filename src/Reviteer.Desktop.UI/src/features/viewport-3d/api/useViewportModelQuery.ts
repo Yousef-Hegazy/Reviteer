@@ -17,6 +17,7 @@ export interface LoadViewportModelOptions {
   readonly expectedRevision?: number | null;
   readonly signal?: AbortSignal;
   readonly onProgress?: (loaded: number, total: number) => void;
+  readonly isStale?: () => boolean;
 }
 
 export function getViewportPreviewQueryKey(
@@ -80,7 +81,7 @@ export async function loadViewportModel(
       options?.onProgress?.(1, first.totalChunks);
 
       for (let chunkIndex = 1; chunkIndex < first.totalChunks; chunkIndex += 1) {
-        if (signal?.aborted) {
+        if (signal?.aborted || options?.isStale?.()) {
           void photinoBridge
             .invoke('conversion.cancelPreview', { revision: first.revision }, PREVIEW_IPC_TIMEOUT_MS)
             .catch(() => {});
@@ -93,6 +94,12 @@ export async function loadViewportModel(
           PREVIEW_IPC_TIMEOUT_MS,
           signal,
         );
+        if (signal?.aborted || options?.isStale?.()) {
+          void photinoBridge
+            .invoke('conversion.cancelPreview', { revision: first.revision }, PREVIEW_IPC_TIMEOUT_MS)
+            .catch(() => {});
+          throw new CancelledError();
+        }
         chunks.push(next.chunkData);
         options?.onProgress?.(chunkIndex + 1, first.totalChunks);
       }
@@ -144,18 +151,23 @@ export function useViewportModelQuery() {
   return useQuery({
     queryKey: getViewportPreviewQueryKey(inputKey, validationRevision),
     queryFn: async ({ signal }) => {
-      const { files, validationRevision: rev, hostPreviewRevision } =
+      const { files, validationRevision: rev, importRevision: impRev, hostPreviewRevision } =
         useProjectImportStore.getState();
       const viewportStore = useViewportStore.getState();
       viewportStore.setPreviewCancelled(false);
       viewportStore.setPreviewProgress(null);
 
       try {
-        const preview = await loadViewportModel(files.length === 0 && rev === 0, {
+        const isStale = () => {
+          const current = useProjectImportStore.getState();
+          return current.validationRevision !== rev || current.importRevision !== impRev;
+        };
+        const preview = await loadViewportModel(files.length === 0 && rev === 0 && impRev === 0, {
           expectedRevision: hostPreviewRevision,
           signal,
+          isStale,
           onProgress: (loaded, total) => {
-            if (!signal?.aborted && useProjectImportStore.getState().validationRevision === rev) {
+            if (!signal?.aborted && !isStale()) {
               useViewportStore.getState().setPreviewProgress({ loaded, total });
             }
           },
@@ -164,6 +176,7 @@ export function useViewportModelQuery() {
         if (
           signal?.aborted ||
           latest.validationRevision !== rev ||
+          latest.importRevision !== impRev ||
           (latest.hostPreviewRevision !== null &&
             preview?.revision !== undefined &&
             preview.revision < latest.hostPreviewRevision)
@@ -172,7 +185,8 @@ export function useViewportModelQuery() {
         }
         return preview;
       } finally {
-        if (useProjectImportStore.getState().validationRevision === rev) {
+        const current = useProjectImportStore.getState();
+        if (current.validationRevision === rev && current.importRevision === impRev) {
           useViewportStore.getState().setPreviewProgress(null);
         }
       }

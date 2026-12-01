@@ -368,4 +368,49 @@ describe('useProjectImportStore', () => {
     expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(40);
     expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
   });
+
+  it('closes file-bound drawers and resets selection/counts on remove-last while preserving firm preferences', () => {
+    const store = useProjectImportStore.getState();
+    const file = createQueuedCadFile({
+      name: 'Drawing-.dwg',
+      path: 'C:/cad/Drawing-.dwg',
+      sizeBytes: 1500,
+    })!;
+
+    store.selectProfile('ksa-commercial-metric');
+    store.setRulesSheetOpen(true);
+    usePreflightStore.getState().updateTier2Settings({ gapHealingToleranceMm: 35 });
+    usePreflightStore.getState().recordWallTypeDuplication({
+      newWallTypeName: 'Wall-350',
+      thicknessMm: 350,
+      profileName: 'KSA Commercial',
+    });
+
+    store.addFiles([file]);
+    store.setEditingCoordinationFileId(file.id);
+    store.startValidation('input-last');
+    store.finishValidation({ valid: true, warnings: ['Unmapped layer: A'], errors: [], revision: 12 }, 'input-last');
+    useViewportStore.getState().select('wall-1');
+    useViewportStore.getState().setHighlights({ 'wall-1': 'amber' });
+    usePreflightStore.getState().setDrawerOpen(true);
+
+    store.removeFile(file.id);
+
+    const next = useProjectImportStore.getState();
+    expect(next.files).toEqual([]);
+    expect(next.jobStatus).toBe('idle');
+    expect(next.validatedInputKey).toBeNull();
+    expect(next.hostPreviewRevision).toBeNull();
+    expect(next.editingCoordinationFileId).toBeNull();
+    expect(next.warnings).toEqual([]);
+    expect(usePreflightStore.getState().drawerOpen).toBe(false);
+    expect(useViewportStore.getState().selected).toBeNull();
+    expect(useViewportStore.getState().highlights).toEqual({});
+
+    // Firm preferences must be preserved
+    expect(next.selectedProfileId).toBe('ksa-commercial-metric');
+    expect(next.isRulesSheetOpen).toBe(true);
+    expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(35);
+    expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
+  });
 });

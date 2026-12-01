@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { FileCode2, FolderOpen, GitBranch, SlidersHorizontal, UploadCloud, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import {
+  cancelPreviewAndDiagnosticsQueries,
+  PREFLIGHT_QUERY_KEY,
+} from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { useBrowseCadMutation, useBrowseOutputMutation } from '@/features/project-import/api/useConversionPipeline';
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
 import {
@@ -9,6 +14,7 @@ import {
   useProjectImportStore,
 } from '@/features/project-import/store/useProjectImportStore';
 import type { QueuedCadFile } from '@/features/project-import/types';
+import { VIEWPORT_PREVIEW_QUERY_KEY } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
@@ -51,6 +57,7 @@ function toQueuedFiles(fileList: FileList | null): { valid: QueuedCadFile[]; rej
 
 export function CadIntakeSection() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const files = useProjectImportStore((s) => s.files);
   const outputPath = useProjectImportStore((s) => s.outputPath);
   const autoRenamedFrom = useProjectImportStore((s) => s.autoRenamedFrom);
@@ -71,6 +78,13 @@ export function CadIntakeSection() {
   }, [outputPath, resetBrowseOutput]);
 
   const isBusy = jobStatus === 'running' || jobStatus === 'validating' || isStartingJob;
+
+  const handleRemoveFile = (id: string) => {
+    cancelPreviewAndDiagnosticsQueries(queryClient);
+    queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+    queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+    removeFile(id);
+  };
 
   const handleIncomingFiles = (fileList: FileList | null) => {
     const { valid, rejected } = toQueuedFiles(fileList);
@@ -185,24 +199,37 @@ export function CadIntakeSection() {
           {files.map((file) => (
             <li
               key={file.id}
-              className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted px-2.5 py-2"
+              className="space-y-1.5 rounded-md border border-border bg-muted px-2.5 py-2"
             >
-              <div className="flex min-w-0 items-center gap-2">
-                {file.role === 'xref' ? (
-                  <GitBranch className="size-3.5 shrink-0 text-status-amber" aria-hidden="true" />
-                ) : (
-                  <FileCode2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                )}
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-foreground">{file.name}</p>
-                  <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">
-                    {formatFileSize(file.sizeBytes)}
-                    {file.detail ? ` · ${file.detail}` : ''}
-                  </p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {file.role === 'xref' ? (
+                    <GitBranch className="size-3.5 shrink-0 text-status-amber" aria-hidden="true" />
+                  ) : (
+                    <FileCode2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-foreground">{file.name}</p>
+                    <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">
+                      {formatFileSize(file.sizeBytes)}
+                      {file.detail ? ` · ${file.detail}` : ''}
+                    </p>
+                  </div>
                 </div>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={isBusy}
+                  onClick={() => handleRemoveFile(file.id)}
+                  aria-label={t('projectImport.removeFile', { name: file.name })}
+                >
+                  <X className="size-3" />
+                </Button>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 ps-5">
                 {file.status === 'xref' ? (
                   <Badge
                     variant="outline"
@@ -218,25 +245,14 @@ export function CadIntakeSection() {
 
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="icon-xs"
+                  variant="outline"
+                  size="xs"
                   disabled={isBusy}
                   onClick={() => setEditingCoordinationFileId(file.id)}
                   aria-label={t('projectImport.coordination.configureFile', { name: file.name })}
-                  title={t('projectImport.coordination.configure')}
                 >
-                  <SlidersHorizontal className="size-3" />
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={isBusy}
-                  onClick={() => removeFile(file.id)}
-                  aria-label={t('projectImport.removeFile', { name: file.name })}
-                >
-                  <X className="size-3" />
+                  <SlidersHorizontal className="size-3 shrink-0" aria-hidden="true" />
+                  <span>{t('projectImport.coordination.configure')}</span>
                 </Button>
               </div>
             </li>

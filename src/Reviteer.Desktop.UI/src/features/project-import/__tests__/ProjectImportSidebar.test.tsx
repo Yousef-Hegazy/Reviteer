@@ -1205,4 +1205,159 @@ describe('ProjectImportSidebar', () => {
       window.external.sendMessage = previousSendMessage;
     }
   });
+
+  it('resets canvas, exception counts, selection, and file-bound drawers on remove-last, remove-one-of-many, and rapid re-add while preserving firm preferences', async () => {
+    const previousSendMessage = window.external.sendMessage;
+    window.external.sendMessage = vi.fn();
+
+    let hostHasPreview = false;
+    let previewCallsAfterRemoval = 0;
+    let diagnosticsCallsAfterRemoval = 0;
+    let trackingRemoval = false;
+
+    const validatedDiagnostics = {
+      readyCount: 6,
+      amberCount: 1,
+      redCount: 0,
+      unknownLayers: [{ cadLayer: 'WALL', entityCount: 6, suggestedCategory: 'Walls', suggestedFamily: 'Generic - 200mm' }],
+      items: [
+        {
+          id: 'item-1',
+          elementId: 'el-1',
+          cadLayer: 'WALL',
+          category: 'Walls',
+          severity: 'amber',
+          reasonCode: 'UNMAPPED_LAYER',
+          message: 'Unmapped layer: WALL',
+          suggestedCategory: 'Walls',
+          suggestedFamily: 'Generic - 200mm',
+        },
+      ],
+    };
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      if (method === 'cad.inspectCoordination') {
+        return {
+          canBuild: true,
+          requiresConfirmation: false,
+          blockingReasons: [],
+          warnings: [],
+          summary: 'Ready',
+          fileRoles: [],
+          levelAssignments: [],
+          units: { detectedUnit: 'mm', scaleToMm: 1 },
+        };
+      }
+      if (method === 'conversion.validate') {
+        hostHasPreview = true;
+        return { valid: true, warnings: [], errors: [], revision: 1 };
+      }
+      if (method === 'conversion.clearPreview') {
+        hostHasPreview = false;
+        return true;
+      }
+      if (method === 'conversion.getPreview') {
+        if (trackingRemoval) {
+          previewCallsAfterRemoval += 1;
+        }
+        return hostHasPreview ? previewFixture : null;
+      }
+      if (method === 'preflight.getDiagnostics') {
+        if (trackingRemoval) {
+          diagnosticsCallsAfterRemoval += 1;
+        }
+        return hostHasPreview
+          ? validatedDiagnostics
+          : { readyCount: 0, amberCount: 0, redCount: 0, items: [] };
+      }
+      return true;
+    });
+
+    try {
+      // Configure firm preferences before adding files
+      useProjectImportStore.getState().selectProfile('ksa-commercial-metric');
+      usePreflightStore.getState().updateTier2Settings({ gapHealingToleranceMm: 30 });
+
+      renderSidebar(true);
+
+      // 1. Add and validate Drawing-.dwg
+      const { createQueuedCadFile } = await import('@/features/project-import/store/useProjectImportStore');
+      act(() => {
+        useProjectImportStore.getState().addFiles([
+          createQueuedCadFile({ name: 'Drawing-.dwg', path: 'C:/cad/Drawing-.dwg', sizeBytes: 1500 })!,
+        ]);
+      });
+      await waitFor(() => expect(screen.getByText('Drawing-.dwg')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
+
+      expect(await screen.findByRole('button', { name: /1 Exceptions/i })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('viewport-probe')).toHaveTextContent('cad-w1'));
+
+      // Open AmberExceptionDrawer and select an element
+      fireEvent.click(screen.getByRole('button', { name: /1 Exceptions/i }));
+      expect(usePreflightStore.getState().drawerOpen).toBe(true);
+      act(() => {
+        useViewportStore.getState().select('el-1');
+      });
+
+      // 2. Remove the last file after validation
+      trackingRemoval = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Drawing-.dwg', hidden: true }));
+
+      await waitFor(() => {
+        expect(screen.queryByText('Drawing-.dwg')).not.toBeInTheDocument();
+      });
+      expect(usePreflightStore.getState().drawerOpen).toBe(false);
+      expect(useViewportStore.getState().selected).toBeNull();
+      expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
+      expect(screen.getByText('0 Ready')).toBeInTheDocument();
+      expect(screen.getByText('0 Exceptions')).toBeInTheDocument();
+      expect(previewCallsAfterRemoval).toBe(0);
+      expect(diagnosticsCallsAfterRemoval).toBe(0);
+      // Firm preferences preserved
+      expect(useProjectImportStore.getState().selectedProfileId).toBe('ksa-commercial-metric');
+      expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(30);
+
+      // 3. Rapid re-add of the same path -> must require validation, not restore old preview/counts
+      trackingRemoval = false;
+      act(() => {
+        useProjectImportStore.getState().addFiles([
+          createQueuedCadFile({ name: 'Drawing-.dwg', path: 'C:/cad/Drawing-.dwg', sizeBytes: 1500 })!,
+        ]);
+      });
+      expect(await screen.findByText('Pending check')).toBeInTheDocument();
+      expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
+      expect(usePreflightStore.getState().drawerOpen).toBe(false);
+
+      // 4. Add second file, validate, open drawer, then remove-one-of-many
+      act(() => {
+        useProjectImportStore.getState().addFiles([
+          createQueuedCadFile({ name: 'Annex-.dwg', path: 'C:/cad/Annex-.dwg', sizeBytes: 1200 })!,
+        ]);
+      });
+      await waitFor(() => expect(screen.getByText('Annex-.dwg')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
+      expect(await screen.findByRole('button', { name: /1 Exceptions/i })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('viewport-probe')).toHaveTextContent('cad-w1'));
+
+      fireEvent.click(screen.getByRole('button', { name: /1 Exceptions/i }));
+      expect(usePreflightStore.getState().drawerOpen).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Annex-.dwg', hidden: true }));
+      await waitFor(() => {
+        expect(screen.queryByText('Annex-.dwg')).not.toBeInTheDocument();
+      });
+      expect(screen.getByText('Drawing-.dwg')).toBeInTheDocument();
+      expect(usePreflightStore.getState().drawerOpen).toBe(false);
+      expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
+      expect(await screen.findByText('Pending check')).toBeInTheDocument();
+      expect(useProjectImportStore.getState().selectedProfileId).toBe('ksa-commercial-metric');
+      expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(30);
+    } finally {
+      window.external.sendMessage = previousSendMessage;
+    }
+  });
 });

@@ -303,6 +303,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         : null;
       useViewportStore.getState().clearPreviewState();
       usePreflightStore.getState().clearTemporaryMappings();
+      usePreflightStore.getState().setDrawerOpen(false);
       if (hadActiveState) {
         void clearConversionPreview([previousOutputPath, outputPath]);
       }
@@ -329,11 +330,15 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       const outputPath = deriveOutputPath(files);
       useViewportStore.getState().clearPreviewState();
       usePreflightStore.getState().clearTemporaryMappings();
+      usePreflightStore.getState().setDrawerOpen(false);
       void clearConversionPreview([previousOutputPath, outputPath]);
       return {
         files,
         coordinationDecision: null,
-        editingCoordinationFileId: state.editingCoordinationFileId === id ? null : state.editingCoordinationFileId,
+        editingCoordinationFileId:
+          files.length === 0 || state.editingCoordinationFileId === id
+            ? null
+            : state.editingCoordinationFileId,
         outputPath,
         autoRenamedFrom: null,
         importRevision: state.importRevision + 1,
@@ -346,6 +351,10 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       if (state.jobStatus === 'running' || state.isStartingJob) {
         return state;
       }
+      const hadActiveState =
+        state.validatedInputKey !== null ||
+        state.activeInputKey !== null ||
+        state.jobStatus !== 'idle';
       const files = state.files.map((file) =>
         file.id === id
           ? {
@@ -362,6 +371,10 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       );
       useViewportStore.getState().clearPreviewState();
       usePreflightStore.getState().clearTemporaryMappings();
+      usePreflightStore.getState().setDrawerOpen(false);
+      if (hadActiveState) {
+        void clearConversionPreview([state.outputPath]);
+      }
       return {
         files,
         coordinationDecision: null,
@@ -375,6 +388,10 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       if (state.jobStatus === 'running' || state.isStartingJob) {
         return state;
       }
+      const hadActiveState =
+        state.validatedInputKey !== null ||
+        state.activeInputKey !== null ||
+        state.jobStatus !== 'idle';
       const files = state.files.map((file) => {
         if (file.id !== id) return file;
         const nextRole = patch.role ?? file.cadRole;
@@ -391,6 +408,10 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       });
       useViewportStore.getState().clearPreviewState();
       usePreflightStore.getState().clearTemporaryMappings();
+      usePreflightStore.getState().setDrawerOpen(false);
+      if (hadActiveState) {
+        void clearConversionPreview([state.outputPath]);
+      }
       return {
         files,
         coordinationDecision: null,
@@ -402,12 +423,24 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   setCoordinationDecision: (coordinationDecision) => set({ coordinationDecision }),
 
   setRequireCoordinateAlignment: (requireCoordinateAlignment) =>
-    set((state) => ({
-      requireCoordinateAlignment,
-      coordinationDecision: null,
-      importRevision: state.importRevision + 1,
-      ...idleInputReset(state.validationRevision),
-    })),
+    set((state) => {
+      const hadActiveState =
+        state.validatedInputKey !== null ||
+        state.activeInputKey !== null ||
+        state.jobStatus !== 'idle';
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      usePreflightStore.getState().setDrawerOpen(false);
+      if (hadActiveState) {
+        void clearConversionPreview([state.outputPath]);
+      }
+      return {
+        requireCoordinateAlignment,
+        coordinationDecision: null,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
+    }),
 
   setEditingCoordinationFileId: (editingCoordinationFileId) => set({ editingCoordinationFileId }),
 
@@ -692,25 +725,31 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
     }),
 
   resetProgress: () =>
-    set((state) => ({
-      runMode: 'idle',
-      activeInputKey: null,
-      validatedInputKey: null,
-      hostPreviewRevision: null,
-      validationRevision: state.validationRevision + 1,
-      importRevision: state.importRevision + 1,
-      isStartingJob: false,
-      jobId: null,
-      jobStatus: 'idle',
-      percent: 0,
-      stages: createInitialStages(),
-      warnings: [],
-      error: null,
-      outcomeKind: null,
-      outputFileExistsOnDisk: null,
-      revitAvailability: null,
-      elapsedMs: 0,
-      startedAtMs: null,
-      lastResult: null,
-    })),
+    set((state) => {
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      usePreflightStore.getState().setDrawerOpen(false);
+      return {
+        editingCoordinationFileId: null,
+        runMode: 'idle',
+        activeInputKey: null,
+        validatedInputKey: null,
+        hostPreviewRevision: null,
+        validationRevision: state.validationRevision + 1,
+        importRevision: state.importRevision + 1,
+        isStartingJob: false,
+        jobId: null,
+        jobStatus: 'idle',
+        percent: 0,
+        stages: createInitialStages(),
+        warnings: [],
+        error: null,
+        outcomeKind: null,
+        outputFileExistsOnDisk: null,
+        revitAvailability: null,
+        elapsedMs: 0,
+        startedAtMs: null,
+        lastResult: null,
+      };
+    }),
 }));

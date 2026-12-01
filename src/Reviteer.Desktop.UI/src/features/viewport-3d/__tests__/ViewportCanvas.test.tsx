@@ -273,7 +273,7 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
     window.external.sendMessage = vi.fn();
     let chunkCallCount = 0;
     const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
-      if (method === 'profiles.list') return [];
+      if (method === 'profiles.list') return DEFAULT_FIRM_PROFILES;
       if (method === 'conversion.getPreview') {
         chunkCallCount += 1;
         if (chunkCallCount === 1) {
@@ -313,5 +313,139 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
       worker.emitResponse(makeGeometryResponse(worker.posted[0].id));
     });
     expect(await screen.findByTestId('viewport-state-ready')).toBeInTheDocument();
+  });
+
+  it('cancels pending preview and ignores late host or worker results when file is removed during preview', async () => {
+    window.external.sendMessage = vi.fn();
+    let resolveChunk!: (value: unknown) => void;
+
+    useProjectImportStore.setState({
+      files: [{
+        id: 'drawing::1',
+        name: 'Drawing-.dwg',
+        path: 'C:/cad/Drawing-.dwg',
+        sizeBytes: 1500,
+        kind: 'dwg',
+        role: 'primary',
+        status: 'ready',
+      }],
+      jobStatus: 'validated',
+      validatedInputKey: 'drawing-key',
+      hostPreviewRevision: 5,
+      validationRevision: 1,
+      importRevision: 1,
+    });
+    const { getConversionInputKey, buildConversionRequest } = await import('@/features/project-import/api/projectImportIpc');
+    const { DEFAULT_FIRM_PROFILES } = await import('@/features/project-import/api/presets');
+    const req = buildConversionRequest(
+      useProjectImportStore.getState().files,
+      DEFAULT_FIRM_PROFILES,
+      useProjectImportStore.getState().selectedProfileId,
+      useProjectImportStore.getState().outputPath,
+      useShellStore.getState().arabicCadNormalization,
+    );
+    const inputKey = getConversionInputKey(req);
+    useProjectImportStore.setState({ validatedInputKey: inputKey });
+
+    const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') return DEFAULT_FIRM_PROFILES;
+      if (method === 'conversion.getPreview') {
+        return {
+          revision: 5,
+          chunkIndex: 0,
+          totalChunks: 2,
+          totalChars: 20,
+          chunkData: '{"a":1,',
+          layers: ['A-WALL'],
+          levelName: 'Level 1',
+        };
+      }
+      if (method === 'conversion.getPreviewChunk') {
+        return await new Promise((resolve) => {
+          resolveChunk = resolve;
+        });
+      }
+      return true;
+    });
+
+    renderViewport();
+    expect(await screen.findByText('Downloading preview geometry (1 / 2)…')).toBeInTheDocument();
+
+    // Remove the file while chunk 2 is in-flight
+    act(() => {
+      useProjectImportStore.getState().removeFile('drawing::1');
+    });
+
+    expect(await screen.findByTestId('viewport-state-empty')).toBeInTheDocument();
+
+    // Late chunk resolves from old revision -> must NOT restore preview or start worker
+    await act(async () => {
+      resolveChunk?.({
+        revision: 5,
+        chunkIndex: 1,
+        totalChunks: 2,
+        totalChars: 20,
+        chunkData: '"b":2}',
+      });
+    });
+
+    expect(screen.getByTestId('viewport-state-empty')).toBeInTheDocument();
+    expect(MockWorker.instances).toHaveLength(0);
+    expect(invokeSpy).toHaveBeenCalledWith('conversion.clearPreview', expect.anything(), 10_000);
+  });
+
+  it('terminates the worker and ignores late worker results when file is removed during worker build', async () => {
+    window.external.sendMessage = vi.fn();
+    useProjectImportStore.setState({
+      files: [{
+        id: 'drawing::1',
+        name: 'Drawing-.dwg',
+        path: 'C:/cad/Drawing-.dwg',
+        sizeBytes: 1500,
+        kind: 'dwg',
+        role: 'primary',
+        status: 'ready',
+      }],
+      jobStatus: 'validated',
+      hostPreviewRevision: 2,
+      validationRevision: 1,
+      importRevision: 1,
+    });
+    const { getConversionInputKey, buildConversionRequest } = await import('@/features/project-import/api/projectImportIpc');
+    const { DEFAULT_FIRM_PROFILES } = await import('@/features/project-import/api/presets');
+    const req = buildConversionRequest(
+      useProjectImportStore.getState().files,
+      DEFAULT_FIRM_PROFILES,
+      useProjectImportStore.getState().selectedProfileId,
+      useProjectImportStore.getState().outputPath,
+      useShellStore.getState().arabicCadNormalization,
+    );
+    useProjectImportStore.setState({ validatedInputKey: getConversionInputKey(req) });
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') return DEFAULT_FIRM_PROFILES;
+      if (method === 'conversion.getPreview') {
+        return { ...previewFixture, revision: 2 };
+      }
+      return true;
+    });
+
+    renderViewport();
+    await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
+    const worker = MockWorker.instances[0];
+    expect(screen.getByTestId('viewport-state-loading')).toBeInTheDocument();
+
+    act(() => {
+      useProjectImportStore.getState().removeFile('drawing::1');
+    });
+
+    expect(await screen.findByTestId('viewport-state-empty')).toBeInTheDocument();
+    expect(worker.terminated).toBe(true);
+
+    // Late worker response must be ignored
+    await act(async () => {
+      worker.emitResponse(makeGeometryResponse(worker.posted[0].id));
+    });
+    expect(screen.getByTestId('viewport-state-empty')).toBeInTheDocument();
   });
 });

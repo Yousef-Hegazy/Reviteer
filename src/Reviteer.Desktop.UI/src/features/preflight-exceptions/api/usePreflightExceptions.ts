@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CancelledError, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import {
   buildConversionRequest,
@@ -522,18 +522,29 @@ export function useAcceptSuggestedMappingsMutation() {
 
 export async function loadPreflightDiagnostics(
   allowBrowserFixture = true,
+  signal?: AbortSignal,
 ): Promise<PreflightDiagnosticsSnapshot> {
+  if (signal?.aborted) {
+    throw new CancelledError();
+  }
   try {
     const snapshot = await photinoBridge.invoke<PreflightDiagnosticsSnapshot>(
       'preflight.getDiagnostics',
       undefined,
       30_000,
+      signal,
     );
+    if (signal?.aborted) {
+      throw new CancelledError();
+    }
     if (snapshot && Array.isArray(snapshot.items)) {
       return snapshot;
     }
     throw new Error('Diagnostics response was invalid.');
   } catch (error) {
+    if (error instanceof CancelledError || (error instanceof Error && error.name === 'AbortError')) {
+      throw new CancelledError();
+    }
     if (!isBrowserFallbackError(error)) {
       throw error;
     }
@@ -571,6 +582,8 @@ export function usePreflightValidationState() {
       error === 'NO_MAPPED_ELEMENTS' ||
       jobStatus === 'completed');
   const needsValidation = hasFiles && !hasValidatedCurrentInputs && jobStatus !== 'validating';
+  const allowInitialPreview =
+    !hasFiles && validationRevision === 0 && importRevision === 0;
 
   return {
     request,
@@ -580,7 +593,7 @@ export function usePreflightValidationState() {
     hasFiles,
     hasValidatedCurrentInputs,
     needsValidation,
-    canFetch: jobStatus !== 'validating' && (!hasFiles || hasValidatedCurrentInputs),
+    canFetch: jobStatus !== 'validating' && (allowInitialPreview || hasValidatedCurrentInputs),
   };
 }
 
@@ -589,9 +602,22 @@ export function usePreflightDiagnosticsQuery() {
 
   return useQuery({
     queryKey: getPreflightQueryKey(inputKey, validationRevision),
-    queryFn: () => {
-      const { files, validationRevision: rev } = useProjectImportStore.getState();
-      return loadPreflightDiagnostics(files.length === 0 && rev === 0);
+    queryFn: async ({ signal }) => {
+      const { files, validationRevision: rev, importRevision: impRev } =
+        useProjectImportStore.getState();
+      const snapshot = await loadPreflightDiagnostics(
+        files.length === 0 && rev === 0 && impRev === 0,
+        signal,
+      );
+      const latest = useProjectImportStore.getState();
+      if (
+        signal?.aborted ||
+        latest.validationRevision !== rev ||
+        latest.importRevision !== impRev
+      ) {
+        throw new CancelledError();
+      }
+      return snapshot;
     },
     enabled: canFetch,
     staleTime: Infinity,

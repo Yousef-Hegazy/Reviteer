@@ -92,6 +92,12 @@ export function ViewportCanvas() {
     }
 
     const requestId = `preview-${++workerSeqRef.current}`;
+    const { validationRevision: revAtPost, importRevision: impRevAtPost } =
+      useProjectImportStore.getState();
+    const isRevisionStale = () => {
+      const current = useProjectImportStore.getState();
+      return current.validationRevision !== revAtPost || current.importRevision !== impRevAtPost;
+    };
     setWorkerState({ status: 'loading', requestId, data: null, error: null });
 
     let disposed = false;
@@ -110,7 +116,7 @@ export function ViewportCanvas() {
     }
 
     worker.onmessage = (event: MessageEvent<GeometryWorkerMessage>) => {
-      if (disposed || !event.data || event.data.id !== requestId) {
+      if (disposed || !event.data || event.data.id !== requestId || isRevisionStale()) {
         return;
       }
       if (isWorkerErrorPayload(event.data)) {
@@ -131,7 +137,7 @@ export function ViewportCanvas() {
     };
 
     worker.onerror = (event: ErrorEvent) => {
-      if (disposed) {
+      if (disposed || isRevisionStale()) {
         return;
       }
       setWorkerState({
@@ -143,7 +149,7 @@ export function ViewportCanvas() {
     };
 
     worker.onmessageerror = () => {
-      if (disposed) {
+      if (disposed || isRevisionStale()) {
         return;
       }
       setWorkerState({
@@ -185,6 +191,7 @@ export function ViewportCanvas() {
 
     return () => {
       disposed = true;
+      workerSeqRef.current += 1;
       if (activeWorkerRef.current === worker) {
         activeWorkerRef.current = null;
       }
