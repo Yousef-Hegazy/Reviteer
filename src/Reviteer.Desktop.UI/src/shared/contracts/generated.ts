@@ -78,6 +78,8 @@ export interface CadCoordinationDecision {
   readonly blockingReasons: ReadonlyArray<string>;
   readonly files: ReadonlyArray<CadFileCoordinationSummary>;
   readonly xrefDiagnostics: ReadonlyArray<CadXrefDiagnostic>;
+  readonly regions?: ReadonlyArray<CadRegionSummary> | null;
+  readonly levelAssignments?: ReadonlyArray<LevelStackPreviewItem> | null;
 }
 
 export interface CadEntity {
@@ -121,6 +123,7 @@ export interface CadFileCoordinationOverride {
   readonly rotationDeg?: number | null;
   readonly knownDistanceCheck?: KnownDistanceCheck | null;
   readonly confirmContradictoryUnits: boolean;
+  readonly regions?: ReadonlyArray<CadRegionOverride> | null;
 }
 
 export interface CadFileCoordinationSummary {
@@ -148,12 +151,35 @@ export interface CadFileCoordinationSummary {
   readonly elevationMm: number;
 }
 
-export type CadFileRole = 'PrimaryPlan' | 'FloorPlan' | 'Xref' | 'SiteSurvey' | 'Elevation' | 'Section' | 'Detail';
+export type CadFileRole = 'PrimaryPlan' | 'FloorPlan' | 'Xref' | 'SiteSurvey' | 'Elevation' | 'Section' | 'Detail' | 'Building' | 'Reference';
 
 export interface CadLayer {
   readonly name: string;
   readonly colorIndex: number;
   readonly isVisible: boolean;
+}
+
+export interface CadRegionOverride {
+  readonly regionId: string;
+  readonly role?: CadRegionRole | null;
+  readonly levelName?: string | null;
+  readonly elevationMm?: number | null;
+}
+
+export type CadRegionRole = 'Building' | 'Storey' | 'SectionElevation' | 'Detail' | 'Reference';
+
+export interface CadRegionSummary {
+  readonly regionId: string;
+  readonly filePath: string;
+  readonly fileName: string;
+  readonly role: CadRegionRole;
+  readonly sampleText?: string | null;
+  readonly elementCount: number;
+  readonly boundsMinMm: Point2;
+  readonly boundsMaxMm: Point2;
+  readonly assignedLevelName?: string | null;
+  readonly assignedElevationMm?: number | null;
+  readonly datumSource?: string | null;
 }
 
 export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
@@ -431,6 +457,20 @@ export interface KnownDistanceCheck {
   readonly relativeErrorPercent: number;
   readonly passed: boolean;
   readonly applyDerivedScale: boolean;
+}
+
+export interface LevelStackPreviewItem {
+  readonly levelId: string;
+  readonly levelName: string;
+  readonly elevationMm: number;
+  readonly floorToFloorHeightMm: number;
+  readonly floorRole: string;
+  readonly sourceFileName: string;
+  readonly sourceRegionId?: string | null;
+  readonly datumSource: HeightSourceTier;
+  readonly datumEvidence: string;
+  readonly alignmentMethod: string;
+  readonly usesProfileDefault: boolean;
 }
 
 export type NajdiStyleTier = 'Traditional' | 'Transitional' | 'Contemporary';

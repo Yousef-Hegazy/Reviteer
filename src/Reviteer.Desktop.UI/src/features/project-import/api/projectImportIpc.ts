@@ -39,6 +39,7 @@ export function buildCoordinationOverrides(
       rotationDeg: patch?.rotationDeg ?? null,
       knownDistanceCheck: patch?.knownDistanceCheck ?? null,
       confirmContradictoryUnits: Boolean(patch?.confirmContradictoryUnits),
+      regions: patch?.regions ?? null,
     });
   }
   return overrides.length > 0 ? overrides : undefined;

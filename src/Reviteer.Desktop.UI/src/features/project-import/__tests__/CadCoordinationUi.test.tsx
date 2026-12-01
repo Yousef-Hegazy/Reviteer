@@ -170,4 +170,110 @@ describe('CAD coordination pre-build UI', () => {
     expect(screen.getByText(/True North: -15.00°/i)).toBeInTheDocument();
     expect(buildButton).not.toBeDisabled();
   });
+
+  it('previews level assignments, datum sources, and allows region role overrides in the coordination sheet', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+      if (method === 'profiles.list') return [];
+      if (method === 'coordination.inspect') {
+        const req = payload as InspectCadCoordinationRequest;
+        const region2Override = req.overrides?.[0]?.regions?.find((r) => r.regionId === 'region-2');
+        return makeDecision({
+          canBuild: true,
+          alignmentStatus: 'Resolved',
+          blockingReasons: [],
+          files: [
+            {
+              ...makeDecision().files[0],
+              fileName: 'Multi_Region.dxf',
+              path: 'Multi_Region.dxf',
+              unitStatus: 'Verified',
+              effectiveMillimetersPerUnit: 1,
+              unitEvidence: '$INSUNITS=4 (mm)',
+              blockingReasons: [],
+            },
+          ],
+          regions: [
+            {
+              regionId: 'region-1',
+              filePath: 'Multi_Region.dxf',
+              fileName: 'Multi_Region.dxf',
+              role: 'Storey',
+              sampleText: 'GROUND FLOOR',
+              elementCount: 12,
+              boundsMinMm: { x: 0, y: 0 },
+              boundsMaxMm: { x: 6000, y: 4000 },
+              assignedLevelName: 'Ground Floor',
+              assignedElevationMm: 0,
+              datumSource: 'Section/Elevation evidence: +0.00',
+            },
+            {
+              regionId: 'region-2',
+              filePath: 'Multi_Region.dxf',
+              fileName: 'Multi_Region.dxf',
+              role: (region2Override?.role as 'Storey' | 'SectionElevation') ?? 'Storey',
+              sampleText: 'SECTION A-A',
+              elementCount: 8,
+              boundsMinMm: { x: 20000, y: 0 },
+              boundsMaxMm: { x: 26000, y: 4000 },
+              assignedLevelName: region2Override?.levelName ?? 'First Floor',
+              assignedElevationMm: 3600,
+              datumSource: 'Profile default (+3600 mm)',
+            },
+          ],
+          levelAssignments: [
+            {
+              levelId: 'level-1',
+              levelName: 'Ground Floor',
+              elevationMm: 0,
+              floorToFloorHeightMm: 3600,
+              floorRole: 'Ground',
+              sourceFileName: 'Multi_Region.dxf',
+              sourceRegionId: 'region-1',
+              datumSource: 'Extracted',
+              datumEvidence: 'Section/Elevation: +0.00',
+              alignmentMethod: 'RegionBounds',
+              usesProfileDefault: false,
+            },
+            {
+              levelId: 'level-2',
+              levelName: region2Override?.levelName ?? 'First Floor',
+              elevationMm: 3600,
+              floorToFloorHeightMm: 3200,
+              floorRole: 'Typical',
+              sourceFileName: 'Multi_Region.dxf',
+              sourceRegionId: 'region-2',
+              datumSource: 'ProfileDefault',
+              datumEvidence: 'Profile default (+3600 mm floor-to-floor)',
+              alignmentMethod: 'RegionBounds',
+              usesProfileDefault: true,
+            },
+          ],
+        });
+      }
+      return true;
+    });
+
+    renderSidebar();
+
+    const dropzone = screen.getByTestId('cad-dropzone');
+    const file = new File(['dxf'], 'Multi_Region.dxf', { type: 'application/octet-stream' });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+
+    const preview = await screen.findByTestId('level-assignments-preview');
+    expect(preview).toBeInTheDocument();
+    expect(screen.getByText(/Ground Floor · 0\.00m \(H 3\.60m\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Evidence')).toBeInTheDocument();
+    expect(screen.getByText('Profile Default')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Configure units and alignment/i }));
+    expect(await screen.findByTestId('coordination-regions-section')).toBeInTheDocument();
+
+    const region2Level = screen.getByLabelText('Level for region-2');
+    fireEvent.change(region2Level, { target: { value: 'Mezzanine' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/Mezzanine · 3\.60m/i)).toBeInTheDocument(),
+    );
+  });
 });

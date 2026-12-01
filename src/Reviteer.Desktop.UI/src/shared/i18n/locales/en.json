@@ -119,13 +119,29 @@
       "roleLabel": "Role",
       "roles": {
         "PrimaryPlan": "Primary Plan",
-        "FloorPlan": "Floor Plan",
+        "Building": "Building",
+        "FloorPlan": "Storey / Floor Plan",
         "Xref": "XREF",
         "SiteSurvey": "Site / Survey",
         "Elevation": "Elevation",
         "Section": "Section",
-        "Detail": "Detail"
+        "Detail": "Detail",
+        "Reference": "Reference"
       },
+      "regionsSection": "Sheet Regions & Roles",
+      "regionRoleLabel": "Role for {{id}}",
+      "regionLevelLabel": "Level for {{id}}",
+      "regionElevationLabel": "Elevation for {{id}}",
+      "regionRoles": {
+        "Building": "Building",
+        "Storey": "Storey",
+        "SectionElevation": "Section / Elevation",
+        "Detail": "Detail",
+        "Reference": "Reference"
+      },
+      "levelAssignmentsTitle": "Level Assignments & Datum Sources",
+      "datumExtracted": "Evidence",
+      "datumProfileDefault": "Profile Default",
       "sheetTitle": "CAD Coordination & Scale",
       "sheetDescription": "Verify drawing role, units, known-distance check, and alignment transform before building.",
       "unitsSection": "Units & Explicit Scale",

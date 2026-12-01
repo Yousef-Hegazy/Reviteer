@@ -5,6 +5,7 @@ using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
 using Reviteer.Enrichment.Features.DeterministicMapping;
+using Reviteer.GeometryEngine.Features.MultiStoryStacking;
 using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
 using Reviteer.GeometryEngine.Features.SingleFloorModel;
 using Reviteer.GeometryEngine.Features.WallCenterlines;
@@ -286,7 +287,7 @@ public static class ConversionPipelineRegistration
     public static IServiceCollection AddConversionPipeline(this IServiceCollection services, IReadOnlyDictionary<PipelineFileRole, IEnumerable<string>> roots)
     {
         services.AddSingleton(_ => new TrustedPathGuard(roots));
-        services.AddFallbackChain().AddProfileLoader().AddDeterministicMapping().AddSingleFloorModel().AddWallCenterlines().AddOpeningsAndJoins();
+        services.AddFallbackChain().AddProfileLoader().AddDeterministicMapping().AddSingleFloorModel().AddMultiStoryStacking().AddWallCenterlines().AddOpeningsAndJoins();
         services.AddSingleton<CadCoordinationService>();
         services.AddSingleton<IConversionStages, ConversionStages>();
         services.AddSingleton<OverrideStore>();

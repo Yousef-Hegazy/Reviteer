@@ -139,6 +139,43 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
         </div>
       )}
 
+      {decision.levelAssignments && decision.levelAssignments.length > 0 && (
+        <div className="space-y-1 border-t border-border pt-2" data-testid="level-assignments-preview">
+          <p className="text-[11px] font-semibold text-foreground">
+            {t('projectImport.coordination.levelAssignmentsTitle')}
+          </p>
+          <ul className="space-y-1">
+            {decision.levelAssignments.map((level) => (
+              <li
+                key={level.levelId}
+                className="flex items-center justify-between gap-2 rounded-sm border border-border bg-card px-2 py-1"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-foreground">
+                    {`${level.levelName} · ${(level.elevationMm / 1000).toFixed(2)}m (H ${(level.floorToFloorHeightMm / 1000).toFixed(2)}m)`}
+                  </p>
+                  <p className="truncate font-mono text-[10px] text-muted-foreground">
+                    {level.datumEvidence}
+                  </p>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={`shrink-0 rounded-sm font-mono text-[10px] ${
+                    level.usesProfileDefault
+                      ? 'border-status-amber-border bg-status-amber-bg text-status-amber'
+                      : 'border-status-green-border bg-status-green-bg text-status-green'
+                  }`}
+                >
+                  {level.usesProfileDefault
+                    ? t('projectImport.coordination.datumProfileDefault')
+                    : t('projectImport.coordination.datumExtracted')}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {!decision.canBuild && decision.blockingReasons.length > 0 && (
         <Alert
           variant="destructive"

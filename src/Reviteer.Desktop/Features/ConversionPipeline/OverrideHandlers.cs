@@ -264,7 +264,7 @@ public sealed class ApplyOverridesHandler(PreviewSession session, OverrideStore 
                 throw new OperationCanceledException("Preview session was invalidated or superseded.");
             }
             if (!preview.RawCadGraph.Entities.Any(e => e.Id == value.ElementId && string.Equals(e.Layer, value.CadLayer, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("Override element and layer do not match the preview.");
-            if (!preview.SemanticModel.Levels.Any(level => string.Equals(level.Name, value.LevelName, StringComparison.OrdinalIgnoreCase)) || !string.Equals(preview.SemanticModel.Levels[0].Name, value.LevelName, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The override must use the current floor level.");
+            if (!preview.SemanticModel.Levels.Any(level => string.Equals(level.Name, value.LevelName, StringComparison.OrdinalIgnoreCase))) throw new ArgumentException("The override must use a valid level in the current preview.");
             await store.SetTier1Async(active, value, cancellationToken).ConfigureAwait(false);
         }
         if (!session.IsGenerationCurrent(generation))

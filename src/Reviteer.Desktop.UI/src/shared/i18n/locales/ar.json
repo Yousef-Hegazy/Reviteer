@@ -119,13 +119,29 @@
       "roleLabel": "الدور",
       "roles": {
         "PrimaryPlan": "مخطط رئيسي",
-        "FloorPlan": "مخطط طابق",
+        "Building": "مبنى",
+        "FloorPlan": "طابق / مخطط دور",
         "Xref": "مرجع XREF",
         "SiteSurvey": "موقع / مسح",
         "Elevation": "واجهة",
         "Section": "مقطع",
-        "Detail": "تفصيل"
+        "Detail": "تفصيل",
+        "Reference": "مرجع"
       },
+      "regionsSection": "مناطق اللوحة والأدوار",
+      "regionRoleLabel": "دور المنطقة {{id}}",
+      "regionLevelLabel": "منسوب المنطقة {{id}}",
+      "regionElevationLabel": "ارتفاع المنطقة {{id}}",
+      "regionRoles": {
+        "Building": "مبنى",
+        "Storey": "طابق",
+        "SectionElevation": "مقطع / واجهة",
+        "Detail": "تفصيل",
+        "Reference": "مرجع"
+      },
+      "levelAssignmentsTitle": "تعيينات المناسيب ومصادر الارتفاع",
+      "datumExtracted": "دليل مستخرج",
+      "datumProfileDefault": "افتراضي الملف",
       "sheetTitle": "تنسيق CAD والمقياس",
       "sheetDescription": "تحقق من دور الملف والوحدات وفحص المسافة المعلومة وتحويل المحاذاة قبل البناء.",
       "unitsSection": "الوحدات والمقياس الصريح",

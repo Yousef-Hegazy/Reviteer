@@ -101,9 +101,9 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
                 XrefResult: xrefResult));
         }
 
-        // Compute world bounds across spatial files (excluding pure elevation/section/detail sheets).
+        // Compute world bounds across spatial files (excluding pure elevation/section/detail/reference sheets).
         var spatialFiles = loadedFiles
-            .Where(f => f.Role is CadFileRole.PrimaryPlan or CadFileRole.FloorPlan or CadFileRole.SiteSurvey or CadFileRole.Xref)
+            .Where(f => f.Role is CadFileRole.PrimaryPlan or CadFileRole.Building or CadFileRole.FloorPlan or CadFileRole.SiteSurvey or CadFileRole.Xref)
             .ToArray();
         var anchorFiles = spatialFiles.Length > 0 ? spatialFiles : loadedFiles.ToArray();
 
@@ -156,7 +156,7 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
             fileBlocking.AddRange(file.XrefResult.BlockingReasons);
 
             var isPrimary = ReferenceEquals(file, primaryFile);
-            var isNonPlanSheet = file.Role is CadFileRole.Elevation or CadFileRole.Section or CadFileRole.Detail;
+            var isNonPlanSheet = file.Role is CadFileRole.Elevation or CadFileRole.Section or CadFileRole.Detail or CadFileRole.Reference;
             var hasExplicitOffset = file.Override?.TranslationXMm is not null ||
                                     file.Override?.TranslationYMm is not null ||
                                     file.Override?.RotationDeg is not null ||
@@ -296,6 +296,13 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
             Files: summaries,
             XrefDiagnostics: allXrefDiagnostics);
 
+        var planResolution = MultiStoryPlanResolver.Resolve(finalGraphs, decision, overrides, new FirmProfileDefaults());
+        decision = decision with
+        {
+            Regions = planResolution.Regions,
+            LevelAssignments = planResolution.LevelAssignments
+        };
+
         return new CoordinatedIngestionOutput(finalGraphs, decision);
     }
 
@@ -339,13 +346,16 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
             return CadFileRole.SiteSurvey;
         if (name.Contains("elev", StringComparison.OrdinalIgnoreCase)) return CadFileRole.Elevation;
         if (name.Contains("sect", StringComparison.OrdinalIgnoreCase)) return CadFileRole.Section;
+        if (name.Contains("detail", StringComparison.OrdinalIgnoreCase)) return CadFileRole.Detail;
+        if (name.Contains("ref", StringComparison.OrdinalIgnoreCase) || name.Contains("legend", StringComparison.OrdinalIgnoreCase))
+            return CadFileRole.Reference;
         return index == 0 ? CadFileRole.PrimaryPlan : CadFileRole.FloorPlan;
     }
 
     private static int FindPrimaryIndex(LoadedCadFile[] files)
     {
         for (var i = 0; i < files.Length; i++)
-            if (files[i].Role == CadFileRole.PrimaryPlan) return i;
+            if (files[i].Role is CadFileRole.PrimaryPlan or CadFileRole.Building) return i;
         for (var i = 0; i < files.Length; i++)
             if (files[i].Role != CadFileRole.Xref) return i;
         return 0;

@@ -11,7 +11,19 @@ public enum CadFileRole
     SiteSurvey,
     Elevation,
     Section,
-    Detail
+    Detail,
+    Building,
+    Reference
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<CadRegionRole>))]
+public enum CadRegionRole
+{
+    Building,
+    Storey,
+    SectionElevation,
+    Detail,
+    Reference
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<CadUnitResolutionStatus>))]
@@ -50,6 +62,12 @@ public sealed record KnownDistanceCheck(
     bool Passed,
     bool ApplyDerivedScale = false);
 
+public sealed record CadRegionOverride(
+    string RegionId,
+    CadRegionRole? Role = null,
+    string? LevelName = null,
+    double? ElevationMm = null);
+
 public sealed record CadFileCoordinationOverride(
     string Path,
     CadFileRole? Role = null,
@@ -60,7 +78,8 @@ public sealed record CadFileCoordinationOverride(
     double? TranslationYMm = null,
     double? RotationDeg = null,
     KnownDistanceCheck? KnownDistanceCheck = null,
-    bool ConfirmContradictoryUnits = false);
+    bool ConfirmContradictoryUnits = false,
+    IReadOnlyList<CadRegionOverride>? Regions = null);
 
 public sealed record CadXrefDiagnostic(
     string Code,
@@ -97,6 +116,32 @@ public sealed record CadFileCoordinationSummary(
     string? LevelName = null,
     double ElevationMm = 0);
 
+public sealed record CadRegionSummary(
+    string RegionId,
+    string FilePath,
+    string FileName,
+    CadRegionRole Role,
+    string? SampleText,
+    int ElementCount,
+    Point2 BoundsMinMm,
+    Point2 BoundsMaxMm,
+    string? AssignedLevelName = null,
+    double? AssignedElevationMm = null,
+    string? DatumSource = null);
+
+public sealed record LevelStackPreviewItem(
+    string LevelId,
+    string LevelName,
+    double ElevationMm,
+    double FloorToFloorHeightMm,
+    string FloorRole,
+    string SourceFileName,
+    string? SourceRegionId,
+    HeightSourceTier DatumSource,
+    string DatumEvidence,
+    string AlignmentMethod,
+    bool UsesProfileDefault);
+
 public sealed record CadCoordinationDecision(
     bool CanBuild,
     bool RequiresCoordinateAlignment,
@@ -105,7 +150,9 @@ public sealed record CadCoordinationDecision(
     CadAlignmentStatus AlignmentStatus,
     IReadOnlyList<string> BlockingReasons,
     IReadOnlyList<CadFileCoordinationSummary> Files,
-    IReadOnlyList<CadXrefDiagnostic> XrefDiagnostics);
+    IReadOnlyList<CadXrefDiagnostic> XrefDiagnostics,
+    IReadOnlyList<CadRegionSummary>? Regions = null,
+    IReadOnlyList<LevelStackPreviewItem>? LevelAssignments = null);
 
 public sealed record InspectCadCoordinationRequest(
     IReadOnlyList<string> CadPaths,

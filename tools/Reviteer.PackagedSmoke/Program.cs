@@ -79,7 +79,9 @@ catch (OperationCanceledException)
 internal sealed class SmokePicker(string? cadFile, string? outputFile) : ICadPicker, IOutputPicker
 {
     public Task<string[]> PickAsync() =>
-        Task.FromResult(string.IsNullOrWhiteSpace(cadFile) ? Array.Empty<string>() : [cadFile]);
+        Task.FromResult(string.IsNullOrWhiteSpace(cadFile)
+            ? Array.Empty<string>()
+            : cadFile.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     public Task<string?> PickOutputAsync(string? initialDirectory, string? defaultFileName) =>
         Task.FromResult(outputFile);

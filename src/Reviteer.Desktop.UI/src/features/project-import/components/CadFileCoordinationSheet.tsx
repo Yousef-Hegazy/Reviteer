@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KnownDistanceCheckField } from '@/features/project-import/components/KnownDistanceCheckField';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
-import type { CadFileRole, KnownDistanceCheck } from '@/shared/contracts/generated';
+import type { CadFileRole, CadRegionOverride, CadRegionRole, KnownDistanceCheck } from '@/shared/contracts/generated';
 import { Button } from '@/shared/ui/button';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
@@ -27,12 +27,22 @@ import {
 
 const CAD_ROLES: readonly CadFileRole[] = [
   'PrimaryPlan',
+  'Building',
   'FloorPlan',
   'Xref',
   'SiteSurvey',
   'Elevation',
   'Section',
   'Detail',
+  'Reference',
+];
+
+const REGION_ROLES: readonly CadRegionRole[] = [
+  'Building',
+  'Storey',
+  'SectionElevation',
+  'Detail',
+  'Reference',
 ];
 
 const SCALE_PRESETS: ReadonlyArray<{ value: string; labelKey: string; scale?: number }> = [
@@ -99,6 +109,16 @@ export function CadFileCoordinationSheet() {
 
   const ov = file.coordinationOverride;
   const activeRole: CadFileRole = ov?.role ?? file.cadRole ?? (file.role === 'xref' ? 'Xref' : 'PrimaryPlan');
+  const fileRegions = (decision?.regions ?? []).filter(
+    (r) => r.filePath.toLowerCase() === file.path.toLowerCase(),
+  );
+  const updateRegionOverride = (regionId: string, patch: Partial<CadRegionOverride>) => {
+    const existing = ov?.regions ?? [];
+    const current = existing.find((r) => r.regionId === regionId) ?? { regionId };
+    const nextItem: CadRegionOverride = { ...current, ...patch, regionId };
+    const nextRegions = [...existing.filter((r) => r.regionId !== regionId), nextItem];
+    setFileCoordination(file.id, { regions: nextRegions });
+  };
   const scalePreset = resolveScalePresetValue(ov?.explicitMillimetersPerUnit);
   const activeScale = ov?.explicitMillimetersPerUnit ?? summary?.effectiveMillimetersPerUnit ?? 1;
 
@@ -358,6 +378,90 @@ export function CadFileCoordinationSheet() {
                 </div>
               </div>
             </div>
+
+            {fileRegions.length > 0 && (
+              <>
+                <Separator />
+                <div className="space-y-2" data-testid="coordination-regions-section">
+                  <h4 className="text-xs font-semibold text-foreground">
+                    {t('projectImport.coordination.regionsSection')}
+                  </h4>
+                  <ul className="space-y-2">
+                    {fileRegions.map((region) => {
+                      const regionOv = ov?.regions?.find((r) => r.regionId === region.regionId);
+                      const activeRegionRole = regionOv?.role ?? region.role;
+                      return (
+                        <li
+                          key={region.regionId}
+                          className="space-y-1.5 rounded-md border border-border bg-muted p-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-medium text-foreground">
+                              {region.regionId}
+                            </span>
+                            <span className="truncate text-[11px] text-muted-foreground">
+                              {region.sampleText ?? `${region.elementCount} entities`}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <Select
+                              value={activeRegionRole}
+                              onValueChange={(value) =>
+                                updateRegionOverride(region.regionId, { role: value as CadRegionRole })
+                              }
+                            >
+                              <SelectTrigger
+                                aria-label={t('projectImport.coordination.regionRoleLabel', { id: region.regionId })}
+                                className="h-7 text-[11px]"
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {REGION_ROLES.map((role) => (
+                                  <SelectItem key={role} value={role}>
+                                    {t(`projectImport.coordination.regionRoles.${role}`)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <Input
+                              value={regionOv?.levelName ?? region.assignedLevelName ?? ''}
+                              onChange={(e) =>
+                                updateRegionOverride(region.regionId, {
+                                  levelName: e.target.value || null,
+                                })
+                              }
+                              placeholder={t('projectImport.coordination.levelNameLabel')}
+                              aria-label={t('projectImport.coordination.regionLevelLabel', { id: region.regionId })}
+                              className="h-7 text-[11px]"
+                            />
+                            <Input
+                              type="number"
+                              step="any"
+                              value={
+                                regionOv?.elevationMm !== undefined && regionOv?.elevationMm !== null
+                                  ? String(regionOv.elevationMm)
+                                  : region.assignedElevationMm !== undefined && region.assignedElevationMm !== null
+                                    ? String(region.assignedElevationMm)
+                                    : ''
+                              }
+                              onChange={(e) =>
+                                updateRegionOverride(region.regionId, {
+                                  elevationMm: parseOptionalNumber(e.target.value),
+                                })
+                              }
+                              placeholder={t('projectImport.coordination.elevationLabel')}
+                              aria-label={t('projectImport.coordination.regionElevationLabel', { id: region.regionId })}
+                              className="h-7 font-mono text-[11px] tabular-nums"
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              </>
+            )}
           </div>
         </ScrollArea>
 

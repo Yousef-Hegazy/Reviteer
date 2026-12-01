@@ -39,6 +39,28 @@ public interface IConversionStages
         var textResult = CadTextExtractor.Apply(graphs, model, settings, _ => "Unmapped", token);
         return (textResult.Model, warnings, preflight, textResult.Diagnostics);
     }
+    async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<LevelStackPreviewItem> LevelAssignments)> BuildModelWithCoordinationAsync(
+        IReadOnlyList<RawCadGraph> graphs,
+        string profilePath,
+        ConversionOverrides settings,
+        CadCoordinationDecision? coordinationDecision,
+        IReadOnlyList<CadFileCoordinationOverride>? coordinationOverrides,
+        CancellationToken token)
+    {
+        var (model, warnings, preflight) = await BuildModelAsync(graphs, profilePath, settings, token).ConfigureAwait(false);
+        return (model, warnings, preflight, coordinationDecision?.LevelAssignments ?? []);
+    }
+    async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics, IReadOnlyList<LevelStackPreviewItem> LevelAssignments)> BuildPreviewModelWithCoordinationAsync(
+        IReadOnlyList<RawCadGraph> graphs,
+        string profilePath,
+        ConversionOverrides settings,
+        CadCoordinationDecision? coordinationDecision,
+        IReadOnlyList<CadFileCoordinationOverride>? coordinationOverrides,
+        CancellationToken token)
+    {
+        var (model, warnings, preflight, textDiagnostics) = await BuildPreviewModelAsync(graphs, profilePath, settings, token).ConfigureAwait(false);
+        return (model, warnings, preflight, textDiagnostics, coordinationDecision?.LevelAssignments ?? []);
+    }
     async Task<(IReadOnlyList<RawCadGraph> Graphs, CadCoordinationDecision Decision)> IngestCoordinatedAsync(ConversionRequest request, CancellationToken token)
     {
         var graphs = await IngestAsync(request.CadPaths, request.ArabicCadNormalization, token).ConfigureAwait(false);
@@ -78,7 +100,11 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         var coordinatedRequest = request with { CadPaths = cad };
         var (graphs, coordination) = await stages.IngestCoordinatedAsync(coordinatedRequest, cancellationToken).ConfigureAwait(false);
         var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
-        var (model, warnings, diagnostics, textDiagnostics) = await stages.BuildPreviewModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
+        var (model, warnings, diagnostics, textDiagnostics, levelAssignments) = await stages.BuildPreviewModelWithCoordinationAsync(graphs, profile, settings, coordination, request.CoordinationOverrides, cancellationToken).ConfigureAwait(false);
+        if (levelAssignments.Count > 0)
+        {
+            coordination = coordination with { LevelAssignments = levelAssignments };
+        }
         model = ApplyCoordinationToModel(model, coordination);
         var combinedWarnings = warnings.Concat(coordination.BlockingReasons).Distinct(StringComparer.Ordinal).ToArray();
         var first = graphs.Count > 0 ? graphs[0] : new RawCadGraph();
@@ -114,7 +140,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 await channel.Writer.WriteAsync(new("Geometry", 25), cancellationToken).ConfigureAwait(false);
                 var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
-                var (model, warnings, preflight) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
+                var (model, warnings, preflight, _) = await stages.BuildModelWithCoordinationAsync(graphs, profile, settings, coordination, request.CoordinationOverrides, cancellationToken).ConfigureAwait(false);
                 model = ApplyCoordinationToModel(model, coordination);
                 if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0)
                     throw new InvalidOperationException("NO_MAPPED_ELEMENTS");

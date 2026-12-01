@@ -111,6 +111,8 @@ export function inferDefaultCadRole(fileName: string, isFirst = false): CadFileR
   if (/survey|site/.test(lower)) return 'SiteSurvey';
   if (/elev/.test(lower)) return 'Elevation';
   if (/sect/.test(lower)) return 'Section';
+  if (/detail/.test(lower)) return 'Detail';
+  if (/ref|legend/.test(lower)) return 'Reference';
   return isFirst ? 'PrimaryPlan' : 'FloorPlan';
 }
 

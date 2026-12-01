@@ -132,6 +132,9 @@ export function useValidateConversionMutation() {
         return;
       }
       finishValidation(outcome, context?.inputKey, context?.revision);
+      if (outcome.coordination) {
+        useProjectImportStore.getState().setCoordinationDecision(outcome.coordination);
+      }
       if (outcome.valid) {
         queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
         queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });

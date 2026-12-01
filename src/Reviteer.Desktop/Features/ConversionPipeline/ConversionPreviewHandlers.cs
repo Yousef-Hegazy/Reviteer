@@ -54,13 +54,15 @@ public sealed class ValidateConversionHandler(PreviewSession session) : IOrdered
         var coordination = preview.Coordination;
         var valid = coordination?.CanBuild ?? true;
         var errors = coordination?.BlockingReasons ?? [];
+        var levelAssignments = coordination?.LevelAssignments ?? [];
         return new(request.Id, true, JsonSerializer.Serialize(new
         {
             valid,
             warnings,
             errors,
             revision = session.CurrentRevision,
-            coordination
+            coordination,
+            levelAssignments
         }, Options));
     }
 }

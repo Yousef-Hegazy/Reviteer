@@ -3,17 +3,20 @@ using Reviteer.Desktop.Features.RevitIpc;
 using Reviteer.Enrichment.Features.DeterministicMapping;
 using Reviteer.Enrichment.Features.HeightCascade;
 using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.GeometryEngine.Features.MultiStoryStacking;
 using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
 using Reviteer.GeometryEngine.Features.SingleFloorModel;
 using Reviteer.GeometryEngine.Features.WallCenterlines;
 using Reviteer.Ingestion.Features.AcadSharpImport;
 using Reviteer.Standards.Features.ProfileLoader;
+using BoundarySegment = Reviteer.GeometryEngine.Features.SingleFloorModel.BoundarySegment;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
 public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfileLoader profiles,
     IDeterministicRuleMapper mapper, WallCenterlineSolver wallSolver, OpeningsAndJoinsSolver joins,
-    SingleFloorModelBuilder modelBuilder, IRevitIpcClient bridge, CadCoordinationService? coordination = null) : IConversionStages
+    SingleFloorModelBuilder modelBuilder, IRevitIpcClient bridge, CadCoordinationService? coordination = null,
+    MultiStoryStackingSolver? stackingSolver = null) : IConversionStages
 {
     public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
         IngestAsync(paths, arabicCadNormalization: true, token);
@@ -94,104 +97,248 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
 
     public async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
     {
-        var result = await BuildCoreAsync(graphs, profilePath, settings, token).ConfigureAwait(false);
+        var result = await BuildCoreAsync(graphs, profilePath, settings, null, null, token).ConfigureAwait(false);
         return (result.Model, result.Warnings, result.Preflight);
     }
 
-    public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics)> BuildPreviewModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token) =>
-        BuildCoreAsync(graphs, profilePath, settings, token);
+    public async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<LevelStackPreviewItem> LevelAssignments)> BuildModelWithCoordinationAsync(
+        IReadOnlyList<RawCadGraph> graphs,
+        string profilePath,
+        ConversionOverrides settings,
+        CadCoordinationDecision? coordinationDecision,
+        IReadOnlyList<CadFileCoordinationOverride>? coordinationOverrides,
+        CancellationToken token)
+    {
+        var result = await BuildCoreAsync(graphs, profilePath, settings, coordinationDecision, coordinationOverrides, token).ConfigureAwait(false);
+        return (result.Model, result.Warnings, result.Preflight, result.LevelAssignments);
+    }
 
-    private async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics)> BuildCoreAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
+    public async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics)> BuildPreviewModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
+    {
+        var result = await BuildCoreAsync(graphs, profilePath, settings, null, null, token).ConfigureAwait(false);
+        return (result.Model, result.Warnings, result.Preflight, result.TextDiagnostics);
+    }
+
+    public async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics, IReadOnlyList<LevelStackPreviewItem> LevelAssignments)> BuildPreviewModelWithCoordinationAsync(
+        IReadOnlyList<RawCadGraph> graphs,
+        string profilePath,
+        ConversionOverrides settings,
+        CadCoordinationDecision? coordinationDecision,
+        IReadOnlyList<CadFileCoordinationOverride>? coordinationOverrides,
+        CancellationToken token)
+    {
+        var result = await BuildCoreAsync(graphs, profilePath, settings, coordinationDecision, coordinationOverrides, token).ConfigureAwait(false);
+        return (result.Model, result.Warnings, result.Preflight, result.TextDiagnostics, result.LevelAssignments);
+    }
+
+    private async Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight, IReadOnlyList<CadTextPreviewDiagnostic> TextDiagnostics, IReadOnlyList<LevelStackPreviewItem> LevelAssignments)> BuildCoreAsync(
+        IReadOnlyList<RawCadGraph> graphs,
+        string profilePath,
+        ConversionOverrides settings,
+        CadCoordinationDecision? coordinationDecision,
+        IReadOnlyList<CadFileCoordinationOverride>? coordinationOverrides,
+        CancellationToken token)
     {
         await using var stream = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
         var profile = await profiles.LoadAsync(stream, token).ConfigureAwait(false);
-        var entities = graphs.SelectMany(graph => graph.Entities).ToArray();
+        var allEntities = graphs.SelectMany(graph => graph.Entities).ToArray();
         var mappings = mapper.Map(profile, graphs.SelectMany(graph => graph.Layers.Select(layer => layer.Name))
-            .Concat(entities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase));
+            .Concat(allEntities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase));
         var categories = mappings.ToDictionary(item => item.Layer, item => item.Category, StringComparer.OrdinalIgnoreCase);
         bool IsExcluded(CadEntity e) => settings.ExcludedElementIds?.Contains(e.Id) == true;
         Tier1Override? Remap(CadEntity e) =>
             settings.Tier1.LastOrDefault(x => !x.ApplyToLayer && x.ElementId == e.Id)
             ?? settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, e.Layer, StringComparison.OrdinalIgnoreCase));
         string Category(CadEntity e) => IsExcluded(e) ? "Ignore" : Remap(e)?.Category switch { "Walls" => "WallsInterior", "Floors" => "Slabs", var category when category is not null => category, _ => categories.GetValueOrDefault(e.Layer, "Unmapped") };
-        var wallSources = entities.Where(e => Category(e) is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls")
-            .SelectMany(e => Segments(e).Select(segment => (Entity: e, Segment: segment))).ToArray();
-        var walls = wallSources.Select(x => new WallFace(x.Segment.Start, x.Segment.End)).ToArray();
-        var centerlines = await wallSolver.SolveAsync(walls, settings.Tier2 is null ? null : new WallCenterlineOptions { MaxThicknessMm = settings.Tier2.WallPairingMaxThicknessMm, ParallelToleranceDeg = settings.Tier2.AngleSnapToleranceDeg }, token).ConfigureAwait(false);
-        var openingSources = entities.Where(e => e.Type == "INSERT" && e.Points.Count > 0 && Category(e) is "Doors" or "Windows").ToArray();
-        var inserts = openingSources
-            .Select((e, i) => new OpeningInsert($"opening-{i + 1:D6}", Category(e) == "Doors" ? OpeningKind.Door : OpeningKind.Window,
-                new Point2(e.Points[0].X, e.Points[0].Y))).ToArray();
-        var joined = await joins.SolveAsync(centerlines, inserts, settings.Tier2?.GapHealingToleranceMm ?? 100, token).ConfigureAwait(false);
-        var datumLevels = graphs.Skip(1).SelectMany(g => g.Entities)
-            .Select(e => HeightAnnotationParser.ParseDatumElevationMm(e.Text ?? string.Empty))
-            .Where(x => x.HasValue).Select(x => x!.Value).Distinct().Order().ToArray();
-        var useDatums = datumLevels.Length == 2 && datumLevels[1] > datumLevels[0];
-        var level = new BuildingLevel("level-1", "Level 1", useDatums ? datumLevels[0] : profile.Defaults.GroundFloorElevationAboveStreetMm);
-        var top = new BuildingLevel("level-2", "Level 2", useDatums ? datumLevels[1] : level.ElevationMm + profile.Defaults.FloorToFloorGroundMm);
-        var cascade = new HeightCascade();
-        var storyHeight = cascade.Resolve(new(useDatums ? top.ElevationMm - level.ElevationMm : null,
-            profile.Defaults.FloorToFloorGroundMm, new(level, top)));
-        var wallElements = joined.Walls.Select(w =>
-        {
-            var midpoint = new Point2((w.Start.X + w.End.X) / 2, (w.Start.Y + w.End.Y) / 2);
-            var source = wallSources.OrderBy(x => DistanceToSegment(midpoint, x.Segment)).ThenBy(x => x.Entity.Id, StringComparer.Ordinal).FirstOrDefault();
-            var remap = source.Entity is null ? null : Remap(source.Entity);
-            var family = remap?.Family ?? (source.Entity is null ? null : mappings.First(m => m.Layer.Equals(source.Entity.Layer, StringComparison.OrdinalIgnoreCase)).Family);
-            var rule = settings.Tier3.FirstOrDefault(x => string.Equals(x.SourceWallType, family, StringComparison.OrdinalIgnoreCase));
-            return new WallElement(w.Id, level.Id, w.Start, w.End, rule?.ThicknessMm ?? w.ThicknessMm, remap?.HeightMm ?? storyHeight.HeightMm)
-            { TopLevelId = remap is null ? top.Id : null, HeightSource = remap is null ? storyHeight.SourceTier : HeightSourceTier.Extracted, TypeName = rule?.NewWallTypeName ?? remap?.Family, SourceTypeName = rule?.SourceWallType, SourceLayer = source.Entity?.Layer };
-        }).ToArray();
-        var openingElements = joined.Openings.Select(o =>
-        {
-            var index = Array.FindIndex(inserts, insert => insert.Id == o.Id);
-            var annotations = index < 0 ? [] : openingSources[index].Attributes?.Select(a => a.Value).Prepend(openingSources[index].Text ?? string.Empty).ToArray() ?? [];
-            var extracted = annotations.Select(HeightAnnotationParser.ParseOpeningHeightMm).FirstOrDefault(value => value.HasValue);
-            var fallback = o.Kind == OpeningKind.Door ? profile.Defaults.DoorHeadHeightMm : profile.Defaults.WindowHeadHeightMm - profile.Defaults.WindowSillHeightMm;
-            var elementOverride = index < 0 ? null : Remap(openingSources[index]);
-            var resolved = cascade.Resolve(new(elementOverride?.HeightMm ?? extracted, fallback, null));
-            var sill = o.Kind == OpeningKind.Door ? 0 : elementOverride?.SillMm ?? annotations.Select(HeightAnnotationParser.ParseSillHeightMm).FirstOrDefault(value => value.HasValue) ?? profile.Defaults.WindowSillHeightMm;
-            return new OpeningElement(o.Id, o.WallId, o.Kind, o.Position,
-                o.Kind == OpeningKind.Door ? profile.Defaults.InteriorDoorWidthMm : 1200, resolved.HeightMm, sill)
-            { HeightSource = resolved.SourceTier, FamilyName = elementOverride?.Family };
-        }).ToArray();
+
+        var planResolution = MultiStoryPlanResolver.Resolve(graphs, coordinationDecision, coordinationOverrides, profile.Defaults);
         var combinedBlocks = graphs.SelectMany(g => g.Blocks)
             .GroupBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
             .ToArray();
-        var combined = new RawCadGraph { Entities = entities.Where(e => Category(e) == "Columns").ToArray(), Blocks = combinedBlocks };
-        var model = await modelBuilder.BuildAsync(new SingleFloorInput
+
+        var cascade = new HeightCascade();
+        var unhostedWarnings = new List<string>();
+        var allOpeningSources = new List<CadEntity>();
+        var allOpeningElements = new List<OpeningElement>();
+        var floorInputs = new List<FloorStackInput>(planResolution.PlanSlices.Count);
+        var targetBasePoint = planResolution.PlanSlices.Count > 1
+            ? planResolution.PlanSlices[0].BasePoint
+            : null;
+
+        for (var sliceIndex = 0; sliceIndex < planResolution.PlanSlices.Count; sliceIndex++)
         {
-            Level = level,
-            CadGraph = combined,
-            ColumnLayers = entities.Where(e => Category(e) == "Columns").Select(e => e.Layer).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-            SlabEdges = entities.Where(e => Category(e) == "Slabs").SelectMany(Segments).ToArray(),
-            RoomEdges = entities.Where(e => Category(e) == "Rooms").SelectMany(Segments).ToArray(),
-            Walls = wallElements,
-            Openings = openingElements,
-            SlabThicknessMm = profile.Defaults.SlabThicknessMm,
-            ColumnHeightMm = storyHeight.HeightMm
-        }, token).ConfigureAwait(false);
-        Tier1Override? NearestOverride(Point2 position, string category, double maxDistance) => entities
-            .Where(e => Category(e) == category && e.Points.Count > 0 && Remap(e) is not null && e.Points.Min(p => Math.Pow(p.X - position.X, 2) + Math.Pow(p.Y - position.Y, 2)) <= maxDistance * maxDistance)
-            .OrderBy(e => e.Points.Min(p => Math.Pow(p.X - position.X, 2) + Math.Pow(p.Y - position.Y, 2)))
-            .ThenBy(e => e.Id, StringComparer.Ordinal).Select(Remap).FirstOrDefault();
-        model = model with
-        {
-            Levels = [level, top],
-            Columns = model.Columns.Select(column =>
+            var slice = planResolution.PlanSlices[sliceIndex];
+            var sliceEntities = slice.Graph.Entities;
+            var levelElev = slice.ElevationMm ?? profile.Defaults.GroundFloorElevationAboveStreetMm;
+            var nextSliceElev = sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].ElevationMm : null;
+            var nextDatumElev = planResolution.PlanSlices.Count == 1
+                ? planResolution.DatumEvidence.Where(d => d.ElevationMm > levelElev).Select(d => (double?)d.ElevationMm).FirstOrDefault()
+                : null;
+            var nextElev = nextSliceElev is { } ne && ne > levelElev
+                ? ne
+                : nextDatumElev is { } nd && nd > levelElev
+                    ? nd
+                    : levelElev + (slice.FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm);
+            var level = new BuildingLevel(slice.LevelId, slice.LevelName, levelElev);
+            var top = new BuildingLevel($"{slice.LevelId}-top", $"{slice.LevelName} Top", nextElev);
+            var hasDatumTop = (nextSliceElev is { } nse && nse > levelElev) || (nextDatumElev is { } nde && nde > levelElev);
+            var storyHeight = cascade.Resolve(new(
+                slice.DatumSource == HeightSourceTier.Extracted && hasDatumTop ? nextElev - levelElev : null,
+                slice.FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm,
+                new(level, top)));
+
+            var wallSources = sliceEntities.Where(e => Category(e) is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls")
+                .SelectMany(e => Segments(e).Select(segment => (Entity: e, Segment: segment))).ToArray();
+            var walls = wallSources.Select(x => new WallFace(x.Segment.Start, x.Segment.End)).ToArray();
+            var centerlines = await wallSolver.SolveAsync(walls, settings.Tier2 is null ? null : new WallCenterlineOptions { MaxThicknessMm = settings.Tier2.WallPairingMaxThicknessMm, ParallelToleranceDeg = settings.Tier2.AngleSnapToleranceDeg }, token).ConfigureAwait(false);
+            var openingSources = sliceEntities.Where(e => e.Type == "INSERT" && e.Points.Count > 0 && Category(e) is "Doors" or "Windows").ToArray();
+            var inserts = openingSources
+                .Select((e, i) => new OpeningInsert($"opening-{sliceIndex + 1:D2}-{i + 1:D6}", Category(e) == "Doors" ? OpeningKind.Door : OpeningKind.Window,
+                    new Point2(e.Points[0].X, e.Points[0].Y))).ToArray();
+            var joined = await joins.SolveAsync(centerlines, inserts, settings.Tier2?.GapHealingToleranceMm ?? 100, token).ConfigureAwait(false);
+            unhostedWarnings.AddRange(joined.UnhostedOpenings.Select(o => $"Unhosted opening: {o.Id}"));
+
+            var wallElements = joined.Walls.Select(w =>
+            {
+                var midpoint = new Point2((w.Start.X + w.End.X) / 2, (w.Start.Y + w.End.Y) / 2);
+                var source = wallSources.OrderBy(x => DistanceToSegment(midpoint, x.Segment)).ThenBy(x => x.Entity.Id, StringComparer.Ordinal).FirstOrDefault();
+                var remap = source.Entity is null ? null : Remap(source.Entity);
+                var family = remap?.Family ?? (source.Entity is null ? null : mappings.First(m => m.Layer.Equals(source.Entity.Layer, StringComparison.OrdinalIgnoreCase)).Family);
+                var rule = settings.Tier3.FirstOrDefault(x => string.Equals(x.SourceWallType, family, StringComparison.OrdinalIgnoreCase));
+                return new WallElement(w.Id, level.Id, w.Start, w.End, rule?.ThicknessMm ?? w.ThicknessMm, remap?.HeightMm ?? storyHeight.HeightMm)
+                {
+                    TopLevelId = remap is null && (sliceIndex + 1 < planResolution.PlanSlices.Count || planResolution.PlanSlices.Count == 1)
+                        ? (sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].LevelId : "level-2")
+                        : null,
+                    HeightSource = remap is not null ? HeightSourceTier.Extracted : storyHeight.SourceTier,
+                    TypeName = rule?.NewWallTypeName ?? remap?.Family,
+                    SourceTypeName = rule?.SourceWallType,
+                    SourceLayer = source.Entity?.Layer
+                };
+            }).ToArray();
+
+            var openingElements = joined.Openings.Select(o =>
+            {
+                var index = Array.FindIndex(inserts, insert => insert.Id == o.Id);
+                var annotations = index < 0 ? [] : openingSources[index].Attributes?.Select(a => a.Value).Prepend(openingSources[index].Text ?? string.Empty).ToArray() ?? [];
+                var extracted = annotations.Select(HeightAnnotationParser.ParseOpeningHeightMm).FirstOrDefault(value => value.HasValue);
+                var fallback = o.Kind == OpeningKind.Door ? profile.Defaults.DoorHeadHeightMm : profile.Defaults.WindowHeadHeightMm - profile.Defaults.WindowSillHeightMm;
+                var elementOverride = index < 0 ? null : Remap(openingSources[index]);
+                var resolved = cascade.Resolve(new(elementOverride?.HeightMm ?? extracted, fallback, null));
+                var sill = o.Kind == OpeningKind.Door ? 0 : elementOverride?.SillMm ?? annotations.Select(HeightAnnotationParser.ParseSillHeightMm).FirstOrDefault(value => value.HasValue) ?? profile.Defaults.WindowSillHeightMm;
+                return new OpeningElement(o.Id, o.WallId, o.Kind, o.Position,
+                    o.Kind == OpeningKind.Door ? profile.Defaults.InteriorDoorWidthMm : 1200, resolved.HeightMm, sill)
+                { HeightSource = resolved.SourceTier, FamilyName = elementOverride?.Family };
+            }).ToArray();
+
+            allOpeningSources.AddRange(openingSources);
+            allOpeningElements.AddRange(openingElements);
+
+            var columnGraph = new RawCadGraph { Entities = sliceEntities.Where(e => Category(e) == "Columns").ToArray(), Blocks = combinedBlocks };
+            var floorModel = await modelBuilder.BuildAsync(new SingleFloorInput
+            {
+                Level = level,
+                CadGraph = columnGraph,
+                ColumnLayers = sliceEntities.Where(e => Category(e) == "Columns").Select(e => e.Layer).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                SlabEdges = sliceEntities.Where(e => Category(e) == "Slabs").SelectMany(Segments).ToArray(),
+                RoomEdges = sliceEntities.Where(e => Category(e) == "Rooms").SelectMany(Segments).ToArray(),
+                Walls = wallElements,
+                Openings = openingElements,
+                SlabThicknessMm = profile.Defaults.SlabThicknessMm,
+                ColumnHeightMm = storyHeight.HeightMm
+            }, token).ConfigureAwait(false);
+
+            Tier1Override? NearestOverride(Point2 position, string category, double maxDistance) => sliceEntities
+                .Where(e => Category(e) == category && e.Points.Count > 0 && Remap(e) is not null && e.Points.Min(p => Math.Pow(p.X - position.X, 2) + Math.Pow(p.Y - position.Y, 2)) <= maxDistance * maxDistance)
+                .OrderBy(e => e.Points.Min(p => Math.Pow(p.X - position.X, 2) + Math.Pow(p.Y - position.Y, 2)))
+                .ThenBy(e => e.Id, StringComparer.Ordinal).Select(Remap).FirstOrDefault();
+
+            var columns = floorModel.Columns.Select(column =>
             {
                 var remap = NearestOverride(column.Position, "Columns", Math.Sqrt(column.WidthMm * column.WidthMm + column.DepthMm * column.DepthMm));
-                return column with { TopLevelId = remap is null ? top.Id : null, HeightSource = remap is null ? storyHeight.SourceTier : HeightSourceTier.Extracted, HeightMm = remap?.HeightMm ?? column.HeightMm, FamilyName = remap?.Family };
-            }).ToArray(),
-            FloorSlabs = model.FloorSlabs.Select(slab =>
+                return column with
+                {
+                    TopLevelId = remap is null && (sliceIndex + 1 < planResolution.PlanSlices.Count || planResolution.PlanSlices.Count == 1)
+                        ? (sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].LevelId : "level-2")
+                        : null,
+                    HeightSource = remap is not null ? HeightSourceTier.Extracted : storyHeight.SourceTier,
+                    HeightMm = remap?.HeightMm ?? column.HeightMm,
+                    FamilyName = remap?.Family
+                };
+            }).ToArray();
+            var slabs = floorModel.FloorSlabs.Select(slab =>
             {
                 var remap = slab.Boundary.Count == 0 ? null : NearestOverride(slab.Boundary[0], "Slabs", 1);
                 return slab with { FamilyName = remap?.Family };
-            }).ToArray()
-        };
+            }).ToArray();
+
+            floorInputs.Add(new FloorStackInput
+            {
+                LevelId = level.Id,
+                LevelName = level.Name,
+                ElevationMm = level.ElevationMm,
+                Role = slice.FloorRole,
+                BasePoint = slice.BasePoint,
+                RotationDeg = 0, // Coordination transform already applied to entities.
+                Walls = floorModel.Walls,
+                Openings = floorModel.Openings,
+                FloorSlabs = slabs,
+                Rooms = floorModel.Rooms,
+                Columns = columns
+            });
+        }
+
+        SemanticBuildingModel model;
+        var stackingWarnings = new List<string>();
+        var levelAssignments = planResolution.LevelAssignments.ToArray();
+
+        if (floorInputs.Count > 0)
+        {
+            var solver = stackingSolver ?? new MultiStoryStackingSolver();
+            var stacked = await solver.StackAsync(
+                floorInputs,
+                new MultiStoryStackingOptions
+                {
+                    Defaults = profile.Defaults,
+                    TargetBasePoint = targetBasePoint,
+                    AutoGenerateRoofs = false,
+                    DetectSetbackRoofs = false,
+                    Parapets = new NajdiParapetOptions { Enabled = false }
+                },
+                token).ConfigureAwait(false);
+            model = stacked.Model;
+            if (floorInputs.Count == 1 && model.Levels.Count == 1)
+            {
+                var baseLvl = model.Levels[0];
+                var topElev = planResolution.DatumEvidence
+                    .Where(d => d.ElevationMm > baseLvl.ElevationMm)
+                    .Select(d => (double?)d.ElevationMm)
+                    .FirstOrDefault() ?? (baseLvl.ElevationMm + (planResolution.PlanSlices[0].FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm));
+                model = model with { Levels = [baseLvl, new BuildingLevel("level-2", "Level 2", topElev)] };
+            }
+            stackingWarnings.AddRange(stacked.Warnings);
+
+            var alignmentByLevel = stacked.AlignmentReports.ToDictionary(r => r.LevelId, r => r.Method.ToString(), StringComparer.Ordinal);
+            for (var i = 0; i < levelAssignments.Length; i++)
+            {
+                if (alignmentByLevel.TryGetValue(levelAssignments[i].LevelId, out var alignMethod))
+                {
+                    levelAssignments[i] = levelAssignments[i] with { AlignmentMethod = alignMethod };
+                }
+            }
+        }
+        else
+        {
+            var fallbackLevel = new BuildingLevel("level-1", "Level 1", profile.Defaults.GroundFloorElevationAboveStreetMm);
+            model = new SemanticBuildingModel { Levels = [fallbackLevel] };
+        }
+
+        var activePlanGraphs = planResolution.PlanSlices.Count > 0
+            ? planResolution.PlanSlices.Select(s => s.Graph).ToArray()
+            : graphs;
         var textResult = CadTextExtractor.Apply(
-            graphs,
+            activePlanGraphs,
             model,
             settings,
             layer =>
@@ -201,15 +348,20 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             },
             token);
         model = textResult.Model;
-        var warnings = mappings.Where(m => m.IsUnmapped && entities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && !IsExcluded(e) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
-            .Concat(joined.UnhostedOpenings.Select(o => $"Unhosted opening: {o.Id}"))
-            .Concat(entities.Where(e => e.VertexBulges?.Any(b => b != 0) == true).Select(e => $"Curved polyline skipped: {e.Id}"))
+
+        var activeEntities = planResolution.PlanSlices.Count > 0
+            ? planResolution.PlanSlices.SelectMany(s => s.Graph.Entities).ToArray()
+            : allEntities;
+        var warnings = mappings.Where(m => m.IsUnmapped && activeEntities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && !IsExcluded(e) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
+            .Concat(unhostedWarnings)
+            .Concat(stackingWarnings)
+            .Concat(activeEntities.Where(e => e.VertexBulges?.Any(b => b != 0) == true).Select(e => $"Curved polyline skipped: {e.Id}"))
             .Concat(textResult.Warnings)
             .ToArray();
         var mappingsByLayer = mappings.ToDictionary(m => m.Layer, StringComparer.OrdinalIgnoreCase);
-        var heightByOpeningId = openingElements.ToDictionary(o => o.Id, o => o.HeightSource, StringComparer.Ordinal);
-        var openingIndexById = openingSources.Select((entity, index) => (entity.Id, index)).GroupBy(x => x.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().index, StringComparer.Ordinal);
-        var preflightInputs = entities.Where(entity => Category(entity) != "Ignore").Select(entity =>
+        var heightByOpeningId = allOpeningElements.ToDictionary(o => o.Id, o => o.HeightSource, StringComparer.Ordinal);
+        var openingIndexById = allOpeningSources.Select((entity, index) => (entity.Id, index)).GroupBy(x => x.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().index, StringComparer.Ordinal);
+        var preflightInputs = activeEntities.Where(entity => Category(entity) != "Ignore").Select(entity =>
         {
             var mapping = mappingsByLayer[entity.Layer];
             var remap = Remap(entity);
@@ -231,10 +383,10 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 mapping,
                 [new SuggestedRemapping(suggestedCategory, mapping.IsUnmapped ? "" : mapping.Family)],
                 IsAmbiguous: !mapping.IsUnmapped && !isSupportedProfileCategory,
-                HeightSource: found && heightByOpeningId.TryGetValue($"opening-{index + 1:D6}", out var source) ? source : null);
+                HeightSource: found && index < allOpeningElements.Count && heightByOpeningId.TryGetValue(allOpeningElements[index].Id, out var source) ? source : null);
         });
         var preflight = await new PreflightDiagnosticsEngine().DiagnoseAsync(preflightInputs, token).ConfigureAwait(false);
-        return (model, warnings, preflight, textResult.Diagnostics);
+        return (model, warnings, preflight, textResult.Diagnostics, levelAssignments);
     }
 
     public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token) => BuildModelAsync(graphs, profilePath, ConversionOverrides.Empty, token);
