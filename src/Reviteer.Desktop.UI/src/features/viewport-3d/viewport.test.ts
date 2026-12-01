@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
-import { loadViewportModel } from '@/features/viewport-3d/api/useViewportModelQuery';
+import { loadViewportModel, useViewportModelQuery } from '@/features/viewport-3d/api/useViewportModelQuery';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { buildGeometry } from '@/features/viewport-3d/workers/geometryBuilder';
 
@@ -57,6 +61,34 @@ describe('viewport preview', () => {
     vi.spyOn(photinoBridge, 'invoke').mockResolvedValue(previewFixture);
     expect(await loadViewportModel()).toBe(previewFixture);
     expect(photinoBridge.invoke).toHaveBeenCalledWith('conversion.getPreview', undefined, 3000);
+  });
+  it('discards stale preview responses when validationRevision advances in flight', async () => {
+    const previous = window.external.sendMessage;
+    window.external.sendMessage = vi.fn();
+    let resolveStale!: (value: typeof previewFixture) => void;
+    vi.spyOn(photinoBridge, 'invoke').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStale = resolve; }),
+    );
+    useProjectImportStore.setState({ files: [], validatedInputKey: null, validationRevision: 0, jobStatus: 'idle', error: null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+    try {
+      const { result } = renderHook(() => useViewportModelQuery(), { wrapper });
+      await waitFor(() => expect(result.current.isFetching).toBe(true));
+
+      act(() => {
+        useProjectImportStore.getState().startValidation('next-key');
+      });
+
+      await act(async () => {
+        resolveStale(previewFixture);
+      });
+
+      expect(result.current.data).toBeUndefined();
+      expect(client.getQueryData(['viewport', 'preview'])).toBeUndefined();
+    } finally {
+      window.external.sendMessage = previous;
+    }
   });
   it('builds transferable batches with selectable element ranges', () => {
     const {rawCadGraph: graph, semanticModel: model} = previewFixture;

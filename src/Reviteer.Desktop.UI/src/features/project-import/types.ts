@@ -43,6 +43,7 @@ export interface ConversionStartRequest {
   readonly templatePath: string | null;
   readonly outputPath: string;
   readonly overwriteExisting?: boolean;
+  readonly arabicCadNormalization?: boolean;
 }
 
 export interface ConversionProgressEvent {

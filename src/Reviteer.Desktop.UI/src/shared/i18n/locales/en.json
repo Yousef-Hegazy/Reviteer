@@ -143,7 +143,22 @@
     "zoomOut": "Zoom out",
     "zoomIn": "Zoom in",
     "sample": "Sample preview",
-    "selection": "Selection"
+    "selection": "Selection",
+    "states": {
+      "loadingTitle": "Loading 2D/3D preview…",
+      "loadingDesc": "Fetching validated CAD and BIM geometry from the host.",
+      "buildingGeometry": "Building 2D/3D geometry buffers…",
+      "loadErrorTitle": "Could not load viewport preview",
+      "loadErrorDesc": "Failed to retrieve preview geometry from the host.",
+      "workerErrorTitle": "Could not build 3D geometry",
+      "workerErrorDesc": "The viewport geometry worker encountered an unexpected error.",
+      "emptyTitle": "No 2D/3D preview loaded",
+      "emptyDesc": "Import and validate a CAD file to preview 2D and 3D geometry.",
+      "emptyNeedsValidation": "Validate the queued CAD inputs to build the 2D/3D preview.",
+      "emptyNoGeometry": "The validated drawing contains no renderable 2D or 3D geometry.",
+      "readyLabel": "2D/3D preview ready",
+      "retry": "Retry"
+    }
   },
   "preflight": {
     "summaryLabel": "Pre-flight summary",

@@ -699,6 +699,7 @@ describe('ProjectImportSidebar', () => {
       profilePath: 'profiles/riyadh-villa-sbc1101.json',
       templatePath: 'templates/Starter_Metric.rte',
       outputPath: 'output/Mapped.rvt',
+      arabicCadNormalization: true,
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Revit build succeeded')).toBeInTheDocument();

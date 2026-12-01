@@ -10,13 +10,16 @@ namespace Reviteer.Ingestion.Features.AcadSharpImport;
 
 public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
 {
-    public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default)
+    public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>
+        ImportAsync(path, unitlessMillimetersPerUnit, normalizeArabic: true, cancellationToken);
+
+    public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit, bool normalizeArabic, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        return Task.Run(() => Import(path, unitlessMillimetersPerUnit, cancellationToken), cancellationToken);
+        return Task.Run(() => Import(path, unitlessMillimetersPerUnit, normalizeArabic, cancellationToken), cancellationToken);
     }
 
-    private static RawCadGraph Import(string path, double? overrideScale, CancellationToken token)
+    private static RawCadGraph Import(string path, double? overrideScale, bool normalizeArabic, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         using var reader = CadReaderFactory.CreateReader(path);
@@ -34,7 +37,7 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
             }).OrderBy(b => b.Name, StringComparer.Ordinal).ToArray();
         var graph = new RawCadGraph { SourceFileName = Path.GetFileName(path), Layers = layers, Entities = entities, Blocks = blocks };
         token.ThrowIfCancellationRequested();
-        return CadNormalizer.Normalize(graph, 4).Graph;
+        return CadNormalizer.Normalize(graph, 4, normalizeArabic: normalizeArabic).Graph;
     }
 
     private static CadEntity[] ConvertEntities(IEnumerable<Entity> entities, double scale, CancellationToken token)

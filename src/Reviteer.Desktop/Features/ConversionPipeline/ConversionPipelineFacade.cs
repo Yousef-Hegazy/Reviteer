@@ -4,7 +4,7 @@ using Reviteer.Enrichment.Features.PreflightDiagnostics;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
-public sealed record ConversionRequest(IReadOnlyList<string> CadPaths, string ProfilePath, string? TemplatePath, string OutputPath, bool OverwriteExisting = false);
+public sealed record ConversionRequest(IReadOnlyList<string> CadPaths, string ProfilePath, string? TemplatePath, string OutputPath, bool OverwriteExisting = false, bool ArabicCadNormalization = true);
 public sealed record ConversionProgress(string Stage, int Percent);
 public sealed record HeightDiagnostic(string ElementId, HeightSourceTier Source, double HeightMm);
 public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyList<string> Warnings)
@@ -22,6 +22,8 @@ public sealed class OutputFileExistsException(string outputPath)
 public interface IConversionStages
 {
     Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token);
+    Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, bool arabicCadNormalization, CancellationToken token) =>
+        IngestAsync(paths, token);
     Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
@@ -40,7 +42,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         var profile = paths.Validate(request.ProfilePath, PipelineFileRole.Profile);
         if (request.TemplatePath is not null) paths.Validate(request.TemplatePath, PipelineFileRole.Template);
         paths.Validate(request.OutputPath, PipelineFileRole.Output);
-        var graphs = await stages.IngestAsync(cad, cancellationToken).ConfigureAwait(false);
+        var graphs = await stages.IngestAsync(cad, request.ArabicCadNormalization, cancellationToken).ConfigureAwait(false);
         var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
         var (model, warnings, diagnostics) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
         var first = graphs.Count > 0 ? graphs[0] : new RawCadGraph();
@@ -69,7 +71,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 if (!request.OverwriteExisting && File.Exists(output))
                     throw new OutputFileExistsException(output);
                 await channel.Writer.WriteAsync(new("Ingestion", 0), cancellationToken).ConfigureAwait(false);
-                var graphs = await stages.IngestAsync(cad, cancellationToken).ConfigureAwait(false);
+                var graphs = await stages.IngestAsync(cad, request.ArabicCadNormalization, cancellationToken).ConfigureAwait(false);
                 await channel.Writer.WriteAsync(new("Geometry", 25), cancellationToken).ConfigureAwait(false);
                 var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);

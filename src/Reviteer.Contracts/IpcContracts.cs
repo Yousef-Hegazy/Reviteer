@@ -41,7 +41,15 @@ public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int 
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, int PlannedCount = 0, int SkippedCount = 0);
 public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPath, IReadOnlyList<RevitBuildPassSummary> Passes, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, long ElapsedMs, BuildOutcome Outcome = BuildOutcome.Failed);
 public sealed record OpenRevitDocumentRequest(string Path);
-public sealed record OpenRevitDocumentResponse(bool Opened, string? Message = null, string? ActiveViewName = null, bool Is3DView = false);
+public sealed record DocumentViewBoundsMm(double MinX, double MinY, double MaxX, double MaxY);
+public sealed record OpenRevitDocumentResponse(
+    bool Opened,
+    string? Message = null,
+    string? ActiveViewName = null,
+    bool Is3DView = false,
+    int? VisibleWallCount = null,
+    int? VisibleElementCount = null,
+    DocumentViewBoundsMm? VisibleBoundsMm = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
@@ -64,6 +72,7 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(BuildRevitModelRequest))]
 [JsonSerializable(typeof(BuildRevitModelResponse))]
 [JsonSerializable(typeof(OpenRevitDocumentRequest))]
+[JsonSerializable(typeof(DocumentViewBoundsMm))]
 [JsonSerializable(typeof(OpenRevitDocumentResponse))]
 [JsonSerializable(typeof(RevitBuildPassProgress))]
 [JsonSerializable(typeof(ComplianceAdvisory))]

@@ -14,7 +14,7 @@ public static class CadNormalizer
     /// <param name="insUnits">DXF $INSUNITS code; use 4 for graphs already converted to millimeters.</param>
     /// <param name="referenceWidths">Known door or wall widths in drawing units, if available.</param>
     public static NormalizedCad Normalize(RawCadGraph source, int insUnits, IReadOnlyList<double>? referenceWidths = null,
-        double? unitlessMillimetersPerUnit = null, bool visualArabic = false)
+        double? unitlessMillimetersPerUnit = null, bool visualArabic = false, bool normalizeArabic = true)
     {
         ArgumentNullException.ThrowIfNull(source);
         var (scale, evidence) = ResolveUnits(insUnits, referenceWidths, unitlessMillimetersPerUnit);
@@ -32,12 +32,12 @@ public static class CadNormalizer
         {
             Units = "mm",
             Origin = origin,
-            Entities = source.Entities.Select(e => ConvertEntity(e, scale, origin, visualArabic)).ToArray(),
+            Entities = source.Entities.Select(e => ConvertEntity(e, scale, origin, visualArabic, normalizeArabic)).ToArray(),
             Blocks = source.Blocks.Select(b => b with
             {
                 BasePoint = b.BasePoint is null ? null : ConvertPoint(b.BasePoint, scale, zero),
-                Entities = b.Entities.Select(e => ConvertEntity(e, scale, zero, visualArabic)).ToArray(),
-                Attributes = b.Attributes.Select(a => NormalizeTag(a, visualArabic)).ToArray(),
+                Entities = b.Entities.Select(e => ConvertEntity(e, scale, zero, visualArabic, normalizeArabic)).ToArray(),
+                Attributes = b.Attributes.Select(a => NormalizeTag(a, visualArabic, normalizeArabic)).ToArray(),
             }).ToArray(),
         };
         return new NormalizedCad(graph, new CadTransform(scale, origin, far, evidence));
@@ -63,16 +63,16 @@ public static class CadNormalizer
         return (scale.Value, evidence);
     }
 
-    private static CadEntity ConvertEntity(CadEntity entity, double scale, Point3 origin, bool visualArabic) => entity with
+    private static CadEntity ConvertEntity(CadEntity entity, double scale, Point3 origin, bool visualArabic, bool normalizeArabic) => entity with
     {
         Points = entity.Points.Select(p => ConvertPoint(p, scale, origin)).ToArray(),
         RadiusMm = entity.RadiusMm * scale,
-        Text = entity.Text is null ? null : ArabicTextNormalizer.Normalize(entity.Text, visualArabic),
-        Attributes = entity.Attributes?.Select(a => NormalizeTag(a, visualArabic)).ToArray(),
+        Text = entity.Text is null || !normalizeArabic ? entity.Text : ArabicTextNormalizer.Normalize(entity.Text, visualArabic),
+        Attributes = entity.Attributes?.Select(a => NormalizeTag(a, visualArabic, normalizeArabic)).ToArray(),
     };
 
-    private static CadBlockTag NormalizeTag(CadBlockTag tag, bool visualArabic) =>
-        tag with { Value = ArabicTextNormalizer.Normalize(tag.Value, visualArabic) };
+    private static CadBlockTag NormalizeTag(CadBlockTag tag, bool visualArabic, bool normalizeArabic) =>
+        normalizeArabic ? tag with { Value = ArabicTextNormalizer.Normalize(tag.Value, visualArabic) } : tag;
 
     private static Point3 ConvertPoint(Point3 point, double scale, Point3 origin) =>
         new(point.X * scale - origin.X, point.Y * scale - origin.Y, point.Z * scale - origin.Z);

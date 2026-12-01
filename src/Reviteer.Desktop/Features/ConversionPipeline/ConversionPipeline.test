@@ -356,6 +356,52 @@ public sealed class ConversionPipelineTests
         }
     }
 
+    [Fact]
+    public async Task ArabicCadNormalizationSettingFlowsFromRequestToIngestion()
+    {
+        using var fixture = new Fixture();
+        var recordedFlags = new List<bool>();
+        var stages = new RecordingArabicStages(recordedFlags);
+        var facade = new ConversionPipelineFacade(fixture.Guard, stages);
+
+        await facade.PreviewAsync(fixture.Request with { ArabicCadNormalization = false }, TestContext.Current.CancellationToken);
+        await facade.ConvertAsync(fixture.Request with { ArabicCadNormalization = true }, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([false, true], recordedFlags);
+
+        var session = new PreviewSession(facade);
+        var handler = new ValidateConversionHandler(session);
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            cadPaths = fixture.Request.CadPaths,
+            profilePath = fixture.Request.ProfilePath,
+            templatePath = fixture.Request.TemplatePath,
+            outputPath = fixture.Request.OutputPath,
+            arabicCadNormalization = false
+        });
+        var envelope = await handler.HandleAsync(new IpcRequestEnvelope("req-1", "conversion.validate", payload), TestContext.Current.CancellationToken);
+        Assert.True(envelope.Ok);
+        Assert.False(session.ActiveRequest.ArabicCadNormalization);
+    }
+
+    private sealed class RecordingArabicStages(List<bool> recordedFlags) : IConversionStages
+    {
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            IngestAsync(paths, arabicCadNormalization: true, token);
+
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, bool arabicCadNormalization, CancellationToken token)
+        {
+            recordedFlags.Add(arabicCadNormalization);
+            return Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph()]);
+        }
+
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides overrides, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Walls = [new WallElement("wall", "level", new Point2(0, 0), new Point2(1000, 0), 200, 3000)] }, [], []));
+
+        public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0));
+    }
+
     private sealed class FakeIngestion(RawCadGraph graph) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) => Task.FromResult(graph);

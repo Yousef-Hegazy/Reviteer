@@ -27,6 +27,7 @@ import type {
 } from '@/features/preflight-exceptions/types';
 import { isNativeHost, photinoBridge } from '@/shared/bridge/photinoBridge';
 import { queryKeys } from '@/shared/query/queryClient';
+import { useShellStore } from '@/shared/stores/useShellStore';
 
 export {
   BUILDING_SUGGESTION_CATEGORIES,
@@ -64,10 +65,11 @@ function isBrowserFallbackError(error: unknown): boolean {
 
 function buildActiveValidationRequest(queryClient: QueryClient): ConversionStartRequest | null {
   const { files, selectedProfileId, outputPath } = useProjectImportStore.getState();
+  const { arabicCadNormalization } = useShellStore.getState();
   const profiles =
     queryClient.getQueryData<readonly FirmProfileOption[]>(queryKeys.projectImport.profiles()) ??
     DEFAULT_FIRM_PROFILES;
-  return buildConversionRequest(files, profiles, selectedProfileId, outputPath);
+  return buildConversionRequest(files, profiles, selectedProfileId, outputPath, arabicCadNormalization);
 }
 
 function updateRegionStatuses(
@@ -469,9 +471,16 @@ export function usePreflightValidationState() {
   const validationRevision = useProjectImportStore((s) => s.validationRevision);
   const importRevision = useProjectImportStore((s) => s.importRevision);
   const error = useProjectImportStore((s) => s.error);
+  const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
   const { data: profiles = DEFAULT_FIRM_PROFILES } = useFirmProfilesQuery();
 
-  const request = buildConversionRequest(files, profiles, selectedProfileId, outputPath);
+  const request = buildConversionRequest(
+    files,
+    profiles,
+    selectedProfileId,
+    outputPath,
+    arabicCadNormalization,
+  );
   const inputKey = getConversionInputKey(request);
   const hasFiles = files.length > 0;
   const hasValidatedCurrentInputs =

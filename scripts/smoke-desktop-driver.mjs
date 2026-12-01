@@ -270,6 +270,12 @@ async function main() {
       15000,
     );
 
+    await waitFor(
+      () => cdp.eval(`Boolean(document.querySelector('[data-viewport-state="empty"]'))`),
+      'Initial empty viewport state before CAD import',
+      10000,
+    );
+
     // 1. Import CAD via shipped Browse button -> SmokePicker returns Drawing-.dwg
     await cdp.eval(`(() => {
       const btns = Array.from(document.querySelectorAll('button'));
@@ -321,6 +327,12 @@ async function main() {
       () => cdp.eval(`document.body.innerText.includes('Validation complete')`),
       'Validation complete status',
       60000,
+    );
+
+    await waitFor(
+      () => cdp.eval(`Boolean(document.querySelector('[data-viewport-state="ready"]') && document.querySelector('canvas'))`),
+      'Viewport ready state after validation',
+      30000,
     );
 
     // Open Pre-Flight Exceptions drawer and inspect review UI
@@ -401,10 +413,11 @@ async function main() {
       const row2 = dlg.querySelector('[data-testid="region-row-region-2"]');
       return {
         included: dlg?.querySelector('[data-testid="build-included-count"]')?.textContent || '',
+        scopeSummary: dlg?.querySelector('[data-testid="region-export-scope-summary"]')?.textContent || '',
         hasFocusedBadge: Boolean(row2 && row2.innerText.includes('Focused')),
       };
     })()`);
-    if (!scopeAfterFocus.hasFocusedBadge || scopeAfterFocus.included !== includedBeforeIsolate) {
+    if (!scopeAfterFocus.hasFocusedBadge || scopeAfterFocus.included !== includedBeforeIsolate || !scopeAfterFocus.scopeSummary.includes('4 / 4 regions included')) {
       throw new Error(`Focus changed export inclusion unexpectedly: before=${includedBeforeIsolate}, after=${JSON.stringify(scopeAfterFocus)}`);
     }
 
@@ -465,6 +478,19 @@ async function main() {
       60000,
     );
 
+    const exportScopeUi = await cdp.eval(`(() => {
+      const dlg = ${findDrawerExpr};
+      const rowTexts = [1, 2, 3, 4].map((n) => ({
+        id: 'region-' + n,
+        text: dlg?.querySelector('[data-testid="region-row-region-' + n + '"]')?.innerText || '',
+      }));
+      return {
+        scopeSummary: dlg?.querySelector('[data-testid="region-export-scope-summary"]')?.textContent || '',
+        includedBadge: dlg?.querySelector('[data-testid="build-included-count"]')?.textContent || '',
+        rowTexts,
+        hasExcludedNotice: Boolean(dlg && dlg.innerText.includes('Excluded: Regions 4')),
+      };
+    })()`);
     const previewRegionBreakdown = await cdp.eval(`(async () => {
       const invoke = (method) => new Promise((resolve, reject) => {
         const reqId = 'smoke-check-' + Math.random().toString(36).slice(2);
@@ -491,6 +517,7 @@ async function main() {
         const b = r.boundsMm;
         return {
           id: r.id,
+          boundsMm: b,
           status: r.status,
           activeCount: r.activeCount,
           elementCount: r.elementCount,
@@ -501,6 +528,19 @@ async function main() {
       return { totalWalls: walls.length, counts };
     })()`);
     console.error('[smoke] pre-Revit region breakdown:', JSON.stringify(previewRegionBreakdown.counts.map(({ wallIds: _w, ...rest }) => rest)));
+    const expectedActiveElements = previewRegionBreakdown.counts.slice(0, 3).reduce((sum, r) => sum + r.activeCount, 0);
+    const expectedTotalElements = previewRegionBreakdown.counts.reduce((sum, r) => sum + r.elementCount, 0);
+    if (
+      !exportScopeUi.scopeSummary.includes('3 / 4 regions included') ||
+      !exportScopeUi.scopeSummary.includes(`${expectedActiveElements} / ${expectedTotalElements}`) ||
+      exportScopeUi.includedBadge.trim() !== `${expectedActiveElements} / ${expectedTotalElements} included` ||
+      !exportScopeUi.hasExcludedNotice ||
+      exportScopeUi.rowTexts.slice(0, 3).some((r) => !r.text.includes('Included') || r.text.includes('Excluded')) ||
+      !exportScopeUi.rowTexts[3].text.includes('Excluded') ||
+      !exportScopeUi.rowTexts[3].text.includes(`0 / ${previewRegionBreakdown.counts[3]?.elementCount} active`)
+    ) {
+      throw new Error(`Unexpected UI export scope state: ui=${JSON.stringify(exportScopeUi)}, counts=${JSON.stringify(previewRegionBreakdown.counts.map(({ wallIds: _w, ...rest }) => rest))}`);
+    }
     if (
       previewRegionBreakdown.totalWalls !== 272 ||
       previewRegionBreakdown.counts[0]?.wallCandidates !== 143 ||
@@ -564,8 +604,10 @@ async function main() {
     }
 
     // Verify Revit build created wall geometry across ALL THREE included regions (not merely that an RVT exists)
-    const buildPasses = lastBuildResponse?.result?.build?.passes ?? [];
-    const buildWarnings = lastBuildResponse?.result?.build?.warnings ?? [];
+    const buildSummary = lastBuildResponse?.result?.build;
+    const buildPasses = buildSummary?.passes ?? [];
+    const buildWarnings = buildSummary?.warnings ?? [];
+    const levelsPass = buildPasses.find((p) => p.passName === 'Levels');
     const wallsPass = buildPasses.find((p) => p.passName === 'Walls');
     const skippedWallIds = new Set();
     for (const w of buildWarnings) {
@@ -578,17 +620,39 @@ async function main() {
       planned: region.wallCandidates,
       created: region.wallIds.filter((id) => !skippedWallIds.has(id.toLowerCase())).length,
     }));
-    if (!wallsPass || wallsPass.createdCount === 0 || createdByRegion.some((r) => r.created === 0)) {
-      throw new Error(`Expected non-zero Revit wall geometry in all 3 regions: wallsPass=${JSON.stringify(wallsPass)}, createdByRegion=${JSON.stringify(createdByRegion)}`);
+    const hasAnySkipped = buildPasses.some((p) => p.skippedCount > 0);
+    const expectedOutcome = hasAnySkipped ? 'Partial' : 'Usable';
+    if (
+      !buildSummary?.succeeded ||
+      buildSummary.outcome !== expectedOutcome ||
+      !levelsPass ||
+      levelsPass.createdCount < 1 ||
+      !wallsPass ||
+      wallsPass.plannedCount !== 272 ||
+      wallsPass.createdCount === 0 ||
+      wallsPass.createdCount + wallsPass.skippedCount !== wallsPass.plannedCount ||
+      createdByRegion.some((r) => r.created === 0)
+    ) {
+      throw new Error(`Unexpected Revit build counts/outcome: outcome=${buildSummary?.outcome}, levelsPass=${JSON.stringify(levelsPass)}, wallsPass=${JSON.stringify(wallsPass)}, createdByRegion=${JSON.stringify(createdByRegion)}`);
     }
 
-    // Verify created/skipped counts rendered in Build Summary by Category
+    // Verify created/skipped counts rendered in Build Summary by Category match buildPasses
     const categorySummary = await cdp.eval(`(() => {
       const heading = Array.from(document.querySelectorAll('p')).find(p => p.textContent && p.textContent.includes('Build Summary by Category'));
       return heading ? heading.parentElement.innerText : '';
     })()`);
     if (!categorySummary) {
       throw new Error('Build Summary by Category not rendered in UI.');
+    }
+    const activePasses = buildPasses.filter((p) => p.plannedCount > 0 || p.createdCount > 0 || p.skippedCount > 0);
+    for (const pass of activePasses) {
+      const expectedRatio = `${pass.createdCount}/${pass.plannedCount}`;
+      if (!categorySummary.includes(pass.passName) || !categorySummary.includes(expectedRatio)) {
+        throw new Error(`Build Summary by Category missing pass ${pass.passName} (${expectedRatio}): ${categorySummary}`);
+      }
+      if (pass.skippedCount > 0 && !categorySummary.includes(`${pass.skippedCount} skipped`)) {
+        throw new Error(`Build Summary by Category missing skipped count for ${pass.passName}: ${categorySummary}`);
+      }
     }
 
     // Verify terminal outcome retention across repeated conversion.poll calls via host IPC
@@ -633,12 +697,63 @@ async function main() {
       30000,
     );
 
-    // Switch viewport to 3D BIM mode in UI too
-    await cdp.eval(`(() => {
+    if (!lastOpenResponse.is3DView || !lastOpenResponse.activeViewName) {
+      throw new Error(`Expected reopened Revit document to activate a 3D view, got: ${JSON.stringify(lastOpenResponse)}`);
+    }
+    if (typeof lastOpenResponse.visibleWallCount !== 'number' || lastOpenResponse.visibleWallCount <= 0) {
+      throw new Error(`Expected reopened 3D view to contain visible walls, got: ${JSON.stringify(lastOpenResponse)}`);
+    }
+    if (lastOpenResponse.visibleWallCount !== wallsPass.createdCount) {
+      throw new Error(`Reopened 3D view wall count (${lastOpenResponse.visibleWallCount}) did not match built wall count (${wallsPass.createdCount})`);
+    }
+    if (!lastOpenResponse.visibleBoundsMm) {
+      throw new Error(`Expected reopened 3D view bounds across selected regions, got: ${JSON.stringify(lastOpenResponse)}`);
+    }
+    const vb = lastOpenResponse.visibleBoundsMm;
+    const selectedRegions = previewRegionBreakdown.counts.slice(0, 3);
+    const boundsPadMm = 500;
+    for (const region of selectedRegions) {
+      const rb = region.boundsMm;
+      const overlaps =
+        vb.maxX >= rb.minX - boundsPadMm &&
+        vb.minX <= rb.maxX + boundsPadMm &&
+        vb.maxY >= rb.minY - boundsPadMm &&
+        vb.minY <= rb.maxY + boundsPadMm;
+      if (!overlaps) {
+        throw new Error(`Reopened 3D view bounds ${JSON.stringify(vb)} do not span selected ${region.id} (${JSON.stringify(rb)})`);
+      }
+    }
+    const excludedBounds = previewRegionBreakdown.counts[3].boundsMm;
+    if (vb.minX <= excludedBounds.maxX && vb.maxX >= excludedBounds.minX && vb.minY <= excludedBounds.maxY && vb.maxY >= excludedBounds.minY) {
+      // Only fail if excluded region is disjoint from the convex bounding box of selected regions 1..3
+      const selMinX = Math.min(...selectedRegions.map((r) => r.boundsMm.minX));
+      const selMaxX = Math.max(...selectedRegions.map((r) => r.boundsMm.maxX));
+      const selMinY = Math.min(...selectedRegions.map((r) => r.boundsMm.minY));
+      const selMaxY = Math.max(...selectedRegions.map((r) => r.boundsMm.maxY));
+      const excludedInsideSelectedSpan =
+        excludedBounds.maxX >= selMinX && excludedBounds.minX <= selMaxX &&
+        excludedBounds.maxY >= selMinY && excludedBounds.minY <= selMaxY;
+      if (!excludedInsideSelectedSpan) {
+        throw new Error(`Reopened 3D view bounds ${JSON.stringify(vb)} unexpectedly extend into excluded Region 4 (${JSON.stringify(excludedBounds)})`);
+      }
+    }
+
+    await waitFor(
+      () => cdp.eval(`document.body.innerText.includes(${JSON.stringify('Opened in ' + lastOpenResponse.activeViewName)})`),
+      'Opened 3D view status in UI',
+      10000,
+    );
+
+    // Switch viewport to 3D BIM mode in UI too and verify ready state
+    const viewport3dOk = await cdp.eval(`(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent && b.textContent.trim() === '3D BIM');
-      if (btn) btn.click();
-      return Boolean(document.querySelector('canvas'));
+      if (!btn) return false;
+      btn.click();
+      return Boolean(document.querySelector('canvas')) && Boolean(document.querySelector('[data-viewport-state="ready"]'));
     })()`);
+    if (!viewport3dOk) {
+      throw new Error('UI 3D BIM viewport did not remain in ready state with canvas.');
+    }
 
     if (runtimeErrors.length > 0) {
       throw new Error(`Uncaught runtime JS errors in shipped UI: ${runtimeErrors.join('; ')}`);

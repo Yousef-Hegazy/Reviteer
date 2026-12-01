@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { CancelledError, useQuery } from '@tanstack/react-query';
 import { usePreflightValidationState } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { isNativeHost, photinoBridge } from '@/shared/bridge/photinoBridge';
@@ -30,9 +30,13 @@ export function useViewportModelQuery() {
   const { inputKey, validationRevision, canFetch } = usePreflightValidationState();
   return useQuery({
     queryKey: getViewportPreviewQueryKey(inputKey, validationRevision),
-    queryFn: () => {
+    queryFn: async ({ signal }) => {
       const { files, validationRevision: rev } = useProjectImportStore.getState();
-      return loadViewportModel(files.length === 0 && rev === 0);
+      const preview = await loadViewportModel(files.length === 0 && rev === 0);
+      if (signal?.aborted || useProjectImportStore.getState().validationRevision !== rev) {
+        throw new CancelledError();
+      }
+      return preview;
     },
     enabled: canFetch,
     staleTime: Infinity,

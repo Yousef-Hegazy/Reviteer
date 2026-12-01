@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   useCancelConversionMutation,
   useConversionPollQuery,
+  useCurrentConversionRequest,
   useStartConversionMutation,
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
+import { usePreflightValidationState } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { useFirmProfilesQuery } from '@/features/project-import/api/useFirmProfilesQuery';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { createQueryClient } from '@/shared/query/queryClient';
+import { useShellStore } from '@/shared/stores/useShellStore';
 
 function createWrapper() {
   const client = createQueryClient();
@@ -22,6 +25,7 @@ function createWrapper() {
 
 describe('project-import IPC hooks', () => {
   beforeEach(() => {
+    useShellStore.setState({ arabicCadNormalization: true });
     useProjectImportStore.getState().resetProgress();
   });
 
@@ -220,5 +224,58 @@ describe('project-import IPC hooks', () => {
 
     expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
     expect(useProjectImportStore.getState().error).toBeNull();
+  });
+
+  it('forwards arabicCadNormalization setting into conversion request and invalidates prior validation when toggled', async () => {
+    useShellStore.setState({ arabicCadNormalization: true });
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      if (method === 'conversion.validate') {
+        return { valid: true, warnings: [], errors: [] };
+      }
+      throw new Error(`Unexpected IPC method ${method}`);
+    });
+
+    useProjectImportStore.getState().addFiles([
+      {
+        id: 'c:/cad/plan.dwg::10',
+        name: 'Plan.dwg',
+        path: 'C:/cad/Plan.dwg',
+        sizeBytes: 10,
+        kind: 'dwg',
+        role: 'primary',
+        status: 'ready',
+      },
+    ]);
+
+    const wrapper = createWrapper();
+    const { result } = renderHook(
+      () => ({
+        current: useCurrentConversionRequest(),
+        validation: usePreflightValidationState(),
+        validate: useValidateConversionMutation(),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.current.request?.arabicCadNormalization).toBe(true));
+
+    await act(async () => {
+      if (result.current.current.request) {
+        await result.current.validate.mutateAsync(result.current.current.request);
+      }
+    });
+    expect(result.current.validation.hasValidatedCurrentInputs).toBe(true);
+    expect(result.current.validation.needsValidation).toBe(false);
+
+    act(() => {
+      useShellStore.getState().setArabicCadNormalization(false);
+    });
+
+    await waitFor(() => expect(result.current.current.request?.arabicCadNormalization).toBe(false));
+    expect(result.current.validation.hasValidatedCurrentInputs).toBe(false);
+    expect(result.current.validation.needsValidation).toBe(true);
   });
 });

@@ -19,13 +19,21 @@ import { useProjectImportStore } from '@/features/project-import/store/useProjec
 import type { ConversionStartRequest } from '@/features/project-import/types';
 import { VIEWPORT_PREVIEW_QUERY_KEY } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { queryKeys } from '@/shared/query/queryClient';
+import { useShellStore } from '@/shared/stores/useShellStore';
 
 export function useCurrentConversionRequest() {
   const files = useProjectImportStore((s) => s.files);
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
   const outputPath = useProjectImportStore((s) => s.outputPath);
+  const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
   const { data: profiles = [] } = useFirmProfilesQuery();
-  const request = buildConversionRequest(files, profiles, selectedProfileId, outputPath);
+  const request = buildConversionRequest(
+    files,
+    profiles,
+    selectedProfileId,
+    outputPath,
+    arabicCadNormalization,
+  );
   const inputKey = getConversionInputKey(request);
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
   return { request, inputKey, selectedProfile, profiles };

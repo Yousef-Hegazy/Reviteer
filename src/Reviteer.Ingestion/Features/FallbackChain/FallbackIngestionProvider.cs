@@ -6,11 +6,14 @@ namespace Reviteer.Ingestion.Features.FallbackChain;
 
 public sealed partial class FallbackIngestionProvider(ICadIngestionProvider primary, LocalFallbackChain chain, ILogger<FallbackIngestionProvider> logger) : ICadIngestionProvider
 {
-    public async Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default)
+    public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>
+        ImportAsync(path, unitlessMillimetersPerUnit, normalizeArabic: true, cancellationToken);
+
+    public async Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit, bool normalizeArabic, CancellationToken cancellationToken = default)
     {
         try
         {
-            return await primary.ImportAsync(path, unitlessMillimetersPerUnit, cancellationToken).ConfigureAwait(false);
+            return await primary.ImportAsync(path, unitlessMillimetersPerUnit, normalizeArabic, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (IsDwgParseFailure(path, error))
         {
@@ -18,7 +21,7 @@ public sealed partial class FallbackIngestionProvider(ICadIngestionProvider prim
             {
                 try
                 {
-                    var converted = await primary.ImportAsync(dxf, unitlessMillimetersPerUnit, token).ConfigureAwait(false);
+                    var converted = await primary.ImportAsync(dxf, unitlessMillimetersPerUnit, normalizeArabic, token).ConfigureAwait(false);
                     LogConverter(logger, converter.Kind, path);
                     return converted with { SourceFileName = Path.GetFileName(path) };
                 }

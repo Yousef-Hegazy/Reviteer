@@ -20,6 +20,7 @@ export function buildConversionRequest(
   profiles: readonly FirmProfileOption[],
   selectedProfileId: string,
   outputPath: string,
+  arabicCadNormalization = true,
 ): ConversionStartRequest | null {
   if (files.length === 0) {
     return null;
@@ -33,6 +34,7 @@ export function buildConversionRequest(
     profilePath: profile.path,
     templatePath: profile.templatePath,
     outputPath,
+    arabicCadNormalization,
   };
 }
 
@@ -45,6 +47,7 @@ export function getConversionInputKey(request: ConversionStartRequest | null): s
     profilePath: request.profilePath,
     templatePath: request.templatePath,
     outputPath: request.outputPath,
+    arabicCadNormalization: request.arabicCadNormalization ?? true,
   });
 }
 

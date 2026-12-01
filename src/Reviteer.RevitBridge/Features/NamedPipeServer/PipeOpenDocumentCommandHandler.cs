@@ -50,10 +50,14 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             }
 
             var activeView = uiDoc.ActiveView;
+            var (visibleWalls, visibleElements, visibleBounds) = InspectActiveView(doc, activeView);
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
-                Is3DView: activeView is View3D);
+                Is3DView: activeView is View3D,
+                VisibleWallCount: visibleWalls,
+                VisibleElementCount: visibleElements,
+                VisibleBoundsMm: visibleBounds);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else
@@ -63,4 +67,58 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #endif
     }
+
+#if REVIT_API_AVAILABLE
+    private static (int WallCount, int ElementCount, DocumentViewBoundsMm? BoundsMm) InspectActiveView(Document doc, View? activeView)
+    {
+        if (activeView is null)
+        {
+            return (0, 0, null);
+        }
+
+        var filter = new ElementMulticategoryFilter(new[]
+        {
+            BuiltInCategory.OST_Walls,
+            BuiltInCategory.OST_Floors,
+            BuiltInCategory.OST_Columns,
+            BuiltInCategory.OST_StructuralColumns,
+            BuiltInCategory.OST_Doors,
+            BuiltInCategory.OST_Windows
+        });
+        var elements = new FilteredElementCollector(doc, activeView.Id)
+            .WherePasses(filter)
+            .WhereElementIsNotElementType()
+            .ToElements();
+
+        var wallCount = 0;
+        var hasBounds = false;
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+
+        foreach (var element in elements)
+        {
+            if (element is Wall)
+            {
+                wallCount++;
+            }
+
+            var box = element.get_BoundingBox(activeView) ?? element.get_BoundingBox(null);
+            if (box is null)
+            {
+                continue;
+            }
+
+            hasBounds = true;
+            minX = Math.Min(minX, UnitUtils.ConvertFromInternalUnits(box.Min.X, UnitTypeId.Millimeters));
+            minY = Math.Min(minY, UnitUtils.ConvertFromInternalUnits(box.Min.Y, UnitTypeId.Millimeters));
+            maxX = Math.Max(maxX, UnitUtils.ConvertFromInternalUnits(box.Max.X, UnitTypeId.Millimeters));
+            maxY = Math.Max(maxY, UnitUtils.ConvertFromInternalUnits(box.Max.Y, UnitTypeId.Millimeters));
+        }
+
+        return (
+            wallCount,
+            elements.Count,
+            hasBounds ? new DocumentViewBoundsMm(minX, minY, maxX, maxY) : null);
+    }
+#endif
 }

@@ -79,5 +79,16 @@ describe('geometry builder', () => {
       expect(transferred.every(buffer => buffer instanceof ArrayBuffer)).toBe(true);
     } finally { vi.unstubAllGlobals(); }
   });
+  it('posts structured error payload when buildGeometry throws inside worker', async () => {
+    vi.resetModules();
+    let posted: unknown = null;
+    const worker = { onmessage: (_event: MessageEvent<GeometryRequest>) => { void _event; }, postMessage: (value: unknown) => { posted = value; } };
+    vi.stubGlobal('self', worker);
+    try {
+      await import('./geometryWorker');
+      worker.onmessage({ data: { id: 'bad-req', entities: null } as unknown as GeometryRequest } as MessageEvent<GeometryRequest>);
+      expect(posted).toEqual({ id: 'bad-req', error: expect.any(String) });
+    } finally { vi.unstubAllGlobals(); }
+  });
 });
 

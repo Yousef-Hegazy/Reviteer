@@ -88,6 +88,9 @@ public sealed class NormalizationTests
             await File.WriteAllTextAsync(path, source.Replace("Hello", "ﻣﺠﻠﺲ 101", StringComparison.Ordinal), TestContext.Current.CancellationToken);
             var graph = await new AcadSharpIngestionProvider().ImportAsync(path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal("مجلس 101", Assert.Single(graph.Entities, e => e.Type == "TEXT").Text);
+
+            var rawGraph = await new AcadSharpIngestionProvider().ImportAsync(path, unitlessMillimetersPerUnit: null, normalizeArabic: false, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal("ﻣﺠﻠﺲ 101", Assert.Single(rawGraph.Entities, e => e.Type == "TEXT").Text);
         }
         finally { File.Delete(path); }
     }

@@ -15,10 +15,13 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
     IDeterministicRuleMapper mapper, WallCenterlineSolver wallSolver, OpeningsAndJoinsSolver joins,
     SingleFloorModelBuilder modelBuilder, IRevitIpcClient bridge) : IConversionStages
 {
-    public async Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token)
+    public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+        IngestAsync(paths, arabicCadNormalization: true, token);
+
+    public async Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, bool arabicCadNormalization, CancellationToken token)
     {
         var graphs = new List<RawCadGraph>();
-        foreach (var path in paths) graphs.Add(await ingestion.ImportAsync(path, cancellationToken: token).ConfigureAwait(false));
+        foreach (var path in paths) graphs.Add(await ingestion.ImportAsync(path, unitlessMillimetersPerUnit: null, normalizeArabic: arabicCadNormalization, cancellationToken: token).ConfigureAwait(false));
         var duplicateIds = graphs.SelectMany(g => g.Entities).GroupBy(e => e.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         if (duplicateIds.Count == 0) return graphs;

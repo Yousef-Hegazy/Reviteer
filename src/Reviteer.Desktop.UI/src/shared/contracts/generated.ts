@@ -158,6 +158,13 @@ export interface DocumentGenerationOptions {
   readonly generateAnnotations: boolean;
 }
 
+export interface DocumentViewBoundsMm {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
 export interface EnvironmentHealthStatus {
   readonly autoCad: boolean;
   readonly oda: boolean;
@@ -283,6 +290,9 @@ export interface OpenRevitDocumentResponse {
   readonly message?: string | null;
   readonly activeViewName?: string | null;
   readonly is3DView: boolean;
+  readonly visibleWallCount?: number | null;
+  readonly visibleElementCount?: number | null;
+  readonly visibleBoundsMm?: DocumentViewBoundsMm | null;
 }
 
 export interface OpeningElement {
