@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-12-01 20:24:10 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 7 | Done: 38/50
+Updated UTC: 2026-12-01 20:49:03 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 7 | Done: 38/50
 
 ## No milestone — Epic None (6/8 Done)
 
