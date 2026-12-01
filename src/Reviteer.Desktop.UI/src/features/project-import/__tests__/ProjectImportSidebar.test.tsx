@@ -1108,4 +1108,100 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
   });
+
+  it('renders unknown outcome state cleanly without claiming build failed or succeeded', () => {
+    useProjectImportStore.setState({
+      jobStatus: 'unknown',
+      outcomeKind: 'unknown',
+      error: 'REVIT_OUTCOME_TIMEOUT',
+      outputPath: 'D:/out/Drawing-_reviteer.rvt',
+      outputFileExistsOnDisk: true,
+    });
+    renderSidebar();
+    expect(screen.getByText('Revit build outcome unknown')).toBeInTheDocument();
+    expect(screen.getByText(/Timed out waiting for Revit after sending the model/i)).toBeInTheDocument();
+    expect(screen.getByText(/An output file is present at D:\/out\/Drawing-_reviteer\.rvt/i)).toBeInTheDocument();
+  });
+
+  it('handles Output Change cancel, selection, and retryable localized error on both intake and collision buttons', async () => {
+    const previousSendMessage = window.external.sendMessage;
+    window.external.sendMessage = vi.fn();
+
+    let browseCall = 0;
+    const startSpy = vi.fn(() => ({ id: 'job-custom-output' }));
+    const initialOutput = 'D:/Downloads/Documents/Reviteer/Drawing-.rvt';
+    const pickedOutput = 'D:/Folder With Spaces/مجلد عربي/Selected_Out.rvt';
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      if (method === 'files.browseOutput') {
+        browseCall += 1;
+        if (browseCall === 1) return null; // Cancel preserves destination
+        if (browseCall === 2) throw new Error('COM Save As failed'); // Picker error shows retryable alert
+        if (browseCall === 3) return { path: pickedOutput, exists: false }; // Retry succeeds in intake
+        throw new Error('Retryable build-section picker failure'); // Failure in BuildProgressSection
+      }
+      if (method === 'conversion.start') return startSpy();
+      throw new Error('browser fallback');
+    });
+
+    try {
+      useProjectImportStore.setState({
+        files: [{
+          id: 'drawing::1',
+          name: 'Drawing-.dwg',
+          path: 'D:/Downloads/Documents/Reviteer/Drawing-.dwg',
+          sizeBytes: 1523415,
+          kind: 'dwg',
+          role: 'primary',
+          status: 'ready',
+        }],
+        outputPath: initialOutput,
+        jobStatus: 'failed',
+        error: 'OUTPUT_FILE_EXISTS',
+      });
+
+      renderSidebar();
+
+      const changeButtons = screen.getAllByRole('button', { name: 'Change' });
+      expect(changeButtons).toHaveLength(2);
+
+      // 1. Cancel in CadIntakeSection preserves current destination
+      fireEvent.click(changeButtons[0]);
+      await waitFor(() => expect(browseCall).toBe(1));
+      expect(useProjectImportStore.getState().outputPath).toBe(initialOutput);
+
+      // 2. Failure in CadIntakeSection shows localized, retryable error
+      fireEvent.click(changeButtons[0]);
+      expect(await screen.findByText('Could not open the Save As dialog for the output Revit path.')).toBeInTheDocument();
+      expect(screen.getByText('COM Save As failed')).toBeInTheDocument();
+
+      // 3. Retry succeeds, displays new path, clears error, and clears OUTPUT_FILE_EXISTS
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(useProjectImportStore.getState().outputPath).toBe(pickedOutput));
+      expect(screen.getByText(`Output: ${pickedOutput}`)).toBeInTheDocument();
+      expect(screen.queryByText('Could not open the Save As dialog for the output Revit path.')).not.toBeInTheDocument();
+
+      // 4. Subsequent build uses the newly selected output path
+      fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+      await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+      expect(photinoBridge.invoke).toHaveBeenCalledWith(
+        'conversion.start',
+        expect.objectContaining({ outputPath: pickedOutput }),
+      );
+
+      // 5. BuildProgressSection Change button also renders localized retryable error on failure
+      act(() => {
+        useProjectImportStore.setState({ jobStatus: 'failed', error: 'OUTPUT_FILE_EXISTS' });
+      });
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Change' })).toHaveLength(2));
+      const collisionChangeBtn = screen.getAllByRole('button', { name: 'Change' })[1];
+      fireEvent.click(collisionChangeBtn);
+      expect(await screen.findByText('Retryable build-section picker failure')).toBeInTheDocument();
+    } finally {
+      window.external.sendMessage = previousSendMessage;
+    }
+  });
 });

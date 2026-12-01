@@ -234,6 +234,147 @@ public sealed class InteractiveHandlersTests
         Assert.Equal(2, session.Current!.SemanticModel.Walls.Count);
     }
 
+    [Fact]
+    public async Task ExcludeAndRestorePreserveManualElementAndLayerMappingsAcrossFourRegions()
+    {
+        using var fixture = new Fixture();
+        using var store = new OverrideStore(fixture.Guard, fixture.State);
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("WALLG", 7), new CadLayer("HH", 3)],
+            Entities =
+            [
+                // region-1 (highest Y)
+                new CadEntity("r1-w1a", "WALLG", "LINE", [new Point3(0, 80000, 0), new Point3(5000, 80000, 0)]),
+                new CadEntity("r1-w1b", "WALLG", "LINE", [new Point3(0, 80200, 0), new Point3(5000, 80200, 0)]),
+                // region-2
+                new CadEntity("r2-w1a", "WALLG", "LINE", [new Point3(0, 50000, 0), new Point3(5000, 50000, 0)]),
+                new CadEntity("r2-w1b", "WALLG", "LINE", [new Point3(0, 50200, 0), new Point3(5000, 50200, 0)]),
+                // region-3 (manual per-element mapping on HH wall pair)
+                new CadEntity("r3-w1a", "HH", "LINE", [new Point3(0, 25000, 0), new Point3(5000, 25000, 0)]),
+                new CadEntity("r3-w1b", "HH", "LINE", [new Point3(0, 25200, 0), new Point3(5000, 25200, 0)]),
+                // region-4 (left excluded)
+                new CadEntity("r4-w1a", "WALLG", "LINE", [new Point3(0, 2000, 0), new Point3(5000, 2000, 0)]),
+                new CadEntity("r4-w1b", "WALLG", "LINE", [new Point3(0, 2200, 0), new Point3(5000, 2200, 0)]),
+            ]
+        };
+
+        var stages = new ConversionStages(
+            new StaticIngestion(graph),
+            new FirmProfileLoader(),
+            new DeterministicRuleMapper(),
+            new WallCenterlineSolver(),
+            new OpeningsAndJoinsSolver(),
+            new SingleFloorModelBuilder(),
+            new NoopBridge());
+        var session = new PreviewSession(new ConversionPipelineFacade(fixture.Guard, stages, store));
+        var token = TestContext.Current.CancellationToken;
+
+        Assert.True((await new ValidateConversionHandler(session).HandleAsync(new("1", "conversion.validate", JsonSerializer.Serialize(fixture.Request)), token)).Ok);
+
+        // Apply manual layer mapping (WALLG -> 3500mm) and manual per-element mappings on region-3 (HH -> 4100mm)
+        await new ApplyOverridesHandler(session, store).HandleAsync(Payload("preflight.applyOverrides", new[]
+        {
+            new Tier1Override("r1-w1a", "WALLG", true, "Walls", "Basic Wall", "Level 1", 3500, 0),
+            new Tier1Override("r3-w1a", "HH", false, "Walls", "Custom Wall", "Level 1", 4100, 0),
+            new Tier1Override("r3-w1b", "HH", false, "Walls", "Custom Wall", "Level 1", 4100, 0),
+        }), token);
+        Assert.Equal(4, session.Current!.SemanticModel.Walls.Count);
+
+        // Isolate region-1 by excluding regions 2, 3, and 4
+        await new ExcludeElementsHandler(session, store).HandleAsync(
+            Payload("preflight.excludeElements", new[] { "r2-w1a", "r2-w1b", "r3-w1a", "r3-w1b", "r4-w1a", "r4-w1b" }),
+            token);
+        var isolatedWall = Assert.Single(session.Current!.SemanticModel.Walls);
+        Assert.Equal(80100, isolatedWall.Start.Y);
+        Assert.Equal(3500, isolatedWall.HeightMm);
+
+        // Restore regions 2 and 3, leave region 4 excluded
+        await new RestoreElementsHandler(session, store).HandleAsync(Payload("preflight.restoreElements", new[] { "r2-w1a", "r2-w1b" }), token);
+        await new RestoreElementsHandler(session, store).HandleAsync(Payload("preflight.restoreElements", new[] { "r3-w1a", "r3-w1b" }), token);
+
+        var walls = session.Current!.SemanticModel.Walls.OrderByDescending(w => w.Start.Y).ToArray();
+        Assert.Equal(3, walls.Length);
+        Assert.Equal(3500, walls[0].HeightMm); // region-1 preserved layer mapping
+        Assert.Equal(3500, walls[1].HeightMm); // region-2 preserved layer mapping
+        Assert.Equal(4100, walls[2].HeightMm); // region-3 preserved manual element mapping!
+        Assert.Equal("Custom Wall", walls[2].TypeName);
+
+        var diagReply = await new PreflightDiagnosticsHandler(session).HandleAsync(new("2", "preflight.getDiagnostics"), token);
+        using var diag = JsonDocument.Parse(diagReply.PayloadJson!);
+        var root = diag.RootElement;
+        Assert.Null(root.GetProperty("selectedRegionId").GetString());
+        Assert.Equal(2, root.GetProperty("excludedSummary").GetProperty("elementCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("excludedSummary").GetProperty("regionCount").GetInt32());
+        var regionsJson = root.GetProperty("regions").EnumerateArray().ToArray();
+        Assert.Equal("active", regionsJson[0].GetProperty("status").GetString());
+        Assert.Equal("active", regionsJson[1].GetProperty("status").GetString());
+        Assert.Equal("active", regionsJson[2].GetProperty("status").GetString());
+        Assert.Equal("excluded", regionsJson[3].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task BrowseOutputHandlerSplitsFolderAndFilenameValidatesRvtAndPreservesCancelVsFailure()
+    {
+        using var fixture = new Fixture();
+        var spacesAndArabicDir = Path.Combine(fixture.Root, "Out With Spaces", "مجلد عربي");
+        Directory.CreateDirectory(spacesAndArabicDir);
+        var selectedRvt = Path.Combine(spacesAndArabicDir, "Custom Out.rvt");
+
+        var picker = new OutputPickerStub(selectedRvt);
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        var handler = new BrowseOutputHandler(picker, guard);
+        var token = TestContext.Current.CancellationToken;
+
+        var currentOut = Path.Combine(spacesAndArabicDir, "Drawing-_reviteer.rvt");
+        var reply = await handler.HandleAsync(Payload("files.browseOutput", new BrowseOutputRequest(currentOut)), token);
+        Assert.True(reply.Ok);
+        Assert.Equal(spacesAndArabicDir, picker.LastInitialDirectory);
+        Assert.Equal("Drawing-_reviteer.rvt", picker.LastDefaultFileName);
+        using var json = JsonDocument.Parse(reply.PayloadJson!);
+        Assert.Equal(selectedRvt, json.RootElement.GetProperty("path").GetString());
+        Assert.False(json.RootElement.GetProperty("exists").GetBoolean());
+        Assert.Equal(selectedRvt, guard.Validate(selectedRvt, PipelineFileRole.Output));
+
+        // Cancel returns "null"
+        var cancelReply = await new BrowseOutputHandler(new OutputPickerStub((string?)null), guard)
+            .HandleAsync(Payload("files.browseOutput", new BrowseOutputRequest(currentOut)), token);
+        Assert.True(cancelReply.Ok);
+        Assert.Equal("null", cancelReply.PayloadJson);
+
+        // Non-.rvt selection is rejected by TrustedPathGuard
+        var invalidExtPath = Path.Combine(spacesAndArabicDir, "bad.txt");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            new BrowseOutputHandler(new OutputPickerStub(invalidExtPath), guard)
+                .HandleAsync(Payload("files.browseOutput", new BrowseOutputRequest(currentOut)), token));
+
+        // Picker failure bubbles out to IPC error envelope instead of masking as cancel
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new BrowseOutputHandler(new OutputPickerStub(new InvalidOperationException("Save As dialog failed.")), guard)
+                .HandleAsync(Payload("files.browseOutput", new BrowseOutputRequest(currentOut)), token));
+
+        // ResolveExistingDirectory walks up to nearest existing ancestor when target folder doesn't exist yet
+        var missingNested = Path.Combine(spacesAndArabicDir, "MissingSub", "Deep");
+        Assert.Equal(spacesAndArabicDir, NativeSaveFileDialog.ResolveExistingDirectory(missingNested));
+    }
+
+    private sealed class OutputPickerStub : IOutputPicker
+    {
+        private readonly string? result;
+        private readonly Exception? failure;
+        public string? LastInitialDirectory { get; private set; }
+        public string? LastDefaultFileName { get; private set; }
+        public OutputPickerStub(string? result) => this.result = result;
+        public OutputPickerStub(Exception failure) => this.failure = failure;
+        public Task<string?> PickOutputAsync(string? initialDirectory, string? defaultFileName)
+        {
+            LastInitialDirectory = initialDirectory;
+            LastDefaultFileName = defaultFileName;
+            if (failure is not null) return Task.FromException<string?>(failure);
+            return Task.FromResult(result);
+        }
+    }
+
     private sealed class StaticIngestion(RawCadGraph graph) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) => Task.FromResult(graph);

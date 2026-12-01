@@ -1,8 +1,9 @@
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FileCode2, FolderOpen, GitBranch, UploadCloud, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { useBrowseCadMutation } from '@/features/project-import/api/useConversionPipeline';
+import { useBrowseCadMutation, useBrowseOutputMutation } from '@/features/project-import/api/useConversionPipeline';
+import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
 import {
   createQueuedCadFile,
   useProjectImportStore,
@@ -51,14 +52,22 @@ function toQueuedFiles(fileList: FileList | null): { valid: QueuedCadFile[]; rej
 export function CadIntakeSection() {
   const { t } = useTranslation();
   const files = useProjectImportStore((s) => s.files);
+  const outputPath = useProjectImportStore((s) => s.outputPath);
+  const autoRenamedFrom = useProjectImportStore((s) => s.autoRenamedFrom);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const addFiles = useProjectImportStore((s) => s.addFiles);
   const removeFile = useProjectImportStore((s) => s.removeFile);
 
   const browseMutation = useBrowseCadMutation();
+  const browseOutputMutation = useBrowseOutputMutation();
+  const resetBrowseOutput = browseOutputMutation.reset;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    resetBrowseOutput();
+  }, [outputPath, resetBrowseOutput]);
 
   const isBusy = jobStatus === 'running' || jobStatus === 'validating' || isStartingJob;
 
@@ -220,6 +229,40 @@ export function CadIntakeSection() {
             </li>
           ))}
         </ul>
+      )}
+
+      {files.length > 0 && (
+        <div className="space-y-1 rounded-md border border-border bg-muted px-2.5 py-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-mono text-[11px] text-muted-foreground" title={outputPath}>
+              {t('projectImport.outputTarget', { path: outputPath })}
+            </span>
+            {isNativeHost() && (
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
+                className="h-auto shrink-0 p-0 text-[11px]"
+                disabled={isBusy || browseOutputMutation.isPending}
+                onClick={() => browseOutputMutation.mutate(outputPath)}
+              >
+                {t('projectImport.changeOutput')}
+              </Button>
+            )}
+          </div>
+          {autoRenamedFrom && (
+            <p className="text-[11px] text-status-amber">
+              {t('projectImport.outputPreservedExisting', { existing: autoRenamedFrom })}
+            </p>
+          )}
+          {browseOutputMutation.isError && (
+            <OutputPickerErrorAlert
+              error={browseOutputMutation.error}
+              disabled={isBusy || browseOutputMutation.isPending}
+              onRetry={() => browseOutputMutation.mutate(outputPath)}
+            />
+          )}
+        </div>
       )}
     </section>
   );

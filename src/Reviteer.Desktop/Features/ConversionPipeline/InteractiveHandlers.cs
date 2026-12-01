@@ -16,13 +16,110 @@ public interface ICadPicker
     Task<string[]> PickAsync(string? initialDirectory) => PickAsync();
 }
 
-public sealed class NativeCadPicker : ICadPicker
+public interface IOutputPicker
 {
+    Task<string?> PickOutputAsync(string? initialDirectory, string? defaultFileName);
+}
+
+public sealed class NativeCadPicker : ICadPicker, IOutputPicker
+{
+    private int outputDialogOpen;
     public PhotinoWindow? Window { private get; set; }
     public Task<string[]> PickAsync() => PickAsync(null);
     public Task<string[]> PickAsync(string? initialDirectory) =>
         (Window ?? throw new InvalidOperationException("Window is not ready."))
         .ShowOpenFileAsync("Select CAD files", initialDirectory ?? string.Empty, true, [("CAD files", ["*.dwg", "*.dxf"])]);
+
+    public async Task<string?> PickOutputAsync(string? initialDirectory, string? defaultFileName)
+    {
+        var window = Window ?? throw new InvalidOperationException("Window is not ready.");
+        if (Interlocked.Exchange(ref outputDialogOpen, 1) != 0)
+        {
+            throw new InvalidOperationException("Save As dialog is already open.");
+        }
+
+        try
+        {
+            var fileName = string.IsNullOrWhiteSpace(defaultFileName)
+                ? "Reviteer_Model.rvt"
+                : Path.GetFileName(defaultFileName);
+
+            if (OperatingSystem.IsWindows())
+            {
+                return await Task.Run(() =>
+                {
+                    string? selected = null;
+                    Exception? failure = null;
+                    window.Invoke(() =>
+                    {
+                        try
+                        {
+                            var ownerHandle = window.WindowHandle;
+                            if (ownerHandle == IntPtr.Zero)
+                            {
+                                throw new InvalidOperationException("Window handle is not ready.");
+                            }
+
+                            selected = NativeSaveFileDialog.Show(ownerHandle, "Save Revit model as", initialDirectory, fileName);
+                        }
+                        catch (Exception ex)
+                        {
+                            failure = ex;
+                        }
+                    });
+                    if (failure is not null)
+                    {
+                        throw failure;
+                    }
+
+                    return selected;
+                }).ConfigureAwait(false);
+            }
+
+            var folder = NativeSaveFileDialog.ResolveExistingDirectory(initialDirectory) ?? string.Empty;
+            return await window.ShowSaveFileAsync("Save Revit model as", folder, [("Revit Project", ["*.rvt"])]).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref outputDialogOpen, 0);
+        }
+    }
+}
+
+public static class OutputPathResolver
+{
+    public sealed record Resolution(string OutputPath, bool DefaultOutputExists, string? AutoRenamedFrom);
+
+    public static Resolution ResolveForCadPaths(IReadOnlyList<string> cadPaths, TrustedPathGuard guard)
+    {
+        if (cadPaths is null || cadPaths.Count == 0)
+        {
+            throw new ArgumentException("At least one CAD file is required.", nameof(cadPaths));
+        }
+
+        var validated = cadPaths.Select(p => guard.Validate(p, PipelineFileRole.Cad)).ToArray();
+        var primary = validated.FirstOrDefault(p => !Path.GetFileName(p).Contains("xref", StringComparison.OrdinalIgnoreCase))
+            ?? validated[0];
+        var directory = Path.GetDirectoryName(primary) ?? throw new InvalidDataException("Invalid CAD directory.");
+        var stem = Path.GetFileNameWithoutExtension(primary);
+        guard.RegisterRoot(PipelineFileRole.Output, directory);
+
+        var defaultPath = guard.Validate(Path.Combine(directory, $"{stem}.rvt"), PipelineFileRole.Output);
+        if (!File.Exists(defaultPath))
+        {
+            return new Resolution(defaultPath, DefaultOutputExists: false, AutoRenamedFrom: null);
+        }
+
+        var candidate = guard.Validate(Path.Combine(directory, $"{stem}_reviteer.rvt"), PipelineFileRole.Output);
+        var suffix = 2;
+        while (File.Exists(candidate))
+        {
+            candidate = guard.Validate(Path.Combine(directory, $"{stem}_reviteer_{suffix}.rvt"), PipelineFileRole.Output);
+            suffix++;
+        }
+
+        return new Resolution(candidate, DefaultOutputExists: true, AutoRenamedFrom: defaultPath);
+    }
 }
 
 public sealed partial class BrowseCadHandler(
@@ -33,6 +130,7 @@ public sealed partial class BrowseCadHandler(
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "files.browseCad";
+
     public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
     {
         var initialDirectory = settingsStore is null
@@ -44,16 +142,22 @@ public sealed partial class BrowseCadHandler(
             return new(request.Id, true, "[]");
         }
 
-        var files = await Task.Run(() => selected.Select(path =>
+        var (files, resolution) = await Task.Run(() =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var directory = Path.GetDirectoryName(path) ?? throw new InvalidDataException("Invalid selection.");
-            guard.RegisterRoot(PipelineFileRole.Cad, directory);
-            guard.RegisterRoot(PipelineFileRole.Output, directory);
-            var validated = guard.Validate(path, PipelineFileRole.Cad);
-            var file = new FileInfo(validated);
-            return new { name = file.Name, path = validated, sizeBytes = file.Length };
-        }).ToArray(), cancellationToken).ConfigureAwait(false);
+            var items = selected.Select(path =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var directory = Path.GetDirectoryName(path) ?? throw new InvalidDataException("Invalid selection.");
+                guard.RegisterRoot(PipelineFileRole.Cad, directory);
+                guard.RegisterRoot(PipelineFileRole.Output, directory);
+                var validated = guard.Validate(path, PipelineFileRole.Cad);
+                var file = new FileInfo(validated);
+                return new { name = file.Name, path = validated, sizeBytes = file.Length };
+            }).ToArray();
+
+            var resolved = OutputPathResolver.ResolveForCadPaths(items.Select(i => i.path).ToArray(), guard);
+            return (items, resolved);
+        }, cancellationToken).ConfigureAwait(false);
 
         if (settingsStore is not null && files.Length > 0)
         {
@@ -74,11 +178,73 @@ public sealed partial class BrowseCadHandler(
             }
         }
 
-        return new(request.Id, true, JsonSerializer.Serialize(files, Options));
+        var payload = files.Select((f, idx) => new
+        {
+            f.name,
+            f.path,
+            f.sizeBytes,
+            suggestedOutputPath = idx == 0 ? resolution.OutputPath : null,
+            autoRenamedFrom = idx == 0 ? resolution.AutoRenamedFrom : null
+        }).ToArray();
+        return new(request.Id, true, JsonSerializer.Serialize(payload, Options));
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to persist last CAD directory '{DirectoryPath}'.")]
     private static partial void LogSettingsPersistFailed(ILogger logger, Exception ex, string directoryPath);
+}
+
+public sealed record ResolveOutputPathRequest(IReadOnlyList<string> CadPaths);
+
+public sealed class ResolveOutputPathHandler(TrustedPathGuard guard) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "files.resolveOutputPath";
+
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Deserialize<ResolveOutputPathRequest>(request.PayloadJson ?? "null", Options)
+            ?? throw new JsonException("CAD paths payload is required.");
+        var resolution = await Task.Run(() => OutputPathResolver.ResolveForCadPaths(payload.CadPaths, guard), cancellationToken)
+            .ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(resolution, Options));
+    }
+}
+
+public sealed record BrowseOutputRequest(string? CurrentOutputPath = null);
+
+public sealed class BrowseOutputHandler(IOutputPicker picker, TrustedPathGuard guard) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "files.browseOutput";
+
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var payload = string.IsNullOrWhiteSpace(request.PayloadJson)
+            ? null
+            : JsonSerializer.Deserialize<BrowseOutputRequest>(request.PayloadJson, Options);
+        var initialDir = !string.IsNullOrWhiteSpace(payload?.CurrentOutputPath) && Path.IsPathFullyQualified(payload.CurrentOutputPath)
+            ? Path.GetDirectoryName(payload.CurrentOutputPath)
+            : null;
+        var defaultName = !string.IsNullOrWhiteSpace(payload?.CurrentOutputPath)
+            ? Path.GetFileName(payload.CurrentOutputPath)
+            : "Reviteer_Model.rvt";
+
+        var selected = await picker.PickOutputAsync(initialDir, defaultName).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(selected))
+        {
+            return new(request.Id, true, "null");
+        }
+
+        var result = await Task.Run(() =>
+        {
+            var directory = Path.GetDirectoryName(selected) ?? throw new InvalidDataException("Invalid output selection.");
+            guard.RegisterRoot(PipelineFileRole.Output, directory);
+            var validated = guard.Validate(selected, PipelineFileRole.Output);
+            return new { path = validated, exists = File.Exists(validated) };
+        }, cancellationToken).ConfigureAwait(false);
+
+        return new(request.Id, true, JsonSerializer.Serialize(result, Options));
+    }
 }
 
 public sealed class ProfileCatalog(
@@ -178,10 +344,10 @@ public sealed class OpenInRevitHandler(TrustedPathGuard guard, IRevitIpcClient b
                 cancellationToken).ConfigureAwait(false);
             if (response?.Opened == true)
             {
-                return new(request.Id, true, "true");
+                return new(request.Id, true, JsonSerializer.Serialize(response, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
             }
         }
-        catch (TimeoutException)
+        catch (Exception ex) when (RevitIpcFailureClassifier.IsUnavailableFailure(ex) || ex is TimeoutException)
         {
             // Revit pipe is not connected; fall back to launching Revit.exe directly.
         }
@@ -204,7 +370,9 @@ public sealed class OpenInRevitHandler(TrustedPathGuard guard, IRevitIpcClient b
             return new(request.Id, false, Error: "Failed to launch Revit.");
         }
 
-        return new(request.Id, true, "true");
+        return new(request.Id, true, JsonSerializer.Serialize(
+            new OpenRevitDocumentResponse(true, "Launched Revit.", ActiveViewName: null, Is3DView: false),
+            ReviteerJsonContext.Default.OpenRevitDocumentResponse));
     }
 
     private static string? FindRevitExecutable()
