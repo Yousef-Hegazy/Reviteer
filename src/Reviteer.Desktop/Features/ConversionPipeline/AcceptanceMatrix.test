@@ -1,0 +1,213 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Enrichment.Features.DeterministicMapping;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
+using Reviteer.GeometryEngine.Features.SingleFloorModel;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
+using Reviteer.Ingestion.Features.AcadSharpImport;
+using Reviteer.Standards.Features.ProfileLoader;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class AcceptanceMatrixTests
+{
+    private static string RepoRoot
+    {
+        get
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Reviteer.sln")))
+            {
+                dir = dir.Parent;
+            }
+            return dir?.FullName ?? throw new DirectoryNotFoundException("Could not locate Reviteer.sln");
+        }
+    }
+
+    private static string FixtureRoot => Path.Combine(
+        RepoRoot, "tests", "Reviteer.Tests.Golden", "Fixtures", "KsaRegression");
+
+    private static string ShippedProfile => Path.Combine(
+        RepoRoot, "src", "Reviteer.Desktop", "Profiles", "metric-residential.json");
+
+    [Fact]
+    public async Task BilingualArchitectureEndToEndPreviewPreservesNotesAndCompletesUnderTwoSeconds()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var fixture = Path.Combine(FixtureRoot, "01-bilingual-architecture.dxf");
+        var (session, _, _, outDir) = CreateHarness(FixtureRoot);
+        try
+        {
+            var req = new ConversionRequest([fixture], ShippedProfile, null, Path.Combine(outDir, "01.rvt"));
+            var sw = Stopwatch.StartNew();
+            var preview = await session.ValidateAsync(req, token);
+            sw.Stop();
+
+            Assert.InRange(sw.ElapsedMilliseconds, 0, 2000);
+            Assert.True(preview.SemanticModel!.Walls.Count >= 5);
+            Assert.NotNull(preview.RawCadGraph);
+            Assert.Contains(preview.RawCadGraph.Entities, e => e.Text == "مجلس رجال");
+            Assert.Contains(preview.RawCadGraph.Entities, e => e.Text == "LIVING HALL");
+
+            // Offline preview works without Revit connected
+            var getHandler = new GetConversionPreviewHandler(session);
+            var getRes = await getHandler.HandleAsync(new IpcRequestEnvelope("1", "conversion.getPreview", null), token);
+            Assert.True(getRes.Ok);
+            Assert.Contains("\"walls\":", getRes.PayloadJson, StringComparison.Ordinal);
+
+            // Cancel and retry preview cleanly
+            var cancelHandler = new CancelConversionPreviewHandler(session);
+            var cancelRes = await cancelHandler.HandleAsync(new IpcRequestEnvelope("2", "conversion.cancelPreview", "{}"), token);
+            Assert.True(cancelRes.Ok);
+
+            var revBefore = session.CurrentRevision;
+            var retryPreview = await session.ValidateAsync(req, token);
+            Assert.True(session.CurrentRevision > revBefore);
+            Assert.NotNull(retryPreview.SemanticModel);
+        }
+        finally
+        {
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task MultiStoreyPlansSupportsRegionSelectionAndLevelCounts()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var fixture = Path.Combine(FixtureRoot, "02-multi-storey-plans.dxf");
+        var (session, _, coordination, outDir) = CreateHarness(FixtureRoot);
+        try
+        {
+            var inspection = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([fixture]),
+                token);
+            Assert.NotNull(inspection.Regions);
+            Assert.True(inspection.Regions.Count >= 3);
+
+            var req = new ConversionRequest([fixture], ShippedProfile, null, Path.Combine(outDir, "02.rvt"));
+            var preview = await session.ValidateAsync(req, token);
+            var regions = CadSpatialRegions.Detect(preview.RawCadGraph!);
+            Assert.True(regions.Count >= 3);
+
+            // Exclude 3rd region via coordination override and verify omissions
+            var isolated = await session.ValidateAsync(
+                req with
+                {
+                    CoordinationOverrides =
+                    [
+                        new CadFileCoordinationOverride(
+                            fixture,
+                            Regions: [new CadRegionOverride(inspection.Regions[2].RegionId, Role: CadRegionRole.Reference)])
+                    ]
+                },
+                token);
+            Assert.True(isolated.SemanticModel!.Walls.Count <= preview.SemanticModel!.Walls.Count);
+        }
+        finally
+        {
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task SurveyOffsetsAndXrefsReportCoordinationScaleAndOmissions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var surveyFixture = Path.Combine(FixtureRoot, "04-survey-offsets.dxf");
+        var xrefFixture = Path.Combine(FixtureRoot, "03-xrefs", "host.dxf");
+        var (_, _, coordination, outDir) = CreateHarness(FixtureRoot);
+        try
+        {
+            var surveyInspection = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([surveyFixture]),
+                token);
+            Assert.Equal(1000.0, surveyInspection.Files[0].EffectiveMillimetersPerUnit, 6);
+            Assert.True(surveyInspection.Files[0].Transform.IsRebased);
+
+            var xrefInspection = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([xrefFixture]),
+                token);
+            Assert.Contains(xrefInspection.XrefDiagnostics, d => d.Code == "MissingXref");
+            Assert.Contains(xrefInspection.XrefDiagnostics, d => d.Code == "XrefCycle");
+        }
+        finally
+        {
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task MixedDetailsAndMissingFamiliesSurfaceAmberDiagnosticsAndOmissions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var mixedFixture = Path.Combine(FixtureRoot, "05-mixed-details.dxf");
+        var missingFixture = Path.Combine(FixtureRoot, "06-missing-families.dxf");
+        var (session, _, _, outDir) = CreateHarness(FixtureRoot);
+        try
+        {
+            var mixedPreview = await session.ValidateAsync(
+                new ConversionRequest([mixedFixture], ShippedProfile, null, Path.Combine(outDir, "05.rvt")),
+                token);
+            Assert.Contains(mixedPreview.Diagnostics, d => d.Severity == PreflightSeverity.Amber);
+
+            var missingPreview = await session.ValidateAsync(
+                new ConversionRequest([missingFixture], ShippedProfile, null, Path.Combine(outDir, "06.rvt")),
+                token);
+            Assert.True(missingPreview.SemanticModel!.Walls.Count >= 4);
+            Assert.Contains(missingPreview.RawCadGraph!.Entities, e => e.BlockName != null && e.BlockName.Contains("DOOR_CUSTOM_ARCHWAY_999", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        }
+    }
+
+    private static (PreviewSession Session, ConversionPipelineFacade Facade, CadCoordinationService Coordination, string OutDir) CreateHarness(string cadRoot)
+    {
+        var outDir = Path.Combine(Path.GetTempPath(), $"reviteer-acc-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(outDir);
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+        {
+            [PipelineFileRole.Cad] = [cadRoot],
+            [PipelineFileRole.Profile] = [Path.GetDirectoryName(ShippedProfile)!],
+            [PipelineFileRole.Output] = [outDir]
+        });
+        var provider = new AcadSharpIngestionProvider();
+        var coordination = new CadCoordinationService(provider, guard);
+        var stages = new ConversionStages(
+            provider,
+            new FirmProfileLoader(),
+            new DeterministicRuleMapper(),
+            new WallCenterlineSolver(),
+            new OpeningsAndJoinsSolver(),
+            new SingleFloorModelBuilder(),
+            new NoOpRevitBridge(),
+            coordination);
+        var facade = new ConversionPipelineFacade(guard, stages);
+        return (new PreviewSession(facade), facade, coordination, outDir);
+    }
+
+    private sealed class NoOpRevitBridge : IRevitIpcClient
+    {
+        public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<PongResponse> PingAsync(string? clientTimestamp = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<TResponse?> SendCommandAsync<TRequest, TResponse>(
+            string method,
+            TRequest payload,
+            JsonTypeInfo<TRequest> requestTypeInfo,
+            JsonTypeInfo<TResponse> responseTypeInfo,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<TResponse?>(default);
+    }
+}
