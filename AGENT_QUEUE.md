@@ -1,13 +1,15 @@
 # Agent Queue
-Updated UTC: 2026-12-01 08:55:42 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 4 | Done: 30/41
+Updated UTC: 2026-12-01 10:23:59 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 5 | Done: 31/43
 
-## No milestone — Epic None (3/3 Done)
+## No milestone — Epic None (4/5 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#60](https://github.com/Yousef-Hegazy/Reviteer/issues/60) | Implement CAD TEXT/MTEXT/ATTRIB end-to-end: 2D labels, entity dispositions, room matching, and Revit TextNotes | DONE | Gemini · High |  | Unknown |  |
 | [#61](https://github.com/Yousef-Hegazy/Reviteer/issues/61) | Verify live Revit 2027 TextNote export and saved/reopened RVT round-trip | DONE | — · Med |  | Unknown |  |
 | [#62](https://github.com/Yousef-Hegazy/Reviteer/issues/62) | Add legacy xarb.shx Arabic SHX cipher transliteration during CAD text normalization | DONE | — · Med |  | Unknown |  |
+| [#63](https://github.com/Yousef-Hegazy/Reviteer/issues/63) | Fix CAD coordination intake: roles, units, known-distance check, trusted XREFs, namespaces, and Revit shared coordinates | DONE | Gemini · High | FR-01, FR-04, NFR-01, NFR-07, SEC-03 | Unknown |  |
+| [#64](https://github.com/Yousef-Hegazy/Reviteer/issues/64) | Verify live Revit 2027 shared coordinates and control-point round-trip after RevitBridge reload | BLOCKED (missing Depends on) | — · Med |  | Unknown |  |
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
