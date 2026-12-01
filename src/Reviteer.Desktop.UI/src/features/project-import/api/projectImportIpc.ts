@@ -9,10 +9,39 @@ import type {
 import { waitForPendingPreviewClear } from '@/features/project-import/api/previewSessionIpc';
 import { createQueuedCadFile } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
-import type { OpenRevitDocumentResponse } from '@/shared/contracts/generated';
+import type {
+  CadCoordinationDecision,
+  CadFileCoordinationOverride,
+  InspectCadCoordinationRequest,
+  OpenRevitDocumentResponse,
+} from '@/shared/contracts/generated';
 
 interface ConversionJobIdResponse {
   readonly id: string;
+}
+
+export function buildCoordinationOverrides(
+  files: readonly QueuedCadFile[],
+): readonly CadFileCoordinationOverride[] | undefined {
+  const overrides: CadFileCoordinationOverride[] = [];
+  for (const file of files) {
+    const patch = file.coordinationOverride;
+    const hasCustomRole = Boolean(file.cadRole && file.cadRole !== (file.role === 'xref' ? 'Xref' : undefined));
+    if (!patch && !hasCustomRole) continue;
+    overrides.push({
+      path: file.path,
+      role: patch?.role ?? file.cadRole ?? null,
+      levelName: patch?.levelName ?? null,
+      elevationMm: patch?.elevationMm ?? null,
+      explicitMillimetersPerUnit: patch?.explicitMillimetersPerUnit ?? null,
+      translationXMm: patch?.translationXMm ?? null,
+      translationYMm: patch?.translationYMm ?? null,
+      rotationDeg: patch?.rotationDeg ?? null,
+      knownDistanceCheck: patch?.knownDistanceCheck ?? null,
+      confirmContradictoryUnits: Boolean(patch?.confirmContradictoryUnits),
+    });
+  }
+  return overrides.length > 0 ? overrides : undefined;
 }
 
 export function buildConversionRequest(
@@ -21,6 +50,7 @@ export function buildConversionRequest(
   selectedProfileId: string,
   outputPath: string,
   arabicCadNormalization = true,
+  requireCoordinateAlignment = false,
 ): ConversionStartRequest | null {
   if (files.length === 0) {
     return null;
@@ -29,12 +59,15 @@ export function buildConversionRequest(
   if (!profile) {
     return null;
   }
+  const coordinationOverrides = buildCoordinationOverrides(files);
   return {
     cadPaths: files.map((file) => file.path),
     profilePath: profile.path,
     templatePath: profile.templatePath,
     outputPath,
     arabicCadNormalization,
+    ...(coordinationOverrides ? { coordinationOverrides } : {}),
+    ...(requireCoordinateAlignment ? { requireCoordinateAlignment } : {}),
   };
 }
 
@@ -48,6 +81,8 @@ export function getConversionInputKey(request: ConversionStartRequest | null): s
     templatePath: request.templatePath,
     outputPath: request.outputPath,
     arabicCadNormalization: request.arabicCadNormalization ?? true,
+    ...(request.coordinationOverrides ? { coordinationOverrides: request.coordinationOverrides } : {}),
+    ...(request.requireCoordinateAlignment ? { requireCoordinateAlignment: true } : {}),
   });
 }
 
@@ -207,6 +242,87 @@ export async function cancelConversionJob(id: string): Promise<boolean> {
   } catch (error) {
     if (isMissingIpcMockOrHandler(error)) {
       return true;
+    }
+    throw error;
+  }
+}
+
+function buildBrowserCoordinationFallback(
+  request: InspectCadCoordinationRequest,
+): CadCoordinationDecision {
+  const overrideMap = new Map(
+    (request.overrides ?? []).map((o) => [o.path.toLowerCase(), o]),
+  );
+  const files = request.cadPaths.map((path, index) => {
+    const fileName = path.split(/[\\/]/).pop() ?? path;
+    const ov = overrideMap.get(path.toLowerCase());
+    const role = ov?.role ?? (/xref/i.test(fileName) ? 'Xref' : index === 0 ? 'PrimaryPlan' : 'FloorPlan');
+    const scale = ov?.explicitMillimetersPerUnit ?? 1;
+    return {
+      fileId: `f${index}`,
+      fileName,
+      path,
+      role,
+      detectedInsUnits: 4,
+      detectedUnitLabel: ov?.explicitMillimetersPerUnit ? 'override' : 'mm',
+      unitStatus: ov?.knownDistanceCheck?.passed
+        ? ('KnownDistanceVerified' as const)
+        : ov?.explicitMillimetersPerUnit
+          ? ('ExplicitOverride' as const)
+          : ('Verified' as const),
+      suggestedMillimetersPerUnit: null,
+      effectiveMillimetersPerUnit: scale,
+      unitEvidence: ov?.explicitMillimetersPerUnit ? `explicit scale (${scale} mm/unit)` : '$INSUNITS (mm)',
+      sampleWidthsInDrawingUnits: [],
+      extentMinDrawingUnits: null,
+      extentMaxDrawingUnits: null,
+      alignmentStatus: 'Resolved' as const,
+      alignmentMethod: ov?.translationXMm || ov?.translationYMm || ov?.rotationDeg ? 'ExplicitTransform' : 'Identity',
+      transform: {
+        millimetersPerUnit: scale,
+        sourceOriginMm: { x: 0, y: 0, z: 0 },
+        targetOffsetMm: { x: ov?.translationXMm ?? 0, y: ov?.translationYMm ?? 0, z: ov?.elevationMm ?? 0 },
+        rotationDeg: ov?.rotationDeg ?? 0,
+        isRebased: false,
+        sourceInsUnits: 4,
+        unitEvidence: '$INSUNITS (mm)',
+      },
+      knownDistanceCheck: ov?.knownDistanceCheck ?? null,
+      xrefCount: 0,
+      resolvedXrefCount: 0,
+      blockingReasons: [],
+      levelName: ov?.levelName ?? null,
+      elevationMm: ov?.elevationMm ?? 0,
+    };
+  });
+  return {
+    canBuild: true,
+    requiresCoordinateAlignment: Boolean(request.requireCoordinateAlignment) || files.length > 1,
+    sharedOriginMm: { x: 0, y: 0, z: 0 },
+    trueNorthAngleDeg: -(overrideMap.get(request.cadPaths[0]?.toLowerCase() ?? '')?.rotationDeg ?? 0),
+    alignmentStatus: 'Resolved',
+    blockingReasons: [],
+    files,
+    xrefDiagnostics: [],
+  };
+}
+
+export async function inspectCadCoordination(
+  request: InspectCadCoordinationRequest,
+): Promise<CadCoordinationDecision> {
+  try {
+    const result = await photinoBridge.invoke<CadCoordinationDecision>(
+      'coordination.inspect',
+      request,
+      60_000,
+    );
+    if (!result || typeof result !== 'object' || !('canBuild' in result)) {
+      return buildBrowserCoordinationFallback(request);
+    }
+    return result;
+  } catch (error) {
+    if (isMissingIpcMockOrHandler(error)) {
+      return buildBrowserCoordinationFallback(request);
     }
     throw error;
   }

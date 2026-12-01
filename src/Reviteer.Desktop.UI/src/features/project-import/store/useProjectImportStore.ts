@@ -4,7 +4,9 @@ import { clearConversionPreview } from '@/features/project-import/api/previewSes
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
+import type { CadCoordinationDecision, CadFileRole } from '@/shared/contracts/generated';
 import type {
+  CadFileCoordinationPatch,
   CadFileKind,
   ConversionJobSnapshot,
   ConversionOutcomeKind,
@@ -103,15 +105,24 @@ export function parseCadKind(fileName: string): CadFileKind | null {
   return null;
 }
 
+export function inferDefaultCadRole(fileName: string, isFirst = false): CadFileRole {
+  const lower = fileName.toLowerCase();
+  if (/xref/.test(lower)) return 'Xref';
+  if (/survey|site/.test(lower)) return 'SiteSurvey';
+  if (/elev/.test(lower)) return 'Elevation';
+  if (/sect/.test(lower)) return 'Section';
+  return isFirst ? 'PrimaryPlan' : 'FloorPlan';
+}
+
 export function createQueuedCadFile(
   file: Pick<QueuedCadFile, 'name' | 'path' | 'sizeBytes'> &
-    Partial<Pick<QueuedCadFile, 'detail' | 'suggestedOutputPath' | 'autoRenamedFrom'>>,
+    Partial<Pick<QueuedCadFile, 'detail' | 'suggestedOutputPath' | 'autoRenamedFrom' | 'cadRole'>>,
 ): QueuedCadFile | null {
   const kind = parseCadKind(file.name);
   if (!kind) {
     return null;
   }
-  const isXref = /xref/i.test(file.name);
+  const isXref = file.cadRole ? file.cadRole === 'Xref' : /xref/i.test(file.name);
   return {
     id: `${file.path.toLowerCase()}::${file.sizeBytes}`,
     name: file.name,
@@ -119,6 +130,7 @@ export function createQueuedCadFile(
     sizeBytes: file.sizeBytes,
     kind,
     role: isXref ? 'xref' : 'primary',
+    cadRole: file.cadRole ?? (isXref ? 'Xref' : undefined),
     detail: file.detail,
     status: isXref ? 'xref' : 'ready',
     suggestedOutputPath: file.suggestedOutputPath,
@@ -131,6 +143,9 @@ export interface ProjectImportState {
   isCollapsed: boolean;
   isRulesSheetOpen: boolean;
   files: QueuedCadFile[];
+  coordinationDecision: CadCoordinationDecision | null;
+  requireCoordinateAlignment: boolean;
+  editingCoordinationFileId: string | null;
   selectedProfileId: string;
   outputPath: string;
   autoRenamedFrom: string | null;
@@ -158,6 +173,11 @@ export interface ProjectImportState {
   setRulesSheetOpen: (open: boolean) => void;
   addFiles: (incoming: readonly QueuedCadFile[]) => void;
   removeFile: (id: string) => void;
+  setFileRole: (id: string, cadRole: CadFileRole) => void;
+  setFileCoordination: (id: string, patch: Partial<CadFileCoordinationPatch>) => void;
+  setCoordinationDecision: (decision: CadCoordinationDecision | null) => void;
+  setRequireCoordinateAlignment: (require: boolean) => void;
+  setEditingCoordinationFileId: (id: string | null) => void;
   setOutputPath: (outputPath: string, autoRenamedFrom?: string | null) => void;
   selectProfile: (profileId: string) => void;
   startValidation: (inputKey?: string | null) => void;
@@ -228,6 +248,9 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   isCollapsed: false,
   isRulesSheetOpen: false,
   files: [],
+  coordinationDecision: null,
+  requireCoordinateAlignment: false,
+  editingCoordinationFileId: null,
   selectedProfileId: DEFAULT_FIRM_PROFILES[0]?.id ?? '',
   outputPath: 'output/Reviteer_Model.rvt',
   autoRenamedFrom: null,
@@ -283,6 +306,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       }
       return {
         files,
+        coordinationDecision: null,
         outputPath,
         autoRenamedFrom,
         importRevision: state.importRevision + 1,
@@ -306,12 +330,84 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       void clearConversionPreview([previousOutputPath, outputPath]);
       return {
         files,
+        coordinationDecision: null,
+        editingCoordinationFileId: state.editingCoordinationFileId === id ? null : state.editingCoordinationFileId,
         outputPath,
         autoRenamedFrom: null,
         importRevision: state.importRevision + 1,
         ...idleInputReset(state.validationRevision),
       };
     }),
+
+  setFileRole: (id, cadRole) =>
+    set((state) => {
+      if (state.jobStatus === 'running' || state.isStartingJob) {
+        return state;
+      }
+      const files = state.files.map((file) =>
+        file.id === id
+          ? {
+              ...file,
+              cadRole,
+              role: cadRole === 'Xref' ? ('xref' as const) : ('primary' as const),
+              status: cadRole === 'Xref' ? ('xref' as const) : ('ready' as const),
+              coordinationOverride: {
+                ...file.coordinationOverride,
+                role: cadRole,
+              },
+            }
+          : file,
+      );
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      return {
+        files,
+        coordinationDecision: null,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
+    }),
+
+  setFileCoordination: (id, patch) =>
+    set((state) => {
+      if (state.jobStatus === 'running' || state.isStartingJob) {
+        return state;
+      }
+      const files = state.files.map((file) => {
+        if (file.id !== id) return file;
+        const nextRole = patch.role ?? file.cadRole;
+        return {
+          ...file,
+          cadRole: nextRole,
+          role: nextRole === 'Xref' ? ('xref' as const) : ('primary' as const),
+          status: nextRole === 'Xref' ? ('xref' as const) : ('ready' as const),
+          coordinationOverride: {
+            ...file.coordinationOverride,
+            ...patch,
+          },
+        };
+      });
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      return {
+        files,
+        coordinationDecision: null,
+        importRevision: state.importRevision + 1,
+        ...idleInputReset(state.validationRevision),
+      };
+    }),
+
+  setCoordinationDecision: (coordinationDecision) => set({ coordinationDecision }),
+
+  setRequireCoordinateAlignment: (requireCoordinateAlignment) =>
+    set((state) => ({
+      requireCoordinateAlignment,
+      coordinationDecision: null,
+      importRevision: state.importRevision + 1,
+      ...idleInputReset(state.validationRevision),
+    })),
+
+  setEditingCoordinationFileId: (editingCoordinationFileId) => set({ editingCoordinationFileId }),
 
   setOutputPath: (outputPath, autoRenamedFrom = null) =>
     set((state) => {
@@ -413,6 +509,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         })),
         warnings: dedupeStrings(outcome.warnings),
         error: outcome.errors[0] ?? null,
+        coordinationDecision: outcome.coordination ?? state.coordinationDecision,
         validatedInputKey: outcome.valid ? (inputKey ?? state.activeInputKey) : null,
         hostPreviewRevision: outcome.valid ? (outcome.revision ?? state.hostPreviewRevision) : null,
         elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,

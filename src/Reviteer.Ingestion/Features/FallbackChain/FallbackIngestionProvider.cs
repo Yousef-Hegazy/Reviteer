@@ -23,7 +23,32 @@ public sealed partial class FallbackIngestionProvider(ICadIngestionProvider prim
                 {
                     var converted = await primary.ImportAsync(dxf, unitlessMillimetersPerUnit, normalizeArabic, token).ConfigureAwait(false);
                     LogConverter(logger, converter.Kind, path);
-                    return converted with { SourceFileName = Path.GetFileName(path) };
+                    return converted with { SourceFileName = Path.GetFileName(path), SourceFilePath = Path.GetFullPath(path) };
+                }
+                catch (Exception parseError) when (parseError is InvalidDataException or EndOfStreamException or NotSupportedException)
+                {
+                    return null;
+                }
+            }, cancellationToken).ConfigureAwait(false);
+            return graph ?? throw new InvalidDataException("DWG import failed and no local converter succeeded. Install AutoCAD or ODA File Converter, or re-export the drawing as DXF and import it again.", error);
+        }
+    }
+
+    public async Task<RawCadGraph> ImportRawAsync(string path, bool normalizeArabic = true, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await primary.ImportRawAsync(path, normalizeArabic, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsDwgParseFailure(path, error))
+        {
+            var graph = await chain.TryConvertAsync<RawCadGraph>(path, async (dxf, converter, token) =>
+            {
+                try
+                {
+                    var converted = await primary.ImportRawAsync(dxf, normalizeArabic, token).ConfigureAwait(false);
+                    LogConverter(logger, converter.Kind, path);
+                    return converted with { SourceFileName = Path.GetFileName(path), SourceFilePath = Path.GetFullPath(path) };
                 }
                 catch (Exception parseError) when (parseError is InvalidDataException or EndOfStreamException or NotSupportedException)
                 {

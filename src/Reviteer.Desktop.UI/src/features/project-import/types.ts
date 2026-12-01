@@ -1,9 +1,19 @@
 import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
-import type { BuildRevitModelResponse, FirmProfile } from '@/shared/contracts/generated';
+import type {
+  BuildRevitModelResponse,
+  CadCoordinationDecision,
+  CadFileCoordinationOverride,
+  CadFileRole,
+  FirmProfile,
+} from '@/shared/contracts/generated';
 
 export type SidebarTab = 'import' | 'layers' | 'audit';
 export type CadFileKind = 'dwg' | 'dxf';
 export type CadFileStatus = 'ready' | 'xref' | 'error';
+
+export type CadFileCoordinationPatch = Omit<CadFileCoordinationOverride, 'path' | 'confirmContradictoryUnits'> & {
+  readonly confirmContradictoryUnits?: boolean;
+};
 
 export interface QueuedCadFile {
   readonly id: string;
@@ -12,6 +22,8 @@ export interface QueuedCadFile {
   readonly sizeBytes: number;
   readonly kind: CadFileKind;
   readonly role: 'primary' | 'xref';
+  readonly cadRole?: CadFileRole;
+  readonly coordinationOverride?: CadFileCoordinationPatch;
   readonly detail?: string;
   readonly status: CadFileStatus;
   readonly suggestedOutputPath?: string | null;
@@ -44,6 +56,8 @@ export interface ConversionStartRequest {
   readonly outputPath: string;
   readonly overwriteExisting?: boolean;
   readonly arabicCadNormalization?: boolean;
+  readonly coordinationOverrides?: readonly CadFileCoordinationOverride[];
+  readonly requireCoordinateAlignment?: boolean;
 }
 
 export interface ConversionProgressEvent {
@@ -80,4 +94,5 @@ export interface ValidationOutcome {
   readonly warnings: readonly string[];
   readonly errors: readonly string[];
   readonly revision?: number;
+  readonly coordination?: CadCoordinationDecision | null;
 }

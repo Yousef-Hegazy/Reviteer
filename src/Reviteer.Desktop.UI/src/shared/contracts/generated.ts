@@ -37,12 +37,16 @@ export interface BuildingLevel {
   readonly elevationMm: number;
 }
 
+export type CadAlignmentStatus = 'Resolved' | 'Rebased' | 'Unresolved' | 'Blocked';
+
 export interface CadBlock {
   readonly name: string;
   readonly entities: ReadonlyArray<CadEntity>;
   readonly attributes: ReadonlyArray<CadBlockTag>;
   readonly xrefPath?: string | null;
   readonly basePoint?: Point3 | null;
+  readonly sourceFileId?: string | null;
+  readonly originalBlockName?: string | null;
 }
 
 export interface CadBlockTag {
@@ -61,6 +65,19 @@ export interface CadBlockTag {
   readonly bigFontName?: string | null;
   readonly textDiagnosticCode?: string | null;
   readonly textDiagnosticDetail?: string | null;
+  readonly sourceFileId?: string | null;
+  readonly originalSourceId?: string | null;
+}
+
+export interface CadCoordinationDecision {
+  readonly canBuild: boolean;
+  readonly requiresCoordinateAlignment: boolean;
+  readonly sharedOriginMm: Point3;
+  readonly trueNorthAngleDeg: number;
+  readonly alignmentStatus: CadAlignmentStatus;
+  readonly blockingReasons: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<CadFileCoordinationSummary>;
+  readonly xrefDiagnostics: ReadonlyArray<CadXrefDiagnostic>;
 }
 
 export interface CadEntity {
@@ -89,7 +106,49 @@ export interface CadEntity {
   readonly bigFontName?: string | null;
   readonly textDiagnosticCode?: string | null;
   readonly textDiagnosticDetail?: string | null;
+  readonly sourceFileId?: string | null;
+  readonly originalSourceId?: string | null;
 }
+
+export interface CadFileCoordinationOverride {
+  readonly path: string;
+  readonly role?: CadFileRole | null;
+  readonly levelName?: string | null;
+  readonly elevationMm?: number | null;
+  readonly explicitMillimetersPerUnit?: number | null;
+  readonly translationXMm?: number | null;
+  readonly translationYMm?: number | null;
+  readonly rotationDeg?: number | null;
+  readonly knownDistanceCheck?: KnownDistanceCheck | null;
+  readonly confirmContradictoryUnits: boolean;
+}
+
+export interface CadFileCoordinationSummary {
+  readonly fileId: string;
+  readonly fileName: string;
+  readonly path: string;
+  readonly role: CadFileRole;
+  readonly detectedInsUnits: number;
+  readonly detectedUnitLabel: string;
+  readonly unitStatus: CadUnitResolutionStatus;
+  readonly suggestedMillimetersPerUnit?: number | null;
+  readonly effectiveMillimetersPerUnit: number;
+  readonly unitEvidence: string;
+  readonly sampleWidthsInDrawingUnits: ReadonlyArray<number>;
+  readonly extentMinDrawingUnits?: Point3 | null;
+  readonly extentMaxDrawingUnits?: Point3 | null;
+  readonly alignmentStatus: CadAlignmentStatus;
+  readonly alignmentMethod: string;
+  readonly transform: CadTransformSpec;
+  readonly knownDistanceCheck?: KnownDistanceCheck | null;
+  readonly xrefCount: number;
+  readonly resolvedXrefCount: number;
+  readonly blockingReasons: ReadonlyArray<string>;
+  readonly levelName?: string | null;
+  readonly elevationMm: number;
+}
+
+export type CadFileRole = 'PrimaryPlan' | 'FloorPlan' | 'Xref' | 'SiteSurvey' | 'Elevation' | 'Section' | 'Detail';
 
 export interface CadLayer {
   readonly name: string;
@@ -98,6 +157,30 @@ export interface CadLayer {
 }
 
 export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
+
+export interface CadTransformSpec {
+  readonly millimetersPerUnit: number;
+  readonly sourceOriginMm: Point3;
+  readonly targetOffsetMm: Point3;
+  readonly rotationDeg: number;
+  readonly isRebased: boolean;
+  readonly sourceInsUnits: number;
+  readonly unitEvidence: string;
+}
+
+export type CadUnitResolutionStatus = 'Verified' | 'UnitlessNeedsScale' | 'ContradictoryUnits' | 'ExplicitOverride' | 'KnownDistanceVerified';
+
+export interface CadXrefDiagnostic {
+  readonly code: string;
+  readonly severity: string;
+  readonly hostFile: string;
+  readonly rawXrefPath: string;
+  readonly resolvedPath?: string | null;
+  readonly blockName?: string | null;
+  readonly insertId?: string | null;
+  readonly chain?: ReadonlyArray<string> | null;
+  readonly message: string;
+}
 
 export interface CancelConversionPreviewRequest {
   readonly revision?: number | null;
@@ -178,6 +261,22 @@ export interface ComplianceAdvisoryRules {
 }
 
 export type ComplianceAdvisorySeverity = 'Info' | 'Advisory' | 'Warning';
+
+export interface ControlPointVerificationResult {
+  readonly name: string;
+  readonly expectedSurveyMm: Point3;
+  readonly actualSurveyMm: Point3;
+  readonly errorMm: number;
+  readonly toleranceMm: number;
+  readonly passed: boolean;
+}
+
+export interface CoordinateControlPoint {
+  readonly name: string;
+  readonly surveyMm: Point3;
+  readonly localMm: Point3;
+  readonly toleranceMm: number;
+}
 
 export interface DocumentGenerationOptions {
   readonly generateFloorPlans: boolean;
@@ -305,6 +404,13 @@ export interface GridLine {
 
 export type HeightSourceTier = 'Extracted' | 'ProfileDefault' | 'LevelBinding';
 
+export interface InspectCadCoordinationRequest {
+  readonly cadPaths: ReadonlyArray<string>;
+  readonly overrides?: ReadonlyArray<CadFileCoordinationOverride> | null;
+  readonly arabicCadNormalization: boolean;
+  readonly requireCoordinateAlignment: boolean;
+}
+
 export interface IpcRequestEnvelope {
   readonly id: string;
   readonly method: string;
@@ -318,10 +424,20 @@ export interface IpcResponseEnvelope {
   readonly error?: string | null;
 }
 
+export interface KnownDistanceCheck {
+  readonly measuredDrawingUnits: number;
+  readonly knownDistanceMm: number;
+  readonly impliedMillimetersPerUnit: number;
+  readonly relativeErrorPercent: number;
+  readonly passed: boolean;
+  readonly applyDerivedScale: boolean;
+}
+
 export type NajdiStyleTier = 'Traditional' | 'Transitional' | 'Contemporary';
 
 export interface OpenRevitDocumentRequest {
   readonly path: string;
+  readonly controlPoints?: ReadonlyArray<CoordinateControlPoint> | null;
 }
 
 export interface OpenRevitDocumentResponse {
@@ -333,6 +449,11 @@ export interface OpenRevitDocumentResponse {
   readonly visibleElementCount?: number | null;
   readonly visibleBoundsMm?: DocumentViewBoundsMm | null;
   readonly textNoteCount?: number | null;
+  readonly sharedOriginMm?: Point3 | null;
+  readonly trueNorthAngleDeg?: number | null;
+  readonly projectBasePointMm?: Point3 | null;
+  readonly surveyPointMm?: Point3 | null;
+  readonly controlPointResults?: ReadonlyArray<ControlPointVerificationResult> | null;
 }
 
 export interface OpeningElement {
@@ -386,6 +507,10 @@ export interface ProjectInfo {
   readonly name: string;
   readonly trueNorthAngleDeg: number;
   readonly titleblockMetadata?: TitleblockMetadata | null;
+  readonly sharedOriginMm?: Point3 | null;
+  readonly projectBasePointMm?: Point3 | null;
+  readonly referenceTransform?: CadTransformSpec | null;
+  readonly controlPoints?: ReadonlyArray<CoordinateControlPoint> | null;
 }
 
 export interface RampElement {
@@ -398,6 +523,10 @@ export interface RampElement {
 
 export interface RawCadGraph {
   readonly sourceFileName: string;
+  readonly sourceFilePath?: string | null;
+  readonly sourceInsUnits?: number | null;
+  readonly fileNamespace?: string | null;
+  readonly transform?: CadTransformSpec | null;
   readonly units: string;
   readonly origin: Point3;
   readonly layers: ReadonlyArray<CadLayer>;

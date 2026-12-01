@@ -11,6 +11,7 @@
     <Compile Include="ViewportPreviewReliability.test" />
     <Compile Include="DesktopSettingsAndBrowse.test" />
     <Compile Include="TextDispositions.test" />
+    <Compile Include="CadCoordinationTests.test" />
     <ProjectReference Include="../../Reviteer.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

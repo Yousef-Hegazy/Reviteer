@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.RevitBridge.Features.ExecutionHost;
+using Reviteer.RevitBridge.Features.ModelBuilder;
 #if REVIT_API_AVAILABLE
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -55,6 +56,11 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 .OfClass(typeof(TextNote))
                 .WhereElementIsNotElementType()
                 .GetElementCount();
+            var (sharedOriginMm, trueNorthAngleDeg, projectBasePointMm, surveyPointMm) =
+                RevitSharedCoordinatesHelper.ReadDocumentCoordinates(doc);
+            var controlPointResults = payload.ControlPoints is { Count: > 0 }
+                ? RevitSharedCoordinatesHelper.VerifyControlPoints(doc, payload.ControlPoints)
+                : null;
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
@@ -62,7 +68,12 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 VisibleWallCount: visibleWalls,
                 VisibleElementCount: visibleElements,
                 VisibleBoundsMm: visibleBounds,
-                TextNoteCount: textNoteCount);
+                TextNoteCount: textNoteCount,
+                SharedOriginMm: sharedOriginMm,
+                TrueNorthAngleDeg: trueNorthAngleDeg,
+                ProjectBasePointMm: projectBasePointMm,
+                SurveyPointMm: surveyPointMm,
+                ControlPointResults: controlPointResults);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else

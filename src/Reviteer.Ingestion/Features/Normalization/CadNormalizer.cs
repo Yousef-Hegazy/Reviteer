@@ -11,6 +11,47 @@ public static class CadNormalizer
     private const double RebaseThresholdMm = 1_000_000;
     private static readonly double[] MetricScales = [1, 10, 1000];
 
+    public static RawCadGraph NormalizeTextOnly(RawCadGraph source, bool visualArabic = false, bool normalizeArabic = true)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var zero = new Point3(0, 0, 0);
+        return source with
+        {
+            Entities = source.Entities.Select(e => ConvertEntity(e, 1.0, zero, visualArabic, normalizeArabic)).ToArray(),
+            Blocks = source.Blocks.Select(b => b with
+            {
+                Entities = b.Entities.Select(e => ConvertEntity(e, 1.0, zero, visualArabic, normalizeArabic)).ToArray(),
+                Attributes = b.Attributes.Select(a => NormalizeTag(a, 1.0, zero, visualArabic, normalizeArabic)).ToArray(),
+            }).ToArray(),
+        };
+    }
+
+    public static RawCadGraph ApplyTransform(RawCadGraph source, CadTransformSpec transform, bool visualArabic = false, bool normalizeArabic = true)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(transform);
+        var zero = new Point3(0, 0, 0);
+        var scale = transform.MillimetersPerUnit;
+        var scaledEntities = source.Entities.Select(e => ConvertEntity(e, scale, zero, visualArabic, normalizeArabic))
+            .Select(e => CadCoordinateTransform.TransformEntityFromMm(e, transform))
+            .ToArray();
+        var blocks = source.Blocks.Select(b => b with
+        {
+            BasePoint = b.BasePoint is null ? null : ConvertPoint(b.BasePoint, scale, zero),
+            Entities = b.Entities.Select(e => ConvertEntity(e, scale, zero, visualArabic, normalizeArabic)).ToArray(),
+            Attributes = b.Attributes.Select(a => NormalizeTag(a, scale, zero, visualArabic, normalizeArabic)).ToArray(),
+        }).ToArray();
+
+        return source with
+        {
+            Units = "mm",
+            Origin = transform.SourceOriginMm,
+            Transform = transform,
+            Entities = scaledEntities,
+            Blocks = blocks,
+        };
+    }
+
     /// <param name="insUnits">DXF $INSUNITS code; use 4 for graphs already converted to millimeters.</param>
     /// <param name="referenceWidths">Known door or wall widths in drawing units, if available.</param>
     public static NormalizedCad Normalize(RawCadGraph source, int insUnits, IReadOnlyList<double>? referenceWidths = null,

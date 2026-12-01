@@ -68,6 +68,10 @@ public sealed class ConversionJobs(IServiceProvider services)
         {
             job.Error = "OUTPUT_FILE_EXISTS";
         }
+        catch (CoordinationBlockedException ex)
+        {
+            job.Error = ex.Message;
+        }
         catch (InvalidOperationException ex) when (ex.Message == "NO_MAPPED_ELEMENTS")
         {
             job.Error = "NO_MAPPED_ELEMENTS";
@@ -283,6 +287,7 @@ public static class ConversionPipelineRegistration
     {
         services.AddSingleton(_ => new TrustedPathGuard(roots));
         services.AddFallbackChain().AddProfileLoader().AddDeterministicMapping().AddSingleFloorModel().AddWallCenterlines().AddOpeningsAndJoins();
+        services.AddSingleton<CadCoordinationService>();
         services.AddSingleton<IConversionStages, ConversionStages>();
         services.AddSingleton<OverrideStore>();
         services.AddSingleton<ConversionPipelineFacade>();
@@ -300,6 +305,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<IIpcRequestHandler, ResolveOutputPathHandler>();
         services.AddSingleton<IIpcRequestHandler, ListProfilesHandler>();
         services.AddSingleton<IIpcRequestHandler, OpenInRevitHandler>();
+        services.AddSingleton<IIpcRequestHandler, InspectCoordinationHandler>();
         services.AddSingleton<PreviewSession>();
         services.AddSingleton<IIpcRequestHandler, ValidateConversionHandler>();
         services.AddSingleton<IIpcRequestHandler, ClearPreviewHandler>();

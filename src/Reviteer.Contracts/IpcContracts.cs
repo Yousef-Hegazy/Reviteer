@@ -40,7 +40,9 @@ public sealed record BuildRevitModelRequest(SemanticBuildingModel Model, string?
 public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int TotalPasses, string Status);
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, int PlannedCount = 0, int SkippedCount = 0);
 public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPath, IReadOnlyList<RevitBuildPassSummary> Passes, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, long ElapsedMs, BuildOutcome Outcome = BuildOutcome.Failed);
-public sealed record OpenRevitDocumentRequest(string Path);
+public sealed record OpenRevitDocumentRequest(
+    string Path,
+    IReadOnlyList<CoordinateControlPoint>? ControlPoints = null);
 public sealed record DocumentViewBoundsMm(double MinX, double MinY, double MaxX, double MaxY);
 public sealed record OpenRevitDocumentResponse(
     bool Opened,
@@ -50,7 +52,12 @@ public sealed record OpenRevitDocumentResponse(
     int? VisibleWallCount = null,
     int? VisibleElementCount = null,
     DocumentViewBoundsMm? VisibleBoundsMm = null,
-    int? TextNoteCount = null);
+    int? TextNoteCount = null,
+    Point3? SharedOriginMm = null,
+    double? TrueNorthAngleDeg = null,
+    Point3? ProjectBasePointMm = null,
+    Point3? SurveyPointMm = null,
+    IReadOnlyList<ControlPointVerificationResult>? ControlPointResults = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
@@ -97,6 +104,18 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(GetConversionPreviewChunkRequest))]
 [JsonSerializable(typeof(CancelConversionPreviewRequest))]
 [JsonSerializable(typeof(ViewportPreviewChunkResponse))]
+[JsonSerializable(typeof(CadFileRole))]
+[JsonSerializable(typeof(CadUnitResolutionStatus))]
+[JsonSerializable(typeof(CadAlignmentStatus))]
+[JsonSerializable(typeof(CadTransformSpec))]
+[JsonSerializable(typeof(KnownDistanceCheck))]
+[JsonSerializable(typeof(CadFileCoordinationOverride))]
+[JsonSerializable(typeof(CadXrefDiagnostic))]
+[JsonSerializable(typeof(CadFileCoordinationSummary))]
+[JsonSerializable(typeof(CadCoordinationDecision))]
+[JsonSerializable(typeof(InspectCadCoordinationRequest))]
+[JsonSerializable(typeof(CoordinateControlPoint))]
+[JsonSerializable(typeof(ControlPointVerificationResult))]
 public partial class ReviteerJsonContext : JsonSerializerContext
 {
 }

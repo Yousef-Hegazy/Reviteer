@@ -1,6 +1,7 @@
 import { AlertCircle, CheckSquare, Loader2, PanelLeftClose, PanelLeftOpen, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  useCadCoordinationQuery,
   useConversionPollQuery,
   useCurrentConversionRequest,
   useImportCacheCleanupEffect,
@@ -8,7 +9,9 @@ import {
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
 import { BuildProgressSection } from '@/features/project-import/components/BuildProgressSection';
+import { CadFileCoordinationSheet } from '@/features/project-import/components/CadFileCoordinationSheet';
 import { CadIntakeSection } from '@/features/project-import/components/CadIntakeSection';
+import { CoordinationDecisionCard } from '@/features/project-import/components/CoordinationDecisionCard';
 import { FirmProfileSection } from '@/features/project-import/components/FirmProfileSection';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
@@ -39,6 +42,8 @@ export function ProjectImportSidebar() {
   const toggleCollapsed = useProjectImportStore((s) => s.toggleCollapsed);
 
   const { request, selectedProfile } = useCurrentConversionRequest();
+  const coordinationQuery = useCadCoordinationQuery();
+  const coordinationDecision = useProjectImportStore((s) => s.coordinationDecision);
   const validateMutation = useValidateConversionMutation();
   const startMutation = useStartConversionMutation();
   const { hasValidatedCurrentInputs, needsValidation } = usePreflightValidationState();
@@ -54,10 +59,11 @@ export function ProjectImportSidebar() {
   const pendingScopeChanges = usePreflightStore((s) => s.pendingScopeChanges);
   const scopeSyncError = usePreflightStore((s) => s.scopeSyncError);
   const isScopeBlocked = pendingScopeChanges > 0 || Boolean(scopeSyncError);
+  const isCoordinationBlocked = Boolean(coordinationDecision && !coordinationDecision.canBuild);
   const canExecute = files.length > 0 && Boolean(selectedProfile) && !isBusy;
 
   const handleConvert = () => {
-    if (!request || isBusy || startMutation.isPending) {
+    if (!request || isBusy || startMutation.isPending || isCoordinationBlocked) {
       return;
     }
     if (isScopeBlocked) {
@@ -160,12 +166,13 @@ export function ProjectImportSidebar() {
             <div className="min-w-0 space-y-3 p-3">
               <CadIntakeSection />
               <FirmProfileSection />
+              <CoordinationDecisionCard isFetching={coordinationQuery.isFetching} />
 
               <div className="flex min-w-0 items-center gap-2">
                 <Button
                   type="button"
                   className="min-w-0 flex-1 text-xs"
-                  disabled={!canExecute || startMutation.isPending || isScopeBlocked}
+                  disabled={!canExecute || startMutation.isPending || isScopeBlocked || isCoordinationBlocked}
                   onClick={handleConvert}
                 >
                   <Zap className="size-3.5" aria-hidden="true" />
@@ -234,6 +241,7 @@ export function ProjectImportSidebar() {
       </Tabs>
 
       <ProfileRulesSheet />
+      <CadFileCoordinationSheet />
     </aside>
   );
 }

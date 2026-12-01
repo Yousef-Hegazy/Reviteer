@@ -13,10 +13,37 @@ namespace Reviteer.Desktop.Features.ConversionPipeline;
 
 public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfileLoader profiles,
     IDeterministicRuleMapper mapper, WallCenterlineSolver wallSolver, OpeningsAndJoinsSolver joins,
-    SingleFloorModelBuilder modelBuilder, IRevitIpcClient bridge) : IConversionStages
+    SingleFloorModelBuilder modelBuilder, IRevitIpcClient bridge, CadCoordinationService? coordination = null) : IConversionStages
 {
     public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
         IngestAsync(paths, arabicCadNormalization: true, token);
+
+    public async Task<(IReadOnlyList<RawCadGraph> Graphs, CadCoordinationDecision Decision)> IngestCoordinatedAsync(
+        ConversionRequest request,
+        CancellationToken token)
+    {
+        if (coordination is not null)
+        {
+            var result = await coordination.IngestCoordinatedAsync(
+                request.CadPaths,
+                request.CoordinationOverrides,
+                request.ArabicCadNormalization,
+                request.RequireCoordinateAlignment,
+                token).ConfigureAwait(false);
+            return (result.Graphs, result.Decision);
+        }
+
+        var graphs = await IngestAsync(request.CadPaths, request.ArabicCadNormalization, token).ConfigureAwait(false);
+        return (graphs, new CadCoordinationDecision(
+            CanBuild: true,
+            RequiresCoordinateAlignment: false,
+            SharedOriginMm: new Point3(0, 0, 0),
+            TrueNorthAngleDeg: 0,
+            AlignmentStatus: CadAlignmentStatus.Resolved,
+            BlockingReasons: [],
+            Files: [],
+            XrefDiagnostics: []));
+    }
 
     public async Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, bool arabicCadNormalization, CancellationToken token)
     {
@@ -24,17 +51,44 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         foreach (var path in paths) graphs.Add(await ingestion.ImportAsync(path, unitlessMillimetersPerUnit: null, normalizeArabic: arabicCadNormalization, cancellationToken: token).ConfigureAwait(false));
         var duplicateIds = graphs.SelectMany(g => g.Entities).GroupBy(e => e.Id, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        if (duplicateIds.Count == 0) return graphs;
+        var duplicateBlocks = graphs.SelectMany(g => g.Blocks).GroupBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (duplicateIds.Count == 0 && duplicateBlocks.Count == 0) return graphs;
         var used = graphs.SelectMany(g => g.Entities).Where(e => !duplicateIds.Contains(e.Id)).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
-        return graphs.Select((graph, graphIndex) => graph with
+        return graphs.Select((graph, graphIndex) =>
         {
-            Entities = graph.Entities.Select((entity, entityIndex) =>
+            var ns = $"f{graphIndex}";
+            var blockRename = graph.Blocks
+                .Where(b => duplicateBlocks.Contains(b.Name))
+                .ToDictionary(b => b.Name, b => $"{ns}::{b.Name}", StringComparer.OrdinalIgnoreCase);
+            return graph with
             {
-                if (!duplicateIds.Contains(entity.Id)) return entity;
-                var id = $"{graphIndex}:{entityIndex}:{entity.Id}";
-                while (!used.Add(id)) id = "_" + id;
-                return entity with { Id = id };
-            }).ToArray()
+                FileNamespace = graph.FileNamespace ?? ns,
+                Entities = graph.Entities.Select((entity, entityIndex) =>
+                {
+                    var newId = entity.Id;
+                    if (duplicateIds.Contains(entity.Id))
+                    {
+                        newId = $"{graphIndex}:{entityIndex}:{entity.Id}";
+                        while (!used.Add(newId)) newId = "_" + newId;
+                    }
+                    var newBlock = entity.BlockName is not null && blockRename.TryGetValue(entity.BlockName, out var renamed)
+                        ? renamed
+                        : entity.BlockName;
+                    return entity with { Id = newId, BlockName = newBlock, SourceFileId = entity.SourceFileId ?? ns, OriginalSourceId = entity.OriginalSourceId ?? entity.Id };
+                }).ToArray(),
+                Blocks = graph.Blocks.Select(block => blockRename.TryGetValue(block.Name, out var renamedBlock)
+                    ? block with
+                    {
+                        Name = renamedBlock,
+                        OriginalBlockName = block.OriginalBlockName ?? block.Name,
+                        SourceFileId = block.SourceFileId ?? ns,
+                        Entities = block.Entities.Select(be => be.BlockName is not null && blockRename.TryGetValue(be.BlockName, out var nested)
+                            ? be with { BlockName = nested }
+                            : be).ToArray()
+                    }
+                    : block).ToArray()
+            };
         }).ToArray();
     }
 
@@ -101,7 +155,11 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 o.Kind == OpeningKind.Door ? profile.Defaults.InteriorDoorWidthMm : 1200, resolved.HeightMm, sill)
             { HeightSource = resolved.SourceTier, FamilyName = elementOverride?.Family };
         }).ToArray();
-        var combined = new RawCadGraph { Entities = entities.Where(e => Category(e) == "Columns").ToArray(), Blocks = graphs.SelectMany(g => g.Blocks).ToArray() };
+        var combinedBlocks = graphs.SelectMany(g => g.Blocks)
+            .GroupBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToArray();
+        var combined = new RawCadGraph { Entities = entities.Where(e => Category(e) == "Columns").ToArray(), Blocks = combinedBlocks };
         var model = await modelBuilder.BuildAsync(new SingleFloorInput
         {
             Level = level,
@@ -145,7 +203,6 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         model = textResult.Model;
         var warnings = mappings.Where(m => m.IsUnmapped && entities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && !IsExcluded(e) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
             .Concat(joined.UnhostedOpenings.Select(o => $"Unhosted opening: {o.Id}"))
-            .Concat(entities.Where(e => e.XrefPath is not null).Select(e => $"External reference requires separate import: {e.XrefPath}"))
             .Concat(entities.Where(e => e.VertexBulges?.Any(b => b != 0) == true).Select(e => $"Curved polyline skipped: {e.Id}"))
             .Concat(textResult.Warnings)
             .ToArray();

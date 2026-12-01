@@ -51,12 +51,16 @@ public sealed class ValidateConversionHandler(PreviewSession session) : IOrdered
         {
             warnings.Add("No Revit template (.rte) resolved; required family categories may be missing during build.");
         }
+        var coordination = preview.Coordination;
+        var valid = coordination?.CanBuild ?? true;
+        var errors = coordination?.BlockingReasons ?? [];
         return new(request.Id, true, JsonSerializer.Serialize(new
         {
-            valid = true,
+            valid,
             warnings,
-            errors = Array.Empty<string>(),
-            revision = session.CurrentRevision
+            errors,
+            revision = session.CurrentRevision,
+            coordination
         }, Options));
     }
 }

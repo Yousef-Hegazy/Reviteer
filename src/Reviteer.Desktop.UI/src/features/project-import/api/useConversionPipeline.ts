@@ -5,8 +5,10 @@ import {
   browseCadFilesFromHost,
   browseOutputPathFromHost,
   buildConversionRequest,
+  buildCoordinationOverrides,
   cancelConversionJob,
   getConversionInputKey,
+  inspectCadCoordination,
   openOutputInRevit,
   pollConversionJob,
   resolveOutputPathFromHost,
@@ -26,6 +28,7 @@ export function useCurrentConversionRequest() {
   const files = useProjectImportStore((s) => s.files);
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
   const outputPath = useProjectImportStore((s) => s.outputPath);
+  const requireCoordinateAlignment = useProjectImportStore((s) => s.requireCoordinateAlignment);
   const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
   const { data: profiles = [] } = useFirmProfilesQuery();
   const request = buildConversionRequest(
@@ -34,10 +37,42 @@ export function useCurrentConversionRequest() {
     selectedProfileId,
     outputPath,
     arabicCadNormalization,
+    requireCoordinateAlignment,
   );
   const inputKey = getConversionInputKey(request);
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
   return { request, inputKey, selectedProfile, profiles };
+}
+
+export function useCadCoordinationQuery() {
+  const files = useProjectImportStore((s) => s.files);
+  const requireCoordinateAlignment = useProjectImportStore((s) => s.requireCoordinateAlignment);
+  const setCoordinationDecision = useProjectImportStore((s) => s.setCoordinationDecision);
+  const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
+  const overrides = buildCoordinationOverrides(files);
+  const cadPaths = files.map((f) => f.path);
+  const requestPayload = {
+    cadPaths,
+    overrides: overrides ?? null,
+    arabicCadNormalization,
+    requireCoordinateAlignment,
+  };
+
+  const query = useQuery({
+    queryKey: ['project-import', 'coordination', requestPayload],
+    enabled: files.length > 0,
+    queryFn: () => inspectCadCoordination(requestPayload),
+  });
+
+  useEffect(() => {
+    if (files.length === 0) {
+      setCoordinationDecision(null);
+    } else if (query.data) {
+      setCoordinationDecision(query.data);
+    }
+  }, [files.length, query.data, setCoordinationDecision]);
+
+  return query;
 }
 
 export function useBrowseCadMutation() {

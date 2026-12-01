@@ -25,6 +25,10 @@ public sealed record ProjectInfo
     public string Name { get; init; } = string.Empty;
     public double TrueNorthAngleDeg { get; init; }
     public TitleblockMetadata? TitleblockMetadata { get; init; }
+    public Point3? SharedOriginMm { get; init; }
+    public Point3? ProjectBasePointMm { get; init; }
+    public CadTransformSpec? ReferenceTransform { get; init; }
+    public IReadOnlyList<CoordinateControlPoint>? ControlPoints { get; init; }
 }
 public sealed record BuildingLevel(string Id, string Name, double ElevationMm);
 public sealed record GridLine(string Id, string Name, Point2 Start, Point2 End);

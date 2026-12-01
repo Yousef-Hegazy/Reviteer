@@ -4,7 +4,15 @@ using Reviteer.Enrichment.Features.PreflightDiagnostics;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
-public sealed record ConversionRequest(IReadOnlyList<string> CadPaths, string ProfilePath, string? TemplatePath, string OutputPath, bool OverwriteExisting = false, bool ArabicCadNormalization = true);
+public sealed record ConversionRequest(
+    IReadOnlyList<string> CadPaths,
+    string ProfilePath,
+    string? TemplatePath,
+    string OutputPath,
+    bool OverwriteExisting = false,
+    bool ArabicCadNormalization = true,
+    IReadOnlyList<CadFileCoordinationOverride>? CoordinationOverrides = null,
+    bool RequireCoordinateAlignment = false);
 public sealed record ConversionProgress(string Stage, int Percent);
 public sealed record HeightDiagnostic(string ElementId, HeightSourceTier Source, double HeightMm);
 public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyList<string> Warnings)
@@ -31,6 +39,19 @@ public interface IConversionStages
         var textResult = CadTextExtractor.Apply(graphs, model, settings, _ => "Unmapped", token);
         return (textResult.Model, warnings, preflight, textResult.Diagnostics);
     }
+    async Task<(IReadOnlyList<RawCadGraph> Graphs, CadCoordinationDecision Decision)> IngestCoordinatedAsync(ConversionRequest request, CancellationToken token)
+    {
+        var graphs = await IngestAsync(request.CadPaths, request.ArabicCadNormalization, token).ConfigureAwait(false);
+        return (graphs, new CadCoordinationDecision(
+            CanBuild: true,
+            RequiresCoordinateAlignment: false,
+            SharedOriginMm: new Point3(0, 0, 0),
+            TrueNorthAngleDeg: 0,
+            AlignmentStatus: CadAlignmentStatus.Resolved,
+            BlockingReasons: [],
+            Files: [],
+            XrefDiagnostics: []));
+    }
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
         BuildRevitAsync(model, templatePath, output, settings, token);
@@ -41,7 +62,8 @@ public sealed record ConversionPreview(
     SemanticBuildingModel SemanticModel,
     IReadOnlyList<PreflightDiagnostic> Diagnostics,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<CadTextPreviewDiagnostic>? TextDiagnostics = null);
+    IReadOnlyList<CadTextPreviewDiagnostic>? TextDiagnostics = null,
+    CadCoordinationDecision? Coordination = null);
 
 public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversionStages stages, OverrideStore? overrides = null)
 {
@@ -53,12 +75,15 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         var profile = paths.Validate(request.ProfilePath, PipelineFileRole.Profile);
         if (request.TemplatePath is not null) paths.Validate(request.TemplatePath, PipelineFileRole.Template);
         paths.Validate(request.OutputPath, PipelineFileRole.Output);
-        var graphs = await stages.IngestAsync(cad, request.ArabicCadNormalization, cancellationToken).ConfigureAwait(false);
+        var coordinatedRequest = request with { CadPaths = cad };
+        var (graphs, coordination) = await stages.IngestCoordinatedAsync(coordinatedRequest, cancellationToken).ConfigureAwait(false);
         var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
         var (model, warnings, diagnostics, textDiagnostics) = await stages.BuildPreviewModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
+        model = ApplyCoordinationToModel(model, coordination);
+        var combinedWarnings = warnings.Concat(coordination.BlockingReasons).Distinct(StringComparer.Ordinal).ToArray();
         var first = graphs.Count > 0 ? graphs[0] : new RawCadGraph();
         var combined = first with { Layers = graphs.SelectMany(g => g.Layers).ToArray(), Entities = graphs.SelectMany(g => g.Entities).ToArray(), Blocks = graphs.SelectMany(g => g.Blocks).ToArray() };
-        return new ConversionPreview(combined, model, diagnostics, warnings, textDiagnostics);
+        return new ConversionPreview(combined, model, diagnostics, combinedWarnings, textDiagnostics, coordination);
     }, cancellationToken);
 
     public async Task<ConversionResult> ConvertAsync(ConversionRequest request, IProgress<ConversionProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -82,11 +107,15 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 if (!request.OverwriteExisting && File.Exists(output))
                     throw new OutputFileExistsException(output);
                 await channel.Writer.WriteAsync(new("Ingestion", 0), cancellationToken).ConfigureAwait(false);
-                var graphs = await stages.IngestAsync(cad, request.ArabicCadNormalization, cancellationToken).ConfigureAwait(false);
+                var coordinatedRequest = request with { CadPaths = cad };
+                var (graphs, coordination) = await stages.IngestCoordinatedAsync(coordinatedRequest, cancellationToken).ConfigureAwait(false);
+                if (!coordination.CanBuild)
+                    throw new CoordinationBlockedException(coordination);
                 await channel.Writer.WriteAsync(new("Geometry", 25), cancellationToken).ConfigureAwait(false);
                 var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
                 var (model, warnings, preflight) = await stages.BuildModelAsync(graphs, profile, settings, cancellationToken).ConfigureAwait(false);
+                model = ApplyCoordinationToModel(model, coordination);
                 if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0)
                     throw new InvalidOperationException("NO_MAPPED_ELEMENTS");
                 await channel.Writer.WriteAsync(new("Enrichment", 50), cancellationToken).ConfigureAwait(false);
@@ -117,5 +146,22 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
             channel.Writer.TryComplete();
             await reader.ConfigureAwait(false);
         }
+    }
+
+    private static SemanticBuildingModel ApplyCoordinationToModel(SemanticBuildingModel model, CadCoordinationDecision coordination)
+    {
+        if (coordination.Files.Count == 0)
+            return model;
+
+        var primary = coordination.Files.FirstOrDefault(f => f.Role == CadFileRole.PrimaryPlan) ?? coordination.Files[0];
+        return model with
+        {
+            ProjectInfo = model.ProjectInfo with
+            {
+                SharedOriginMm = coordination.SharedOriginMm,
+                TrueNorthAngleDeg = coordination.TrueNorthAngleDeg,
+                ReferenceTransform = primary.Transform
+            }
+        };
     }
 }

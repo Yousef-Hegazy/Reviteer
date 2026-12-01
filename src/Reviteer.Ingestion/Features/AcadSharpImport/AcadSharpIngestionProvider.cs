@@ -19,6 +19,12 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
         return Task.Run(() => Import(path, unitlessMillimetersPerUnit, normalizeArabic, cancellationToken), cancellationToken);
     }
 
+    public Task<RawCadGraph> ImportRawAsync(string path, bool normalizeArabic = true, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        return Task.Run(() => ImportRaw(path, normalizeArabic, cancellationToken), cancellationToken);
+    }
+
     private static RawCadGraph Import(string path, double? overrideScale, bool normalizeArabic, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -26,6 +32,24 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
         var document = reader.Read();
         token.ThrowIfCancellationRequested();
         var scale = UnitScale((int)document.Header.InsUnits, overrideScale);
+        var graph = BuildGraph(document, path, scale, unitsLabel: "mm", token);
+        token.ThrowIfCancellationRequested();
+        return CadNormalizer.Normalize(graph, 4, normalizeArabic: normalizeArabic).Graph;
+    }
+
+    private static RawCadGraph ImportRaw(string path, bool normalizeArabic, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var reader = CadReaderFactory.CreateReader(path);
+        var document = reader.Read();
+        token.ThrowIfCancellationRequested();
+        var graph = BuildGraph(document, path, scale: 1.0, unitsLabel: "raw", token);
+        token.ThrowIfCancellationRequested();
+        return CadNormalizer.NormalizeTextOnly(graph, normalizeArabic: normalizeArabic);
+    }
+
+    private static RawCadGraph BuildGraph(CadDocument document, string path, double scale, string unitsLabel, CancellationToken token)
+    {
         var layers = document.Layers.Select(layer => new CadLayer(layer.Name, layer.Color.Index, layer.IsOn))
             .OrderBy(layer => layer.Name, StringComparer.Ordinal).ToArray();
         var entities = ConvertEntities(document.Entities, scale, token);
@@ -35,9 +59,18 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
                 XrefPath = string.IsNullOrEmpty(b.BlockEntity.XRefPath) ? null : b.BlockEntity.XRefPath,
                 BasePoint = Point(b.BlockEntity.BasePoint.X, b.BlockEntity.BasePoint.Y, b.BlockEntity.BasePoint.Z, scale),
             }).OrderBy(b => b.Name, StringComparer.Ordinal).ToArray();
-        var graph = new RawCadGraph { SourceFileName = Path.GetFileName(path), Layers = layers, Entities = entities, Blocks = blocks };
-        token.ThrowIfCancellationRequested();
-        return CadNormalizer.Normalize(graph, 4, normalizeArabic: normalizeArabic).Graph;
+        var insBase = document.Header.ModelSpaceInsertionBase;
+        return new RawCadGraph
+        {
+            SourceFileName = Path.GetFileName(path),
+            SourceFilePath = Path.GetFullPath(path),
+            SourceInsUnits = (int)document.Header.InsUnits,
+            Units = unitsLabel,
+            Origin = Point(insBase.X, insBase.Y, insBase.Z, scale),
+            Layers = layers,
+            Entities = entities,
+            Blocks = blocks
+        };
     }
 
     private static CadEntity[] ConvertEntities(IEnumerable<Entity> entities, double scale, CancellationToken token)
@@ -178,35 +211,10 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
 
     private static double UnitScale(int units, double? unitlessScale)
     {
-        var scale = units switch
-        {
-            0 => unitlessScale ?? throw new InvalidDataException("Unitless drawing requires an explicit millimeters-per-unit scale."),
-            1 => 25.4,
-            2 => 304.8,
-            3 => 1609344,
-            4 => 1,
-            5 => 10,
-            6 => 1000,
-            7 => 1000000,
-            8 => 0.0000254,
-            9 => 0.0254,
-            10 => 914.4,
-            11 => 1e-7,
-            12 => 1e-6,
-            13 => 0.001,
-            14 => 100,
-            15 => 10000,
-            16 => 100000,
-            17 => 1e12,
-            18 => 1.495978707e14,
-            19 => 9.4607304725808e18,
-            20 => 3.0856775814913673e19,
-            21 => 304.8006096012192,
-            22 => 25.4000508001016,
-            23 => 914.4018288036576,
-            24 => 1609347.2186944373,
-            _ => throw new InvalidDataException($"Unsupported drawing units: {units}."),
-        };
+        var (_, headerScale) = CadUnitAnalyzer.GetInsUnitsInfo(units);
+        var scale = units == 0
+            ? unitlessScale ?? throw new InvalidDataException("Unitless drawing requires an explicit millimeters-per-unit scale.")
+            : headerScale ?? throw new InvalidDataException($"Unsupported drawing units: {units}.");
         return double.IsFinite(scale) && scale > 0 ? scale : throw new ArgumentOutOfRangeException(nameof(unitlessScale));
     }
 }

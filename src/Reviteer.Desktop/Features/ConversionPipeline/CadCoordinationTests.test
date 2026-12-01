@@ -1,0 +1,254 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using ACadSharp;
+using ACadSharp.Blocks;
+using ACadSharp.Entities;
+using ACadSharp.IO;
+using ACadSharp.Tables;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Enrichment.Features.DeterministicMapping;
+using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
+using Reviteer.GeometryEngine.Features.SingleFloorModel;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
+using Reviteer.Ingestion.Features.AcadSharpImport;
+using Reviteer.Standards.Features.ProfileLoader;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class CadCoordinationTests
+{
+    [Fact]
+    public async Task CoordinatesXrefCollidingBlocksAndLargeSurveyCoordinatesAndBlocksUnresolvedAlignment()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"reviteer-coord-{Guid.NewGuid():N}");
+        var refsDir = Path.Combine(root, "refs");
+        var outsideDir = Path.Combine(Path.GetTempPath(), $"reviteer-outside-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(refsDir);
+        Directory.CreateDirectory(outsideDir);
+
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            var profilePath = Path.Combine(root, "profile.json");
+            await File.WriteAllTextAsync(profilePath, "{}", token);
+
+            // XREF file in meters with a colliding block name "ColSym" (600x600mm = 0.6x0.6m)
+            var xrefPath = Path.Combine(refsDir, "wing.dxf");
+            WriteDxf(xrefPath, ACadSharp.Types.Units.UnitsType.Meters, doc =>
+            {
+                AddRectBlock(doc, "ColSym", 0.6, 0.6);
+                doc.Entities.Add(new Insert(doc.BlockRecords["ColSym"])
+                {
+                    InsertPoint = new CSMath.XYZ(467_510.0, 2_732_105.0, 620.0),
+                    Layer = EnsureLayer(doc, "S-COL")
+                });
+            });
+
+            // Host file in mm with colliding block name "ColSym" (300x300mm) + UTM coordinates + relative XREF
+            var hostPath = Path.Combine(root, "host_survey.dxf");
+            WriteDxf(hostPath, ACadSharp.Types.Units.UnitsType.Millimeters, doc =>
+            {
+                AddRectBlock(doc, "ColSym", 300, 300);
+                doc.Entities.Add(new Insert(doc.BlockRecords["ColSym"])
+                {
+                    InsertPoint = new CSMath.XYZ(467_502_000, 2_732_102_000, 620_000),
+                    Layer = EnsureLayer(doc, "S-COL")
+                });
+                doc.Entities.Add(new Line(
+                    new CSMath.XYZ(467_500_000, 2_732_100_000, 620_000),
+                    new CSMath.XYZ(467_510_000, 2_732_100_000, 620_000))
+                { Layer = EnsureLayer(doc, "A-WALL") });
+                doc.Entities.Add(new Line(
+                    new CSMath.XYZ(467_500_000, 2_732_100_200, 620_000),
+                    new CSMath.XYZ(467_510_000, 2_732_100_200, 620_000))
+                { Layer = EnsureLayer(doc, "A-WALL") });
+
+                var xrefBlk = new BlockRecord("xref_wing");
+                xrefBlk.BlockEntity.XRefPath = Path.Combine("refs", "wing.dxf");
+                doc.BlockRecords.Add(xrefBlk);
+                doc.Entities.Add(new Insert(xrefBlk)
+                {
+                    InsertPoint = new CSMath.XYZ(0, 0, 0),
+                    Layer = EnsureLayer(doc, "0")
+                });
+            });
+
+            // Disjoint second plan at far offset with no explicit transform
+            var disjointPath = Path.Combine(root, "disjoint_floor.dxf");
+            WriteDxf(disjointPath, ACadSharp.Types.Units.UnitsType.Millimeters, doc =>
+            {
+                doc.Entities.Add(new Line(new CSMath.XYZ(0, 0, 0), new CSMath.XYZ(5000, 0, 0))
+                { Layer = EnsureLayer(doc, "A-WALL") });
+            });
+
+            // Unitless file without explicit scale
+            var unitlessPath = Path.Combine(root, "unitless.dxf");
+            WriteDxf(unitlessPath, ACadSharp.Types.Units.UnitsType.Unitless, doc =>
+            {
+                doc.Entities.Add(new Line(new CSMath.XYZ(0, 0, 0), new CSMath.XYZ(10, 0, 0))
+                { Layer = EnsureLayer(doc, "A-WALL") });
+            });
+
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [root],
+                [PipelineFileRole.Profile] = [root],
+                [PipelineFileRole.Output] = [root]
+            });
+
+            var coordination = new CadCoordinationService(new AcadSharpIngestionProvider(), guard);
+            var bridge = new RecordingBridge();
+            var stages = new ConversionStages(
+                new AcadSharpIngestionProvider(),
+                new TestProfileLoader(),
+                new DeterministicRuleMapper(),
+                new WallCenterlineSolver(),
+                new OpeningsAndJoinsSolver(),
+                new SingleFloorModelBuilder(),
+                bridge,
+                coordination);
+            var facade = new ConversionPipelineFacade(guard, stages);
+
+            // 1. Survey + XREF + explicit rotation (15 deg) succeeds, rebases near origin, keeps both ColSym blocks distinct!
+            var req = new ConversionRequest(
+                [hostPath],
+                profilePath,
+                null,
+                Path.Combine(root, "out.rvt"),
+                CoordinationOverrides:
+                [
+                    new CadFileCoordinationOverride(hostPath, CadFileRole.PrimaryPlan, RotationDeg: 15.0)
+                ]);
+
+            var inspectHandler = new InspectCoordinationHandler(coordination);
+            var inspectRes = await inspectHandler.HandleAsync(
+                new IpcRequestEnvelope("1", "coordination.inspect", JsonSerializer.Serialize(
+                    new InspectCadCoordinationRequest([hostPath], req.CoordinationOverrides),
+                    ReviteerJsonContext.Default.InspectCadCoordinationRequest)),
+                token);
+            Assert.True(inspectRes.Ok);
+            var decision = JsonSerializer.Deserialize(inspectRes.PayloadJson!, ReviteerJsonContext.Default.CadCoordinationDecision)!;
+            Assert.True(decision.CanBuild);
+            Assert.Equal(CadAlignmentStatus.Rebased, decision.AlignmentStatus);
+            Assert.Equal(467_500_000, decision.SharedOriginMm.X, 2);
+            Assert.Equal(2_732_100_000, decision.SharedOriginMm.Y, 2);
+            Assert.Equal(620_000, decision.SharedOriginMm.Z, 2);
+            Assert.Equal(-15.0, decision.TrueNorthAngleDeg, 6);
+            Assert.Equal(1, decision.Files[0].ResolvedXrefCount);
+
+            var result = await facade.ConvertAsync(req, cancellationToken: token);
+            Assert.True(result.Build.Succeeded);
+            var sentModel = Assert.IsType<BuildRevitModelRequest>(bridge.LastRequest).Model;
+            Assert.Equal(467_500_000, sentModel.ProjectInfo.SharedOriginMm!.X, 2);
+            Assert.Equal(-15.0, sentModel.ProjectInfo.TrueNorthAngleDeg, 6);
+            // Both host (300x300) and XREF (600x600) columns preserved with distinct sizes despite colliding block name "ColSym"
+            Assert.Equal(2, sentModel.Columns.Count);
+            Assert.Contains(sentModel.Columns, c => Math.Abs(c.WidthMm - 300) < 1);
+            Assert.Contains(sentModel.Columns, c => Math.Abs(c.WidthMm - 600) < 1);
+            // All model coordinates are rebased within Revit's 10-mile limit
+            Assert.All(sentModel.Columns, c =>
+            {
+                Assert.InRange(Math.Abs(c.Position.X), 0, 100_000);
+                Assert.InRange(Math.Abs(c.Position.Y), 0, 100_000);
+            });
+
+            // 2. Unresolved alignment (disjoint second floor with no transform/XREF) blocks build!
+            var blockedReq = new ConversionRequest([hostPath, disjointPath], profilePath, null, Path.Combine(root, "blocked.rvt"));
+            await Assert.ThrowsAsync<CoordinationBlockedException>(() => facade.ConvertAsync(blockedReq, cancellationToken: token));
+
+            // 3. Unitless file blocks build until explicit scale is supplied
+            var unitlessBlockedReq = new ConversionRequest([unitlessPath], profilePath, null, Path.Combine(root, "unitless.rvt"));
+            await Assert.ThrowsAsync<CoordinationBlockedException>(() => facade.ConvertAsync(unitlessBlockedReq, cancellationToken: token));
+
+            // 4. Untrusted outside relative XREF is blocked by TrustedPathGuard (SEC-03)
+            var untrustedHost = Path.Combine(root, "untrusted_host.dxf");
+            var outsideTarget = Path.Combine(outsideDir, "secret.dxf");
+            WriteDxf(outsideTarget, ACadSharp.Types.Units.UnitsType.Millimeters, _ => { });
+            WriteDxf(untrustedHost, ACadSharp.Types.Units.UnitsType.Millimeters, doc =>
+            {
+                var rel = Path.GetRelativePath(root, outsideTarget);
+                var blk = new BlockRecord("xref_outside");
+                blk.BlockEntity.XRefPath = rel;
+                doc.BlockRecords.Add(blk);
+                doc.Entities.Add(new Insert(blk) { InsertPoint = new CSMath.XYZ(0, 0, 0) });
+            });
+            var untrustedDecision = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([untrustedHost]),
+                token);
+            Assert.False(untrustedDecision.CanBuild);
+            Assert.Contains(untrustedDecision.XrefDiagnostics, d => d.Code == "UntrustedXrefPath");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(outsideDir)) Directory.Delete(outsideDir, true);
+        }
+    }
+
+    private static Layer EnsureLayer(CadDocument doc, string name)
+    {
+        if (doc.Layers.TryGetValue(name, out var existing)) return existing;
+        var created = new Layer(name);
+        doc.Layers.Add(created);
+        return created;
+    }
+
+    private static void AddRectBlock(CadDocument doc, string name, double w, double h)
+    {
+        var blk = new BlockRecord(name);
+        var layer = EnsureLayer(doc, "S-COL");
+        var poly = new LwPolyline { IsClosed = true, Layer = layer };
+        poly.Vertices.Add(new LwPolyline.Vertex(new CSMath.XY(-w / 2, -h / 2)));
+        poly.Vertices.Add(new LwPolyline.Vertex(new CSMath.XY(w / 2, -h / 2)));
+        poly.Vertices.Add(new LwPolyline.Vertex(new CSMath.XY(w / 2, h / 2)));
+        poly.Vertices.Add(new LwPolyline.Vertex(new CSMath.XY(-w / 2, h / 2)));
+        blk.Entities.Add(poly);
+        doc.BlockRecords.Add(blk);
+    }
+
+    private static void WriteDxf(string path, ACadSharp.Types.Units.UnitsType units, Action<CadDocument> configure)
+    {
+        var doc = new CadDocument();
+        doc.Header.InsUnits = units;
+        configure(doc);
+        using var writer = new DxfWriter(path, doc, false);
+        writer.Write();
+    }
+
+    private sealed class TestProfileLoader : IFirmProfileLoader
+    {
+        public Task<FirmProfile> LoadAsync(Stream json, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new FirmProfile
+            {
+                Name = "Test",
+                LayerMappings = new FirmProfileLayerMappings
+                {
+                    WallsInterior = ["A-WALL"],
+                    Columns = ["S-COL"]
+                }
+            });
+    }
+
+    private sealed class RecordingBridge : IRevitIpcClient
+    {
+        public object? LastRequest { get; private set; }
+        public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<PongResponse> PingAsync(string? clientTimestamp = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<TResponse?> SendCommandAsync<TRequest, TResponse>(
+            string method,
+            TRequest payload,
+            JsonTypeInfo<TRequest> requestTypeInfo,
+            JsonTypeInfo<TResponse> responseTypeInfo,
+            CancellationToken cancellationToken = default)
+        {
+            LastRequest = payload;
+            object response = new BuildRevitModelResponse(true, "out.rvt", [], [], [], 10, BuildOutcome.Usable);
+            return Task.FromResult((TResponse?)response);
+        }
+    }
+}

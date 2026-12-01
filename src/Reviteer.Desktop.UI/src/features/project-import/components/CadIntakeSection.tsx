@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { FileCode2, FolderOpen, GitBranch, UploadCloud, X } from 'lucide-react';
+import { FileCode2, FolderOpen, GitBranch, SlidersHorizontal, UploadCloud, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useBrowseCadMutation, useBrowseOutputMutation } from '@/features/project-import/api/useConversionPipeline';
@@ -58,6 +58,7 @@ export function CadIntakeSection() {
   const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const addFiles = useProjectImportStore((s) => s.addFiles);
   const removeFile = useProjectImportStore((s) => s.removeFile);
+  const setEditingCoordinationFileId = useProjectImportStore((s) => s.setEditingCoordinationFileId);
 
   const browseMutation = useBrowseCadMutation();
   const browseOutputMutation = useBrowseOutputMutation();
@@ -214,6 +215,18 @@ export function CadIntakeSection() {
                     {t('projectImport.statusReady')}
                   </Badge>
                 )}
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={isBusy}
+                  onClick={() => setEditingCoordinationFileId(file.id)}
+                  aria-label={t('projectImport.coordination.configureFile', { name: file.name })}
+                  title={t('projectImport.coordination.configure')}
+                >
+                  <SlidersHorizontal className="size-3" />
+                </Button>
 
                 <Button
                   type="button"

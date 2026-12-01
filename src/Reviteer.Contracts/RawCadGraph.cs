@@ -24,6 +24,8 @@ public sealed record CadEntity(string Id, string Layer, string Type, IReadOnlyLi
     public string? BigFontName { get; init; }
     public string? TextDiagnosticCode { get; init; }
     public string? TextDiagnosticDetail { get; init; }
+    public string? SourceFileId { get; init; }
+    public string? OriginalSourceId { get; init; }
 }
 public sealed record CadBlockTag(string Tag, string Value)
 {
@@ -40,15 +42,23 @@ public sealed record CadBlockTag(string Tag, string Value)
     public string? BigFontName { get; init; }
     public string? TextDiagnosticCode { get; init; }
     public string? TextDiagnosticDetail { get; init; }
+    public string? SourceFileId { get; init; }
+    public string? OriginalSourceId { get; init; }
 }
 public sealed record CadBlock(string Name, IReadOnlyList<CadEntity> Entities, IReadOnlyList<CadBlockTag> Attributes)
 {
     public string? XrefPath { get; init; }
     public Point3? BasePoint { get; init; }
+    public string? SourceFileId { get; init; }
+    public string? OriginalBlockName { get; init; }
 }
 public sealed record RawCadGraph
 {
     public string SourceFileName { get; init; } = string.Empty;
+    public string? SourceFilePath { get; init; }
+    public int? SourceInsUnits { get; init; }
+    public string? FileNamespace { get; init; }
+    public CadTransformSpec? Transform { get; init; }
     public string Units { get; init; } = "mm";
     public Point3 Origin { get; init; } = new(0, 0, 0);
     public IReadOnlyList<CadLayer> Layers { get; init; } = [];
