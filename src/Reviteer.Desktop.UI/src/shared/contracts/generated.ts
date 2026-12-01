@@ -309,6 +309,11 @@ export interface DocumentGenerationOptions {
   readonly generateElevations: boolean;
   readonly generateSchedules: boolean;
   readonly generateAnnotations: boolean;
+  readonly generateRoofPlan: boolean;
+  readonly generateSections: number;
+  readonly generateSheets: boolean;
+  readonly sheetTitleblock?: string | null;
+  readonly scheduleCategories?: ReadonlyArray<string> | null;
 }
 
 export interface DocumentViewBoundsMm {

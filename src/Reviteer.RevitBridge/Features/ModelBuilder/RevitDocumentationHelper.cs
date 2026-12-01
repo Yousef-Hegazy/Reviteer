@@ -1,6 +1,12 @@
 #if REVIT_API_AVAILABLE
 using Autodesk.Revit.DB;
+using Microsoft.Extensions.Logging.Abstractions;
 using Reviteer.Contracts;
+using Reviteer.RevitBridge.Features.AnnotationPrototype;
+using Reviteer.RevitBridge.Features.DimensionAndTag;
+using Reviteer.RevitBridge.Features.ScheduleGeneration;
+using Reviteer.RevitBridge.Features.SheetPacking;
+using Reviteer.RevitBridge.Features.ViewGeneration;
 
 namespace Reviteer.RevitBridge.Features.ModelBuilder;
 
@@ -88,9 +94,11 @@ internal static class RevitDocumentationHelper
         Document doc,
         DocumentGenerationOptions? options,
         IReadOnlyList<Wall> createdWalls,
-        ICollection<string> warnings)
+        ICollection<string> warnings,
+        SemanticBuildingModel? model = null,
+        IReadOnlyDictionary<string, long>? createdElementIds = null)
     {
-        if (options is null || !(options.GenerateFloorPlans || options.GenerateElevations || options.GenerateSchedules || options.GenerateAnnotations))
+        if (options is null || !(options.GenerateFloorPlans || options.GenerateElevations || options.GenerateSchedules || options.GenerateAnnotations || options.GenerateRoofPlan || options.GenerateSections > 0 || options.GenerateSheets))
         {
             return;
         }
@@ -105,78 +113,108 @@ internal static class RevitDocumentationHelper
             .OrderBy(x => x.Elevation)
             .ThenBy(x => x.Id.Value)
             .ToArray();
-        var planType = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
-            .FirstOrDefault(x => x.ViewFamily == ViewFamily.FloorPlan);
-        var plans = new List<ViewPlan>();
 
-        if (options.GenerateFloorPlans || options.GenerateElevations || options.GenerateAnnotations)
+        var effectiveModel = model ?? new SemanticBuildingModel
         {
-            if (planType is null)
-            {
-                throw new InvalidOperationException("No floor plan view type in template.");
-            }
+            Levels = levels.Select(l => new BuildingLevel(
+                l.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                l.Name,
+                RevitUnitConversion.FeetToMillimeters(l.Elevation))).ToArray()
+        };
 
-            foreach (var level in levels)
-            {
-                var plan = options.GenerateFloorPlans
-                    ? GetOrCreateFloorPlan(doc, level, warnings, planType)
-                    : new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
-                        .FirstOrDefault(x => !x.IsTemplate && x.ViewType == ViewType.FloorPlan && x.GenLevel?.Id == level.Id);
-                if (plan is not null)
-                {
-                    plans.Add(plan);
-                }
-            }
-
-            if (plans.Count == 0 && (options.GenerateElevations || options.GenerateAnnotations))
-            {
-                throw new InvalidOperationException("A floor plan is required to create elevations or annotations.");
-            }
-        }
-
-        if (options.GenerateElevations)
+        var levelsById = new Dictionary<string, Level>(StringComparer.Ordinal);
+        foreach (var level in levels)
         {
-            var type = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
-                .FirstOrDefault(x => x.ViewFamily == ViewFamily.Elevation)
-                ?? throw new InvalidOperationException("No elevation view type in template.");
-            foreach (var plan in plans)
+            var fallbackKey = level.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            levelsById[fallbackKey] = level;
+            if (model is not null)
             {
-                var marker = ElevationMarker.CreateElevationMarker(doc, type.Id, XYZ.Zero, 100);
-                for (var i = 0; i < 4; i++)
+                var matched = model.Levels.FirstOrDefault(ml => string.Equals(ml.Name, level.Name, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null)
                 {
-                    marker.CreateElevation(doc, plan.Id, i);
+                    levelsById[matched.Id] = level;
                 }
             }
         }
 
-        if (options.GenerateSchedules)
-        {
-            ViewSchedule.CreateSchedule(doc, new ElementId(BuiltInCategory.OST_Walls));
-        }
+        var viewPlan = new ViewGenerationPlanner().Plan(new ViewGenerationRequest(effectiveModel, options));
+        var generatedViews = new RevitViewGenerationAdapter().CreateViews(doc, viewPlan, levelsById, warnings);
+
+        var schedulePlan = new ScheduleGenerationPlanner().Plan(new ScheduleGenerationRequest(options));
+        var generatedSchedules = new RevitScheduleGenerationAdapter().CreateSchedules(doc, schedulePlan, warnings);
 
         if (options.GenerateAnnotations)
         {
-            foreach (var wall in createdWalls)
+            var protoOptions = new AnnotationPrototypeOptions();
+            var dimTagPlan = new DimensionAndTagPlanner(
+                new ChainedDimensionLineBuilder(protoOptions),
+                new CollisionCheckedTagPlacer(protoOptions)).Plan(effectiveModel, options);
+
+            var plansByLevelId = new Dictionary<string, ViewPlan>(StringComparer.Ordinal);
+            for (var i = 0; i < viewPlan.FloorPlans.Count && i < generatedViews.FloorPlans.Count; i++)
             {
-                if (!wall.IsValidObject)
+                if (viewPlan.FloorPlans[i].LevelId is { } lvlId)
                 {
-                    continue;
+                    plansByLevelId[lvlId] = generatedViews.FloorPlans[i];
                 }
-
-                var plan = plans.FirstOrDefault(x => x.GenLevel?.Id == wall.LevelId);
-                if (plan is null)
-                {
-                    continue;
-                }
-
-                var curve = (wall.Location as LocationCurve)?.Curve;
-                if (curve is null)
-                {
-                    continue;
-                }
-
-                IndependentTag.Create(doc, plan.Id, new Reference(wall), false, TagMode.TM_ADDBY_CATEGORY, TagOrientation.Horizontal, curve.Evaluate(0.5, true));
             }
+
+            if (createdElementIds is not null)
+            {
+                var annotationAdapter = new RevitAnnotationAdapter(NullLogger<RevitAnnotationAdapter>.Instance);
+                new RevitDimensionAndTagAdapter(annotationAdapter).ApplyAnnotations(
+                    doc, dimTagPlan, plansByLevelId, createdElementIds, warnings);
+            }
+            else
+            {
+                foreach (var wall in createdWalls)
+                {
+                    if (!wall.IsValidObject)
+                    {
+                        continue;
+                    }
+
+                    var plan = generatedViews.FloorPlans.FirstOrDefault(x => x.GenLevel?.Id == wall.LevelId);
+                    var curve = (wall.Location as LocationCurve)?.Curve;
+                    if (plan is null || curve is null)
+                    {
+                        continue;
+                    }
+
+                    IndependentTag.Create(doc, plan.Id, new Reference(wall), false, TagMode.TM_ADDBY_CATEGORY, TagOrientation.Horizontal, curve.Evaluate(0.5, true));
+                }
+            }
+        }
+
+        if (options.GenerateSheets)
+        {
+            var sheetPlan = new SheetPackingPlanner().Plan(viewPlan, schedulePlan, options);
+            var viewIdsByPlanId = new Dictionary<string, ElementId>(StringComparer.Ordinal);
+            for (var i = 0; i < viewPlan.FloorPlans.Count && i < generatedViews.FloorPlans.Count; i++)
+            {
+                viewIdsByPlanId[viewPlan.FloorPlans[i].ViewId] = generatedViews.FloorPlans[i].Id;
+            }
+            if (viewPlan.RoofPlan is { } roofDesc && generatedViews.RoofPlan is not null)
+            {
+                viewIdsByPlanId[roofDesc.ViewId] = generatedViews.RoofPlan.Id;
+            }
+            if (viewPlan.ElevationMarker is { } markerPlan)
+            {
+                for (var i = 0; i < markerPlan.Views.Count && i < generatedViews.Elevations.Count; i++)
+                {
+                    viewIdsByPlanId[markerPlan.Views[i].ViewId] = generatedViews.Elevations[i].Id;
+                }
+            }
+            for (var i = 0; i < viewPlan.Sections.Count && i < generatedViews.Sections.Count; i++)
+            {
+                viewIdsByPlanId[viewPlan.Sections[i].SectionId] = generatedViews.Sections[i].Id;
+            }
+            for (var i = 0; i < schedulePlan.Schedules.Count && i < generatedSchedules.Count; i++)
+            {
+                viewIdsByPlanId[schedulePlan.Schedules[i].ScheduleId] = generatedSchedules[i].Id;
+            }
+
+            new RevitSheetPackingAdapter().CreateSheets(doc, sheetPlan, viewIdsByPlanId, warnings);
         }
 
         if (tx.Commit() != TransactionStatus.Committed)

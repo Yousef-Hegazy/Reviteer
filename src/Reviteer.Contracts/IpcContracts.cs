@@ -35,7 +35,16 @@ public sealed record PongResponse(
 [JsonConverter(typeof(JsonStringEnumConverter<BuildOutcome>))]
 public enum BuildOutcome { Usable, Partial, Failed }
 
-public sealed record DocumentGenerationOptions(bool GenerateFloorPlans, bool GenerateElevations, bool GenerateSchedules, bool GenerateAnnotations);
+public sealed record DocumentGenerationOptions(
+    bool GenerateFloorPlans,
+    bool GenerateElevations,
+    bool GenerateSchedules,
+    bool GenerateAnnotations,
+    bool GenerateRoofPlan = true,
+    int GenerateSections = 2,
+    bool GenerateSheets = false,
+    string? SheetTitleblock = null,
+    IReadOnlyList<string>? ScheduleCategories = null);
 public sealed record BuildRevitModelRequest(SemanticBuildingModel Model, string? TemplatePath, string OutputRvtPath, string? JobId = null, DocumentGenerationOptions? DocumentOptions = null, bool OverwriteExisting = false);
 public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int TotalPasses, string Status);
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, int PlannedCount = 0, int SkippedCount = 0);

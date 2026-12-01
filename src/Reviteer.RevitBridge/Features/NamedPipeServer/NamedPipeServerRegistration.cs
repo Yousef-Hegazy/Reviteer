@@ -1,7 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Reviteer.RevitBridge.Features.DimensionAndTag;
 using Reviteer.RevitBridge.Features.ExecutionHost;
 using Reviteer.RevitBridge.Features.ModelBuilder;
+using Reviteer.RevitBridge.Features.ScheduleGeneration;
+using Reviteer.RevitBridge.Features.SheetPacking;
+using Reviteer.RevitBridge.Features.ViewGeneration;
 
 namespace Reviteer.RevitBridge.Features.NamedPipeServer;
 
@@ -25,6 +29,10 @@ public static class NamedPipeServerRegistration
 
         services.AddLogging();
         services.AddExecutionHost();
+        services.AddViewGeneration();
+        services.AddScheduleGeneration();
+        services.AddDimensionAndTag();
+        services.AddSheetPacking();
         services.TryAddTransient<IRevitModelBuildAdapter, RevitModelBuildAdapter>();
         services.TryAddTransient<ModelBuilder.ModelBuilder>();
         services.TryAddSingleton(options);
