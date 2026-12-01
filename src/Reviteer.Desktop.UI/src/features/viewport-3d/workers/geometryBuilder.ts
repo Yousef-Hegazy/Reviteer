@@ -1,16 +1,25 @@
-import type { BuildingLevel, CadBlock, CadEntity, OpeningElement, WallElement, RoomElement, ColumnElement, FloorSlab } from '@/shared/contracts/generated';
+import type {
+  BuildingLevel,
+  ViewportCadBlock,
+  ViewportCadEntity,
+  ViewportColumnElement,
+  ViewportFloorSlab,
+  ViewportOpeningElement,
+  ViewportRoomElement,
+  ViewportWallElement,
+} from '@/shared/contracts/generated';
 
 /** Coordinates are millimetres: CAD X/Y maps to Three X/Z, elevation to Y. */
 export interface GeometryRequest {
   id: string;
-  entities: readonly CadEntity[];
-  blocks?: readonly CadBlock[];
-  walls: readonly WallElement[];
-  openings: readonly OpeningElement[];
+  entities: readonly ViewportCadEntity[];
+  blocks?: readonly ViewportCadBlock[];
+  walls: readonly ViewportWallElement[];
+  openings: readonly ViewportOpeningElement[];
   levels: readonly BuildingLevel[];
-  rooms?: readonly RoomElement[];
-  columns?: readonly ColumnElement[];
-  slabs?: readonly FloorSlab[];
+  rooms?: readonly ViewportRoomElement[];
+  columns?: readonly ViewportColumnElement[];
+  slabs?: readonly ViewportFloorSlab[];
 }
 
 export interface GeometryBatch {
@@ -36,9 +45,9 @@ interface MutableBatch { positions: number[]; indices: number[]; ranges: Geometr
 const batch = (): MutableBatch => ({ positions: [], indices: [], ranges: [] });
 const freeze = (b: MutableBatch): GeometryBatch => ({ positions: new Float32Array(b.positions), indices: new Uint32Array(b.indices), ranges: b.ranges });
 
-function line(b: MutableBatch, a: readonly number[], c: readonly number[]) {
+function line(b: MutableBatch, ax: number, ay: number, az: number, cx: number, cy: number, cz: number) {
   const i = b.positions.length / 3;
-  b.positions.push(...a, ...c);
+  b.positions.push(ax, ay, az, cx, cy, cz);
   b.indices.push(i, i + 1);
 }
 
@@ -56,7 +65,7 @@ function compose2D(outer: Affine2D, inner: Affine2D): Affine2D {
   };
 }
 
-function insertTransform(entity: CadEntity, basePoint: { x: number; y: number } | null | undefined): Affine2D {
+function insertTransform(entity: ViewportCadEntity, basePoint: { x: number; y: number } | null | undefined): Affine2D {
   const p = entity.points[0];
   const sx = entity.scale?.x && Number.isFinite(entity.scale.x) ? entity.scale.x : 1;
   const sy = entity.scale?.y && Number.isFinite(entity.scale.y) ? entity.scale.y : 1;
@@ -67,7 +76,7 @@ function insertTransform(entity: CadEntity, basePoint: { x: number; y: number } 
   return { a, b, c, d, tx: p.x - a * ox - b * oy, ty: p.y - c * ox - d * oy };
 }
 
-function cadEntity(b: MutableBatch, entity: CadEntity, blocks: ReadonlyMap<string, CadBlock>, xf: Affine2D = IDENTITY_2D, active: Set<string> = new Set()) {
+function cadEntity(b: MutableBatch, entity: ViewportCadEntity, blocks: ReadonlyMap<string, ViewportCadBlock>, xf: Affine2D = IDENTITY_2D, active: Set<string> = new Set()) {
   const type = entity.type.toUpperCase();
   if (type === 'INSERT') {
     if (!entity.blockName || !entity.points.length) return;
@@ -81,18 +90,23 @@ function cadEntity(b: MutableBatch, entity: CadEntity, blocks: ReadonlyMap<strin
     return;
   }
   const points = entity.points;
-  const xfXY = (x: number, y: number) => ({ x: xf.a * x + xf.b * y + xf.tx, y: xf.c * x + xf.d * y + xf.ty });
-  const point = (index: number) => {
-    const p = xfXY(points[index].x, points[index].y);
-    return [p.x, points[index].z, p.y];
-  };
   const arc = (cx: number, cy: number, radius: number, start: number, sweep: number, z0: number, z1: number) => {
     const count = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 18)));
-    const at = (t: number) => {
-      const p = xfXY(cx + radius * Math.cos(start + sweep * t), cy + radius * Math.sin(start + sweep * t));
-      return [p.x, z0 + (z1 - z0) * t, p.y];
-    };
-    for (let i = 0; i < count; i++) line(b, at(i / count), at((i + 1) / count));
+    const prevLx = cx + radius * Math.cos(start);
+    const prevLy = cy + radius * Math.sin(start);
+    let prevX = xf.a * prevLx + xf.b * prevLy + xf.tx;
+    let prevY = z0;
+    let prevZ = xf.c * prevLx + xf.d * prevLy + xf.ty;
+    for (let i = 1; i <= count; i++) {
+      const t = i / count;
+      const lx = cx + radius * Math.cos(start + sweep * t);
+      const ly = cy + radius * Math.sin(start + sweep * t);
+      const nx = xf.a * lx + xf.b * ly + xf.tx;
+      const ny = z0 + (z1 - z0) * t;
+      const nz = xf.c * lx + xf.d * ly + xf.ty;
+      line(b, prevX, prevY, prevZ, nx, ny, nz);
+      prevX = nx; prevY = ny; prevZ = nz;
+    }
   };
   if ((type === 'CIRCLE' || type === 'ARC') && points.length && entity.radiusMm && entity.radiusMm > 0) {
     const start = (entity.startAngleDeg ?? 0) * Math.PI / 180;
@@ -104,7 +118,14 @@ function cadEntity(b: MutableBatch, entity: CadEntity, blocks: ReadonlyMap<strin
   const segment = (i: number, j: number) => {
     const a = points[i], c = points[j], bulge = entity.vertexBulges?.[i] ?? 0;
     const dx = c.x - a.x, dy = c.y - a.y, chord = Math.hypot(dx, dy);
-    if (!bulge || !chord) { line(b, point(i), point(j)); return; }
+    if (!bulge || !chord) {
+      line(
+        b,
+        xf.a * a.x + xf.b * a.y + xf.tx, a.z, xf.c * a.x + xf.d * a.y + xf.ty,
+        xf.a * c.x + xf.b * c.y + xf.tx, c.z, xf.c * c.x + xf.d * c.y + xf.ty,
+      );
+      return;
+    }
     const offset = chord * (1 - bulge * bulge) / (4 * bulge);
     const cx = (a.x + c.x) / 2 - dy / chord * offset;
     const cy = (a.y + c.y) / 2 + dx / chord * offset;
@@ -115,7 +136,7 @@ function cadEntity(b: MutableBatch, entity: CadEntity, blocks: ReadonlyMap<strin
 }
 
 type Cut = { left: number; right: number; bottom: number; top: number };
-function wallGeometry(b: MutableBatch, wall: WallElement, openings: readonly OpeningElement[], elevation: number) {
+function wallGeometry(b: MutableBatch, wall: ViewportWallElement, openings: readonly ViewportOpeningElement[], elevation: number) {
   const dx = wall.end.x - wall.start.x, dz = wall.end.y - wall.start.y;
   const length = Math.hypot(dx, dz), height = wall.heightMm, half = wall.thicknessMm / 2;
   if (!(length > 0 && height > 0 && half > 0)) return;
@@ -147,7 +168,7 @@ function wallGeometry(b: MutableBatch, wall: WallElement, openings: readonly Ope
 }
 
 export function buildGeometry(request: GeometryRequest): GeometryResponse {
-  const blocks = new Map<string, CadBlock>((request.blocks ?? []).map(blk => [blk.name.toLowerCase(), blk]));
+  const blocks = new Map<string, ViewportCadBlock>((request.blocks ?? []).map(blk => [blk.name.toLowerCase(), blk]));
   const layers = new Map<string, MutableBatch>();
   for (const entity of request.entities) {
     const layerName = entity.xrefPath ? `${entity.layer}::xref` : entity.layer;
@@ -163,7 +184,7 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     const start = target.indices.length;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
-      line(target, [a.x, 10, a.y], [b.x, 10, b.y]);
+      line(target, a.x, 10, a.y, b.x, 10, b.y);
     }
     target.ranges.push({id, start, count: target.indices.length - start});
   };
@@ -173,8 +194,9 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     const {x, y} = column.position, w = column.widthMm / 2, d = column.depthMm / 2;
     addOutline(column.sourceLayer || 'S-COLUMN', column.id, [{x:x-w,y:y-d},{x:x+w,y:y-d},{x:x+w,y:y+d},{x:x-w,y:y+d}]);
   }
+  const wallById = new Map(request.walls.map(w => [w.id, w]));
   for (const opening of request.openings) {
-    const wall = request.walls.find(w => w.id === opening.wallId);
+    const wall = wallById.get(opening.wallId);
     if (!wall) continue;
     const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y, length = Math.hypot(dx, dy);
     if (!length) continue;
@@ -186,12 +208,18 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     if (!target) { target = batch(); map.set(key, target); }
     return target;
   };
+  const openingsByWall = new Map<string, ViewportOpeningElement[]>();
+  for (const opening of request.openings) {
+    let list = openingsByWall.get(opening.wallId);
+    if (!list) { list = []; openingsByWall.set(opening.wallId, list); }
+    list.push(opening);
+  }
   const walls = new Map<string, MutableBatch>();
   const elevations = new Map(request.levels.map(level => [level.id, level.elevationMm]));
   for (const wall of request.walls) {
     const target = getOrCreate(walls, wall.sourceLayer || 'A-WALL');
     const start = target.indices.length;
-    wallGeometry(target, wall, request.openings, elevations.get(wall.levelId) ?? 0);
+    wallGeometry(target, wall, openingsByWall.get(wall.id) ?? [], elevations.get(wall.levelId) ?? 0);
     target.ranges.push({ id: wall.id, start, count: target.indices.length - start });
   }
   const columns = new Map<string, MutableBatch>();
@@ -199,13 +227,19 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     const target = getOrCreate(columns, column.sourceLayer || 'S-COLUMN');
     const start = target.indices.length;
     const angle = column.rotationDeg * Math.PI / 180, dx = Math.cos(angle) * column.widthMm / 2, dy = Math.sin(angle) * column.widthMm / 2;
-    wallGeometry(target, {id: column.id, levelId: column.levelId, start: {x: column.position.x-dx, y: column.position.y-dy}, end: {x: column.position.x+dx, y: column.position.y+dy}, thicknessMm: column.depthMm, heightMm: column.heightMm, heightSource: 'ProfileDefault', role: 'Interior'}, [], elevations.get(column.levelId) ?? 0);
+    wallGeometry(target, {id: column.id, levelId: column.levelId, start: {x: column.position.x-dx, y: column.position.y-dy}, end: {x: column.position.x+dx, y: column.position.y+dy}, thicknessMm: column.depthMm, heightMm: column.heightMm}, [], elevations.get(column.levelId) ?? 0);
     target.ranges.push({id: column.id, start, count: target.indices.length - start});
   }
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const b of [...layers.values(), ...walls.values(), ...columns.values()]) for (let i = 0; i < b.positions.length; i += 3) {
-    minX = Math.min(minX, b.positions[i]); maxX = Math.max(maxX, b.positions[i]);
-    minZ = Math.min(minZ, b.positions[i + 2]); maxZ = Math.max(maxZ, b.positions[i + 2]);
+  for (const map of [layers, walls, columns]) {
+    for (const b of map.values()) {
+      for (let i = 0; i < b.positions.length; i += 3) {
+        if (b.positions[i] < minX) minX = b.positions[i];
+        if (b.positions[i] > maxX) maxX = b.positions[i];
+        if (b.positions[i + 2] < minZ) minZ = b.positions[i + 2];
+        if (b.positions[i + 2] > maxZ) maxZ = b.positions[i + 2];
+      }
+    }
   }
   const freezeRecord = (map: Map<string, MutableBatch>) => Object.fromEntries([...map].map(([name, data]) => [name, freeze(data)]));
   const bounds = Number.isFinite(minX) ? {minX, maxX, minZ, maxZ} : {minX: -5000, maxX: 5000, minZ: -5000, maxZ: 5000};

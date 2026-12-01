@@ -72,8 +72,15 @@ class PhotinoBridge {
     method: string,
     payload?: unknown,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal?: AbortSignal,
   ): Promise<TResponse> {
     this.init();
+
+    if (signal?.aborted) {
+      const abortError = new Error(`IPC request '${method}' was aborted.`);
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
 
     const id = `req-${++this.sequence}-${Date.now()}`;
     const request: IpcRequestEnvelope = {
@@ -88,12 +95,35 @@ class PhotinoBridge {
     }
 
     const response = await new Promise<IpcResponseEnvelope>((resolve, reject) => {
+      const cleanup = () => {
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        cleanup();
+        const abortError = new Error(`IPC request '${method}' was aborted.`);
+        abortError.name = 'AbortError';
+        reject(abortError);
+      };
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        cleanup();
         reject(new Error(`IPC request '${method}' timed out after ${timeoutMs}ms.`));
       }, timeoutMs);
 
-      this.pending.set(id, { resolve, reject, timer });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(id, {
+        resolve: (value) => {
+          cleanup();
+          resolve(value);
+        },
+        reject: (reason) => {
+          cleanup();
+          reject(reason);
+        },
+        timer,
+      });
       sendMessage.call(window.external, JSON.stringify(request));
     });
 

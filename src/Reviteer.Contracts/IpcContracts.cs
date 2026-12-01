@@ -77,6 +77,20 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(RevitBuildPassProgress))]
 [JsonSerializable(typeof(ComplianceAdvisory))]
 [JsonSerializable(typeof(ComplianceAdvisoryReport))]
+[JsonSerializable(typeof(ViewportCadEntity))]
+[JsonSerializable(typeof(ViewportCadBlock))]
+[JsonSerializable(typeof(ViewportCadGraph))]
+[JsonSerializable(typeof(ViewportWallElement))]
+[JsonSerializable(typeof(ViewportOpeningElement))]
+[JsonSerializable(typeof(ViewportFloorSlab))]
+[JsonSerializable(typeof(ViewportRoomElement))]
+[JsonSerializable(typeof(ViewportColumnElement))]
+[JsonSerializable(typeof(ViewportSemanticModel))]
+[JsonSerializable(typeof(ViewportPreviewResponse))]
+[JsonSerializable(typeof(GetConversionPreviewRequest))]
+[JsonSerializable(typeof(GetConversionPreviewChunkRequest))]
+[JsonSerializable(typeof(CancelConversionPreviewRequest))]
+[JsonSerializable(typeof(ViewportPreviewChunkResponse))]
 public partial class ReviteerJsonContext : JsonSerializerContext
 {
 }

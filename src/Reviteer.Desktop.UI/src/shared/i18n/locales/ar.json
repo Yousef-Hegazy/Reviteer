@@ -64,6 +64,8 @@
     "validate": "تحقق",
     "validationTitle": "حالة التحقق",
     "validatingStatus": "جارٍ التحقق من طبقات CAD والهندسة…",
+    "validationCancelledStatus": "تم إلغاء التحقق.",
+    "retryValidate": "إعادة التحقق",
     "validationCompleteStatus": "اكتمل التحقق — جاهز للمراجعة أو البناء",
     "buildSuccessStatus": "نجح البناء في ريفيت",
     "buildPartialStatus": "اكتمل البناء مع تخطي بعض العناصر",
@@ -147,17 +149,22 @@
     "states": {
       "loadingTitle": "جارٍ تحميل المعاينة ثنائية وثلاثية الأبعاد…",
       "loadingDesc": "جارٍ جلب هندسة CAD وBIM المُتحقق منها من المضيف.",
+      "validatingDesc": "جارٍ التحقق من طبقات CAD وبناء نموذج المعاينة…",
+      "transferringChunks": "جارٍ تنزيل هندسة المعاينة ({{loaded}} / {{total}})…",
       "buildingGeometry": "جارٍ إنشاء مخازن الهندسة ثنائية وثلاثية الأبعاد…",
       "loadErrorTitle": "تعذر تحميل معاينة منفذ العرض",
       "loadErrorDesc": "فشل استرداد هندسة المعاينة من المضيف.",
       "workerErrorTitle": "تعذر بناء الهندسة ثلاثية الأبعاد",
       "workerErrorDesc": "واجه عامل هندسة منفذ العرض خطأً غير متوقع.",
+      "cancelledTitle": "تم إلغاء تحميل المعاينة",
+      "cancelledDesc": "أعد المحاولة لتحميل معاينة الهندسة ثنائية وثلاثية الأبعاد.",
       "emptyTitle": "لا توجد معاينة محمّلة",
       "emptyDesc": "استورد ملف CAD وتحقق منه لمعاينة الهندسة ثنائية وثلاثية الأبعاد.",
       "emptyNeedsValidation": "تحقق من مدخلات CAD المحددة لبناء المعاينة ثنائية وثلاثية الأبعاد.",
       "emptyNoGeometry": "لا يحتوي الرسم المُتحقق منه على هندسة قابلة للعرض.",
       "readyLabel": "المعاينة ثنائية وثلاثية الأبعاد جاهزة",
-      "retry": "إعادة المحاولة"
+      "retry": "إعادة المحاولة",
+      "cancel": "إلغاء"
     }
   },
   "preflight": {

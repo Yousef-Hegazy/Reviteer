@@ -7,10 +7,17 @@ import { pathToFileURL } from 'node:url';
 
 function parseArgs(argv) {
   const out = {};
-  for (let i = 2; i < argv.length; i += 2) {
-    const key = argv[i]?.replace(/^--/, '');
-    const val = argv[i + 1];
-    if (key && val !== undefined) out[key] = val;
+  for (let i = 2; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (!token?.startsWith('--')) continue;
+    const key = token.slice(2);
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      out[key] = next;
+      i += 1;
+    } else {
+      out[key] = 'true';
+    }
   }
   return out;
 }
@@ -108,6 +115,12 @@ async function main() {
   const outputFile = path.resolve(args.output);
   const profileRoot = path.resolve(args.profiles);
   const templateRoot = path.resolve(args.templates);
+  const revitClosed =
+    args.revitClosed === '1' ||
+    args.revitClosed === 'true' ||
+    args['revit-closed'] === '1' ||
+    args['revit-closed'] === 'true' ||
+    process.env.REVITEER_SMOKE_REVIT_CLOSED === '1';
   const importRoot = path.dirname(cadFile);
   const outputRoot = path.dirname(outputFile);
 
@@ -119,6 +132,8 @@ async function main() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reviteer-edge-smoke-'));
   const port = await getFreePort();
   const ipcLogs = [];
+  const hostMetrics = [];
+  const previewResponses = [];
   const runtimeErrors = [];
   let lastStartId = null;
   let lastBuildResponse = null;
@@ -134,12 +149,30 @@ async function main() {
       REVITEER_OUTPUT_ROOT: outputRoot,
       REVITEER_SMOKE_CAD_FILE: cadFile,
       REVITEER_SMOKE_OUTPUT_FILE: outputFile,
+      REVITEER_SMOKE_REVIT_CLOSED: revitClosed ? '1' : '0',
+      REVITEER_IPC_METRICS: '1',
     },
   });
 
   host.stderr.on('data', (chunk) => {
     const text = chunk.toString('utf8').trim();
-    if (text) ipcLogs.push(`[host-stderr] ${text}`);
+    if (!text) return;
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^\[ipc-metric\]\s+id=(\S+)\s+method=(\S+)\s+queueWaitMs=([\d.]+)\s+handlerMs=([\d.]+)\s+envelopeMs=([\d.]+)\s+payloadChars=(\d+)\s+envelopeChars=(\d+)/.exec(line);
+      if (m) {
+        hostMetrics.push({
+          id: m[1],
+          method: m[2],
+          queueWaitMs: Number(m[3]),
+          handlerMs: Number(m[4]),
+          envelopeMs: Number(m[5]),
+          payloadChars: Number(m[6]),
+          envelopeChars: Number(m[7]),
+        });
+      } else {
+        ipcLogs.push(`[host-stderr] ${line}`);
+      }
+    }
   });
 
   const edge = spawn(edgePath, [
@@ -203,6 +236,18 @@ async function main() {
           const method = reqIdToMethod.get(env.id);
           if (method === 'revit.status' && env.ok && env.payloadJson) {
             revitStatusResult = JSON.parse(env.payloadJson);
+          } else if (method === 'conversion.getPreview' && env.ok) {
+            const parsedPreview = env.payloadJson && env.payloadJson !== 'null' ? JSON.parse(env.payloadJson) : null;
+            previewResponses.push({
+              id: env.id,
+              ok: env.ok,
+              payloadBytes: env.payloadJson ? Buffer.byteLength(env.payloadJson, 'utf8') : 0,
+              envelopeBytes: Buffer.byteLength(line, 'utf8'),
+              revision: parsedPreview?.revision ?? null,
+              entityCount: parsedPreview?.rawCadGraph?.entities?.length ?? 0,
+              blockCount: parsedPreview?.rawCadGraph?.blocks?.length ?? 0,
+              layerCount: parsedPreview?.rawCadGraph?.layers?.length ?? 0,
+            });
           } else if (method === 'conversion.start') {
             console.error('[smoke] conversion.start ->', JSON.stringify(env));
             if (env.ok && env.payloadJson) lastStartId = JSON.parse(env.payloadJson).id;
@@ -229,8 +274,39 @@ async function main() {
       source: `
         (() => {
           const listeners = [];
+          window.__smokeTelemetry = { parses: [], workerPosts: [], workerDones: [] };
+          const OrigWorker = window.Worker;
+          window.Worker = class extends OrigWorker {
+            constructor(url, opts) {
+              super(url, opts);
+              const createdAt = performance.now();
+              this.addEventListener('message', (ev) => {
+                window.__smokeTelemetry.workerDones.push({
+                  id: ev.data?.id ?? null,
+                  workerReadyMs: Math.round((performance.now() - createdAt) * 100) / 100,
+                });
+              });
+            }
+            postMessage(data, transfer) {
+              window.__smokeTelemetry.workerPosts.push({
+                id: data?.id ?? null,
+                entities: data?.entities?.length ?? 0,
+                blocks: data?.blocks?.length ?? 0,
+                chunked: Array.isArray(data?.rawJsonChunks),
+              });
+              return super.postMessage(data, transfer);
+            }
+          };
           window.__reviteerDeliver = (msg) => {
+            const t0 = performance.now();
             for (const fn of listeners) fn(msg);
+            const t1 = performance.now();
+            if (msg.includes('"rawCadGraph"') || msg.length > 50000) {
+              window.__smokeTelemetry.parses.push({
+                envelopeChars: msg.length,
+                deliverAndParseMs: Math.round((t1 - t0) * 100) / 100,
+              });
+            }
           };
           window.external = {
             sendMessage: (msg) => window.__reviteerSend(msg),
@@ -254,15 +330,21 @@ async function main() {
       30000,
     );
 
-    if (!revitStatusResult.connected) {
-      throw new Error(`Revit 2027 add-in is not connected (${JSON.stringify(revitStatusResult)}). IPC logs: ${ipcLogs.join(' | ')}`);
-    }
+    if (revitClosed) {
+      if (revitStatusResult.connected) {
+        throw new Error(`Expected Revit closed status in --revitClosed mode, got: ${JSON.stringify(revitStatusResult)}`);
+      }
+    } else {
+      if (!revitStatusResult.connected) {
+        throw new Error(`Revit 2027 add-in is not connected (${JSON.stringify(revitStatusResult)}). IPC logs: ${ipcLogs.join(' | ')}`);
+      }
 
-    await waitFor(
-      () => cdp.eval(`document.body.innerText.includes('Revit 2027 Connected')`),
-      'Revit 2027 Connected badge in UI',
-      15000,
-    );
+      await waitFor(
+        () => cdp.eval(`document.body.innerText.includes('Revit 2027 Connected')`),
+        'Revit 2027 Connected badge in UI',
+        15000,
+      );
+    }
 
     await waitFor(
       () => cdp.eval(`document.body.innerText.includes('Metric residential') && document.body.innerText.includes('reviteer-starter-metric.rte')`),
@@ -330,10 +412,96 @@ async function main() {
     );
 
     await waitFor(
-      () => cdp.eval(`Boolean(document.querySelector('[data-viewport-state="ready"]') && document.querySelector('canvas'))`),
-      'Viewport ready state after validation',
+      () => cdp.eval(`(() => {
+        const vp = document.querySelector('[data-viewport-state="ready"]');
+        const canvas = document.querySelector('canvas');
+        if (!vp || !canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        if (vp.innerText.includes('Sample preview')) return null;
+        return { width: rect.width, height: rect.height };
+      })()`),
+      'Production canvas ready state after validation',
       30000,
     );
+
+    // Assert actual canvas became ready through the production conversion.getPreview query (no fixture fallback)
+    const canvasAudit = await cdp.eval(`(() => {
+      const container = document.querySelector('[data-viewport-state="ready"]');
+      const canvas = container?.querySelector('canvas');
+      const rect = canvas ? canvas.getBoundingClientRect() : null;
+      const headerText = container?.innerText || '';
+      return {
+        hasReady: Boolean(container),
+        canvasWidth: rect?.width ?? 0,
+        canvasHeight: rect?.height ?? 0,
+        hasSampleFallbackText: headerText.includes('Sample preview'),
+        hasLevelText: headerText.includes('Level 1'),
+        telemetry: window.__smokeTelemetry,
+      };
+    })()`);
+    const prodPreview = previewResponses.filter((p) => p.entityCount > 0).at(-1);
+    const prodPreviewHostMetric = prodPreview
+      ? hostMetrics.find((m) => m.id === prodPreview.id)
+      : hostMetrics.filter((m) => m.method === 'conversion.getPreview' && m.payloadChars > 100).at(-1);
+
+    if (
+      !prodPreview ||
+      prodPreview.revision === null ||
+      prodPreview.revision < 1 ||
+      prodPreview.blockCount > 16 ||
+      !canvasAudit.hasReady ||
+      canvasAudit.canvasWidth <= 0 ||
+      canvasAudit.canvasHeight <= 0 ||
+      canvasAudit.hasSampleFallbackText ||
+      !canvasAudit.hasLevelText ||
+      !canvasAudit.telemetry?.workerDones?.length
+    ) {
+      throw new Error(`Production preview canvas verification failed: prodPreview=${JSON.stringify(prodPreview)}, canvasAudit=${JSON.stringify(canvasAudit)}`);
+    }
+
+    const lastParse = canvasAudit.telemetry?.parses?.at(-1);
+    const lastWorkerDone = canvasAudit.telemetry?.workerDones?.at(-1);
+    const previewBreakdown = {
+      queueWaitMs: prodPreviewHostMetric?.queueWaitMs ?? null,
+      hostSerializeMs: prodPreviewHostMetric
+        ? Math.round((prodPreviewHostMetric.handlerMs + prodPreviewHostMetric.envelopeMs) * 100) / 100
+        : null,
+      payloadBytes: prodPreview.payloadBytes,
+      envelopeBytes: prodPreview.envelopeBytes,
+      deliverAndParseMs: lastParse?.deliverAndParseMs ?? null,
+      workerReadyMs: lastWorkerDone?.workerReadyMs ?? null,
+      entities: prodPreview.entityCount,
+      blocks: prodPreview.blockCount,
+      layers: prodPreview.layerCount,
+      revision: prodPreview.revision,
+    };
+    console.error('[smoke] production preview metrics:', JSON.stringify(previewBreakdown));
+
+    if (revitClosed) {
+      const viewport3dOk = await cdp.eval(`(() => {
+        const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent && b.textContent.trim() === '3D BIM');
+        if (!btn) return false;
+        btn.click();
+        const canvas = document.querySelector('canvas');
+        const rect = canvas ? canvas.getBoundingClientRect() : null;
+        return Boolean(rect && rect.width > 0 && rect.height > 0 && document.querySelector('[data-viewport-state="ready"]'));
+      })()`);
+      if (!viewport3dOk) {
+        throw new Error('UI 3D BIM viewport did not remain in ready state with canvas (Revit closed).');
+      }
+      if (runtimeErrors.length > 0) {
+        throw new Error(`Uncaught runtime JS errors in shipped UI: ${runtimeErrors.join('; ')}`);
+      }
+      console.log(JSON.stringify({
+        status: 'PASS',
+        mode: 'revit-closed',
+        autoOutputInfo,
+        previewMetrics: previewBreakdown,
+        ipcCalls: ipcLogs.length,
+      }, null, 2));
+      return;
+    }
 
     // Open Pre-Flight Exceptions drawer and inspect review UI
     await cdp.eval(`(() => {

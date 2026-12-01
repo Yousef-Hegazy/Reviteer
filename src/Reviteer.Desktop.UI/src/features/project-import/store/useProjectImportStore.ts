@@ -44,6 +44,7 @@ function idleInputReset(validationRevision: number) {
     runMode: 'idle' as const,
     activeInputKey: null,
     validatedInputKey: null,
+    hostPreviewRevision: null as number | null,
     validationRevision: validationRevision + 1,
     isStartingJob: false,
     jobId: null,
@@ -136,6 +137,7 @@ export interface ProjectImportState {
   runMode: PipelineRunMode;
   activeInputKey: string | null;
   validatedInputKey: string | null;
+  hostPreviewRevision: number | null;
   validationRevision: number;
   importRevision: number;
   isStartingJob: boolean;
@@ -161,6 +163,12 @@ export interface ProjectImportState {
   startValidation: (inputKey?: string | null) => void;
   finishValidation: (outcome: ValidationOutcome, inputKey?: string | null, expectedRevision?: number) => void;
   failValidation: (message: string, expectedRevision?: number) => void;
+  cancelValidation: (expectedRevision?: number) => void;
+  setHostPreviewRevision: (
+    hostPreviewRevision: number | null,
+    warnings?: readonly string[],
+    expectedValidationRevision?: number,
+  ) => void;
   beginJobStart: () => void;
   startJob: (jobId: string, nowMs?: number, inputKey?: string | null) => void;
   applyPollSnapshot: (snapshot: ConversionJobSnapshot, nowMs?: number) => void;
@@ -226,6 +234,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   runMode: 'idle',
   activeInputKey: null,
   validatedInputKey: null,
+  hostPreviewRevision: null,
   validationRevision: 0,
   importRevision: 0,
   isStartingJob: false,
@@ -364,6 +373,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       runMode: 'validation',
       activeInputKey: inputKey,
       validatedInputKey: null,
+      hostPreviewRevision: null,
       validationRevision: state.validationRevision + 1,
       isStartingJob: false,
       jobId: null,
@@ -404,6 +414,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         warnings: dedupeStrings(outcome.warnings),
         error: outcome.errors[0] ?? null,
         validatedInputKey: outcome.valid ? (inputKey ?? state.activeInputKey) : null,
+        hostPreviewRevision: outcome.valid ? (outcome.revision ?? state.hostPreviewRevision) : null,
         elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
         startedAtMs: null,
       };
@@ -423,8 +434,46 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         jobStatus: 'failed',
         error: message,
         validatedInputKey: null,
+        hostPreviewRevision: null,
         startedAtMs: null,
         elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
+      };
+    }),
+
+  cancelValidation: (expectedRevision) =>
+    set((state) => {
+      if (
+        (expectedRevision !== undefined && state.validationRevision !== expectedRevision) ||
+        state.jobStatus === 'running' ||
+        state.isStartingJob
+      ) {
+        return state;
+      }
+      useViewportStore.getState().clearPreviewState();
+      usePreflightStore.getState().clearTemporaryMappings();
+      return {
+        runMode: 'validation',
+        validationRevision: state.validationRevision + 1,
+        jobStatus: 'cancelled',
+        validatedInputKey: null,
+        hostPreviewRevision: null,
+        error: null,
+        startedAtMs: null,
+        elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : state.elapsedMs,
+      };
+    }),
+
+  setHostPreviewRevision: (hostPreviewRevision, warnings, expectedValidationRevision) =>
+    set((state) => {
+      if (
+        expectedValidationRevision !== undefined &&
+        state.validationRevision !== expectedValidationRevision
+      ) {
+        return state;
+      }
+      return {
+        hostPreviewRevision,
+        warnings: warnings ? dedupeStrings(warnings) : state.warnings,
       };
     }),
 
@@ -548,6 +597,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       runMode: 'idle',
       activeInputKey: null,
       validatedInputKey: null,
+      hostPreviewRevision: null,
       validationRevision: state.validationRevision + 1,
       importRevision: state.importRevision + 1,
       isStartingJob: false,

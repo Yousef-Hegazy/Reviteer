@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { previewFixture, type ViewportPreview } from '@/features/viewport-3d/api/previewFixture';
+import { PREVIEW_CHUNK_BYTES, PREVIEW_IPC_TIMEOUT_MS } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryRequest, GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
@@ -175,7 +176,12 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(previewCalls).toBe(2));
-    expect(invokeSpy).toHaveBeenCalledWith('conversion.getPreview', undefined, 3000);
+    expect(invokeSpy).toHaveBeenCalledWith(
+      'conversion.getPreview',
+      { allowChunked: true, maxChunkBytes: PREVIEW_CHUNK_BYTES },
+      PREVIEW_IPC_TIMEOUT_MS,
+      expect.any(AbortSignal),
+    );
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
 
     const worker = MockWorker.instances[0];
@@ -261,5 +267,51 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
 
     renderViewport();
     expect(await screen.findByTestId('viewport-state-empty')).toHaveTextContent('لا توجد معاينة محمّلة');
+  });
+
+  it('supports localized progress, cancellation, and retry in loading state (EN & AR)', async () => {
+    window.external.sendMessage = vi.fn();
+    let chunkCallCount = 0;
+    const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') return [];
+      if (method === 'conversion.getPreview') {
+        chunkCallCount += 1;
+        if (chunkCallCount === 1) {
+          return {
+            revision: 4,
+            chunkIndex: 0,
+            totalChunks: 2,
+            totalChars: 20,
+            chunkData: '{"a":1,',
+            layers: ['A-WALL'],
+            levelName: 'Level 1',
+          };
+        }
+        return previewFixture;
+      }
+      if (method === 'conversion.getPreviewChunk') {
+        return await new Promise(() => {}); // keep pending so user can cancel
+      }
+      return true;
+    });
+
+    renderViewport();
+    expect(await screen.findByText('Downloading preview geometry (1 / 2)…')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByTestId('viewport-state-cancelled')).toHaveTextContent('Preview loading cancelled');
+    expect(invokeSpy).toHaveBeenCalledWith('conversion.cancelPreview', { revision: null }, PREVIEW_IPC_TIMEOUT_MS);
+
+    useShellStore.setState({ locale: 'ar' });
+    await i18n.changeLanguage('ar');
+    expect(screen.getByTestId('viewport-state-cancelled')).toHaveTextContent('تم إلغاء تحميل المعاينة');
+
+    fireEvent.click(screen.getByRole('button', { name: 'إعادة المحاولة' }));
+    await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
+    const worker = MockWorker.instances[0];
+    await act(async () => {
+      worker.emitResponse(makeGeometryResponse(worker.posted[0].id));
+    });
+    expect(await screen.findByTestId('viewport-state-ready')).toBeInTheDocument();
   });
 });

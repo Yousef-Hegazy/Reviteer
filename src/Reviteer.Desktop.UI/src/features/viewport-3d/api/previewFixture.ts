@@ -1,9 +1,20 @@
-import type { RawCadGraph, SemanticBuildingModel } from '@/shared/contracts/generated';
+import type { RawCadGraph, SemanticBuildingModel, ViewportPreviewResponse } from '@/shared/contracts/generated';
 
-export interface ViewportPreview {
+export interface ViewportPreview extends Omit<ViewportPreviewResponse, 'revision'> {
+  readonly revision?: number;
+  readonly rawCadGraph: RawCadGraph | ViewportPreviewResponse['rawCadGraph'];
+  readonly semanticModel: SemanticBuildingModel | ViewportPreviewResponse['semanticModel'];
+  readonly diagnostics?: Record<string, 'green' | 'amber' | 'red'>;
+  readonly rawJsonChunks?: readonly string[];
+  readonly layers?: readonly string[];
+  readonly levelName?: string | null;
+}
+
+export interface FixtureViewportPreview {
   rawCadGraph: RawCadGraph;
   semanticModel: SemanticBuildingModel;
-  diagnostics?: Record<string, 'green' | 'amber' | 'red'>;
+  diagnostics: Record<string, 'green' | 'amber' | 'red'>;
+  revision?: number;
 }
 
 const levelId = 'ground';
@@ -22,7 +33,7 @@ const entities: RawCadGraph['entities'] = [
   { id: 'grid-a', layer: 'S-GRID', type: 'LINE', points: [{x: 5000, y: -500, z: 0}, {x: 5000, y: 10500, z: 0}] },
   { id: 'xref-a', layer: 'XREF', type: 'LINE', xrefPath: 'site.dwg', points: [{x: -1000, y: -1000, z: 0}, {x: 15000, y: -1000, z: 0}] },
 ];
-export const previewFixture: ViewportPreview = {
+export const previewFixture: FixtureViewportPreview = {
   rawCadGraph: { sourceFileName: 'ksa-villa.dwg', units: 'mm', origin: {x: 0, y: 0, z: 0}, layers: ['A-WALL', 'S-GRID', 'XREF'].map(name => ({name, colorIndex: 7, isVisible: true})), entities, blocks: [] },
   semanticModel: {
     projectInfo: {name: 'KSA Villa', trueNorthAngleDeg: 0}, levels: [{id: levelId, name: 'Level 01 Ground', elevationMm: 0}],

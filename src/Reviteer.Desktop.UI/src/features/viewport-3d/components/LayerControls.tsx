@@ -14,6 +14,7 @@ export function LayerControls() {
   const xref = useViewportStore(s => s.xref);
   const toggleXref = useViewportStore(s => s.toggleXref);
   const names = Array.from(new Set([
+    ...(data?.layers ?? []),
     ...(data?.rawCadGraph.layers.map(l => l.name) ?? []),
     ...(data?.semanticModel.walls.map(w => w.sourceLayer).filter((x): x is string => Boolean(x)) ?? []),
     ...(data?.semanticModel.columns.map(c => c.sourceLayer).filter((x): x is string => Boolean(x)) ?? []),

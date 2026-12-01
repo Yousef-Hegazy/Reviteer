@@ -1,19 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
-import { AlertCircle, Box, Loader2, RefreshCw } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, Box, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { usePreflightValidationState } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
+import { useCancelValidationMutation } from '@/features/project-import/api/useConversionPipeline';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
-import { useViewportModelQuery } from '@/features/viewport-3d/api/useViewportModelQuery';
+import {
+  PREVIEW_IPC_TIMEOUT_MS,
+  useViewportModelQuery,
+  VIEWPORT_PREVIEW_QUERY_KEY,
+} from '@/features/viewport-3d/api/useViewportModelQuery';
 import { ViewportScene } from '@/features/viewport-3d/components/ViewportScene';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
 import type { GeometryWorkerMessage } from '@/features/viewport-3d/workers/geometryWorker';
+import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { Button } from '@/shared/ui/button';
+import { Progress } from '@/shared/ui/progress';
 
 type WorkerState =
   | { status: 'idle'; requestId: null; data: null; error: null }
@@ -43,13 +51,19 @@ function isWorkerErrorPayload(message: GeometryWorkerMessage): message is { id: 
 
 export function ViewportCanvas() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const { needsValidation } = usePreflightValidationState();
   const previewQuery = useViewportModelQuery();
+  const cancelValidationMutation = useCancelValidationMutation();
   const preview = previewQuery.data;
   const [workerState, setWorkerState] = useState<WorkerState>(IDLE_WORKER_STATE);
   const [workerRetry, setWorkerRetry] = useState(0);
   const workerSeqRef = useRef(0);
+  const activeWorkerRef = useRef<Worker | null>(null);
+  const previewProgress = useViewportStore((s) => s.previewProgress);
+  const previewCancelled = useViewportStore((s) => s.previewCancelled);
+  const setPreviewCancelled = useViewportStore((s) => s.setPreviewCancelled);
   const mode = useShellStore((s) => s.cameraMode);
   const setMode = useShellStore((s) => s.setCameraMode);
   const grid = useViewportStore((s) => s.grid);
@@ -62,7 +76,7 @@ export function ViewportCanvas() {
   const selected = useViewportStore((s) => s.selected);
 
   useEffect(() => {
-    if (!preview || previewQuery.isError) {
+    if (!preview || previewQuery.isError || previewCancelled) {
       setWorkerState(IDLE_WORKER_STATE);
       return;
     }
@@ -74,6 +88,7 @@ export function ViewportCanvas() {
     let worker: Worker;
     try {
       worker = new Worker(new URL('../workers/geometryWorker.ts', import.meta.url), { type: 'module' });
+      activeWorkerRef.current = worker;
     } catch (error) {
       setWorkerState({
         status: 'error',
@@ -130,17 +145,24 @@ export function ViewportCanvas() {
     };
 
     try {
-      worker.postMessage({
-        id: requestId,
-        entities: preview.rawCadGraph.entities,
-        blocks: preview.rawCadGraph.blocks,
-        walls: preview.semanticModel.walls,
-        openings: preview.semanticModel.openings,
-        levels: preview.semanticModel.levels,
-        rooms: preview.semanticModel.rooms,
-        columns: preview.semanticModel.columns,
-        slabs: preview.semanticModel.floorSlabs,
-      });
+      if (preview.rawJsonChunks && preview.rawJsonChunks.length > 0) {
+        worker.postMessage({
+          id: requestId,
+          rawJsonChunks: preview.rawJsonChunks,
+        });
+      } else {
+        worker.postMessage({
+          id: requestId,
+          entities: preview.rawCadGraph.entities,
+          blocks: preview.rawCadGraph.blocks,
+          walls: preview.semanticModel.walls,
+          openings: preview.semanticModel.openings,
+          levels: preview.semanticModel.levels,
+          rooms: preview.semanticModel.rooms,
+          columns: preview.semanticModel.columns,
+          slabs: preview.semanticModel.floorSlabs,
+        });
+      }
     } catch (error) {
       setWorkerState({
         status: 'error',
@@ -152,22 +174,27 @@ export function ViewportCanvas() {
 
     return () => {
       disposed = true;
+      if (activeWorkerRef.current === worker) {
+        activeWorkerRef.current = null;
+      }
       worker.terminate();
     };
-  }, [preview, previewQuery.isError, workerRetry]);
+  }, [preview, previewCancelled, previewQuery.isError, workerRetry]);
 
   const isValidating = jobStatus === 'validating';
   const isQueryLoading = previewQuery.isFetching && !preview;
-  const isWorkerLoading = Boolean(preview) && !previewQuery.isError && workerState.status === 'loading';
-  const isLoading = isValidating || isQueryLoading || isWorkerLoading;
+  const isWorkerLoading = Boolean(preview) && !previewQuery.isError && !previewCancelled && workerState.status === 'loading';
+  const isLoading = !previewCancelled && (isValidating || isQueryLoading || isWorkerLoading);
 
   const isQueryError = !isValidating && previewQuery.isError;
   const isWorkerError = !isValidating && !isQueryError && Boolean(preview) && workerState.status === 'error';
   const isError = isQueryError || isWorkerError;
+  const isCancelled = !isLoading && !isError && previewCancelled;
 
   const isReady =
     !isLoading &&
     !isError &&
+    !isCancelled &&
     Boolean(preview) &&
     workerState.status === 'ready' &&
     hasRenderableGeometry(workerState.data);
@@ -176,9 +203,11 @@ export function ViewportCanvas() {
     ? 'loading'
     : isError
       ? 'error'
-      : isReady
-        ? 'ready'
-        : 'empty';
+      : isCancelled
+        ? 'cancelled'
+        : isReady
+          ? 'ready'
+          : 'empty';
 
   const errorDetail = isQueryError
     ? (previewQuery.error instanceof Error && previewQuery.error.message
@@ -189,6 +218,15 @@ export function ViewportCanvas() {
       : t('viewport.states.workerErrorDesc'));
 
   const handleRetry = () => {
+    if (isCancelled) {
+      setPreviewCancelled(false);
+      if (preview) {
+        setWorkerRetry((count) => count + 1);
+      } else {
+        void previewQuery.refetch();
+      }
+      return;
+    }
     if (isQueryError) {
       void previewQuery.refetch();
       return;
@@ -197,6 +235,40 @@ export function ViewportCanvas() {
       setWorkerRetry((count) => count + 1);
     }
   };
+
+  const handleCancel = () => {
+    if (isValidating) {
+      cancelValidationMutation.mutate();
+      return;
+    }
+    workerSeqRef.current += 1;
+    if (activeWorkerRef.current) {
+      activeWorkerRef.current.terminate();
+      activeWorkerRef.current = null;
+    }
+    setWorkerState(IDLE_WORKER_STATE);
+    setPreviewCancelled(true);
+    void queryClient.cancelQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+    void photinoBridge
+      .invoke('conversion.cancelPreview', { revision: preview?.revision ?? null }, PREVIEW_IPC_TIMEOUT_MS)
+      .catch(() => {});
+  };
+
+  const loadingDetail = isValidating
+    ? t('viewport.states.validatingDesc')
+    : isWorkerLoading
+      ? t('viewport.states.buildingGeometry')
+      : previewProgress && previewProgress.total > 1
+        ? t('viewport.states.transferringChunks', {
+            loaded: previewProgress.loaded,
+            total: previewProgress.total,
+          })
+        : t('viewport.states.loadingDesc');
+
+  const transferPercent =
+    previewProgress && previewProgress.total > 1
+      ? Math.round((previewProgress.loaded / previewProgress.total) * 100)
+      : null;
 
   const emptyMessage = needsValidation
     ? t('viewport.states.emptyNeedsValidation')
@@ -213,7 +285,7 @@ export function ViewportCanvas() {
         <span>
           {preview === previewFixture
             ? t('viewport.level')
-            : (preview?.semanticModel.levels[0]?.name ?? t('viewport.level'))}{' '}
+            : (preview?.levelName ?? preview?.semanticModel.levels[0]?.name ?? t('viewport.level'))}{' '}
           · 1:50 · {t('viewport.units')}
         </span>
         <Coordinates />
@@ -240,16 +312,55 @@ export function ViewportCanvas() {
           data-testid="viewport-state-loading"
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6"
         >
-          <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-2 rounded-lg border border-border bg-card px-5 py-4 text-center shadow-sm">
+          <div className="pointer-events-auto flex w-full max-w-sm flex-col items-center gap-2.5 rounded-lg border border-border bg-card px-5 py-4 text-center shadow-sm">
             <Loader2 className="size-5 animate-spin text-primary" aria-hidden="true" />
             <p className="text-sm font-medium text-foreground">
               {t('viewport.states.loadingTitle')}
             </p>
             <p className="text-xs text-muted-foreground">
-              {isWorkerLoading
-                ? t('viewport.states.buildingGeometry')
-                : t('viewport.states.loadingDesc')}
+              {loadingDetail}
             </p>
+            {transferPercent !== null && (
+              <Progress value={transferPercent} className="h-1.5 w-full" />
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={handleCancel}
+              className="gap-1.5 text-xs"
+            >
+              <XCircle className="size-3.5" aria-hidden="true" />
+              <span>{t('viewport.states.cancel')}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {viewportState === 'cancelled' && (
+        <div
+          role="status"
+          data-testid="viewport-state-cancelled"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6"
+        >
+          <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-2.5 rounded-lg border border-border bg-card px-5 py-4 text-center shadow-sm">
+            <XCircle className="size-5 text-muted-foreground" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground">
+              {t('viewport.states.cancelledTitle')}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t('viewport.states.cancelledDesc')}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleRetry}
+              className="gap-1.5 text-xs"
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              <span>{t('viewport.states.retry')}</span>
+            </Button>
           </div>
         </div>
       )}

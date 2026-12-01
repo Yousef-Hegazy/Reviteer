@@ -1,14 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CadBlock, CadEntity, OpeningElement, WallElement } from '@/shared/contracts/generated';
+import type {
+  ViewportCadBlock,
+  ViewportCadEntity,
+  ViewportOpeningElement,
+  ViewportPreviewResponse,
+  ViewportWallElement,
+} from '@/shared/contracts/generated';
 import { buildGeometry, type GeometryRequest } from './geometryBuilder';
+import type { GeometryWorkerChunkRequest } from './geometryWorker';
 
-const wall: WallElement = { id: 'w', levelId: 'l', start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, thicknessMm: 2, heightMm: 10, heightSource: 'ProfileDefault', role: 'Interior', sourceLayer: 'A-WALL' };
-const opening: OpeningElement = { id: 'o', wallId: 'w', kind: 'Window', position: { x: 5, y: 0 }, widthMm: 4, heightMm: 4, sillHeightMm: 3, heightSource: 'ProfileDefault', usage: 'Standard' };
+const wall: ViewportWallElement = { id: 'w', levelId: 'l', start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, thicknessMm: 2, heightMm: 10, sourceLayer: 'A-WALL' };
+const opening: ViewportOpeningElement = { id: 'o', wallId: 'w', position: { x: 5, y: 0 }, widthMm: 4, heightMm: 4, sillHeightMm: 3 };
 const request = (overrides: Partial<GeometryRequest> = {}): GeometryRequest => ({ id: 'job', entities: [], walls: [], openings: [], levels: [], ...overrides });
 
 describe('geometry builder', () => {
   it('batches CAD segments by layer and closes polylines', () => {
-    const entity: CadEntity = { id: 'e', layer: 'A', type: 'LWPOLYLINE', isClosed: true, points: [{ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }, { x: 7, y: 8, z: 9 }] };
+    const entity: ViewportCadEntity = { id: 'e', layer: 'A', type: 'LWPOLYLINE', isClosed: true, points: [{ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }, { x: 7, y: 8, z: 9 }] };
     const result = buildGeometry(request({ entities: [entity, { ...entity, layer: 'B', isClosed: false }] }));
     expect(result.id).toBe('job');
     expect([...result.cad.A.positions.slice(0, 6)]).toEqual([1, 3, 2, 4, 6, 5]);
@@ -35,7 +42,7 @@ describe('geometry builder', () => {
   it('groups 3D wall and column batches by sourceLayer for spotlighting', () => {
     const wallA: WallElement = { ...wall, id: 'w-a', sourceLayer: 'E-B-WALL' };
     const wallB: WallElement = { ...wall, id: 'w-b', sourceLayer: 'A-PARAPET' };
-    const colA = { id: 'c-a', levelId: 'l', position: { x: 20, y: 20 }, shape: 'Rectangular' as const, widthMm: 400, depthMm: 400, heightMm: 3000, rotationDeg: 0, heightSource: 'ProfileDefault' as const, sourceLayer: 'S-COLM' };
+    const colA = { id: 'c-a', levelId: 'l', position: { x: 20, y: 20 }, widthMm: 400, depthMm: 400, heightMm: 3000, rotationDeg: 0, sourceLayer: 'S-COLM' };
     const colB = { ...colA, id: 'c-b', position: { x: 40, y: 40 }, sourceLayer: 'S-COLS-MISC' };
     const result = buildGeometry(request({ walls: [wallA, wallB], columns: [colA, colB] }));
     expect(Object.keys(result.walls)).toEqual(['E-B-WALL', 'A-PARAPET']);
@@ -46,29 +53,91 @@ describe('geometry builder', () => {
     expect(result.columns['S-COLS-MISC'].ranges.map(r => r.id)).toEqual(['c-b']);
   });
   it('tessellates circles and curved polyline segments', () => {
-    const circle: CadEntity = { id: 'c', layer: 'A', type: 'CIRCLE', points: [{ x: 0, y: 0, z: 0 }], radiusMm: 5 };
-    const curve: CadEntity = { id: 'p', layer: 'B', type: 'LWPOLYLINE', points: [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }], vertexBulges: [1] };
+    const circle: ViewportCadEntity = { id: 'c', layer: 'A', type: 'CIRCLE', points: [{ x: 0, y: 0, z: 0 }], radiusMm: 5 };
+    const curve: ViewportCadEntity = { id: 'p', layer: 'B', type: 'LWPOLYLINE', points: [{ x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }], vertexBulges: [1] };
     const result = buildGeometry(request({ entities: [circle, curve] }));
     expect(result.cad.A.indices.length).toBe(72);
     expect(result.cad.B.indices.length).toBe(36);
     expect(Math.min(...Array.from(result.cad.B.positions).filter((_, i) => i % 3 === 2))).toBeCloseTo(-5);
   });
   it('expands INSERT block geometry with insert offset, basePoint, scale, and rotation onto insert layer', () => {
-    const block: CadBlock = {
+    const block: ViewportCadBlock = {
       name: 'col_gf',
       basePoint: { x: 100, y: 200, z: 0 },
-      attributes: [],
       entities: [
         { id: 'c1', layer: 'INNER', type: 'LWPOLYLINE', isClosed: true, points: [{ x: 100, y: 200, z: 0 }, { x: 500, y: 200, z: 0 }, { x: 500, y: 400, z: 0 }, { x: 100, y: 400, z: 0 }] },
       ],
     };
-    const insert: CadEntity = { id: 'ins-1', layer: 'COL', type: 'INSERT', blockName: 'col_gf', points: [{ x: 1000, y: 2000, z: 0 }], scale: { x: 1, y: 1, z: 1 }, rotationDeg: 0 };
+    const insert: ViewportCadEntity = { id: 'ins-1', layer: 'COL', type: 'INSERT', blockName: 'col_gf', points: [{ x: 1000, y: 2000, z: 0 }], scale: { x: 1, y: 1, z: 1 }, rotationDeg: 0 };
     const result = buildGeometry(request({ entities: [insert], blocks: [block] }));
     expect(result.cad.COL.indices.length).toBe(8);
     expect(result.cad.COL.ranges).toEqual([{ id: 'ins-1', start: 0, count: 8 }]);
     expect(result.bounds).toEqual({ minX: 1000, maxX: 1400, minZ: 2000, maxZ: 2200 });
   });
+  it('preserves nested INSERT transforms, IDs, and layer toggles from ViewportCadGraph', () => {
+    const inner: ViewportCadBlock = {
+      name: 'Inner',
+      basePoint: { x: 0, y: 0, z: 0 },
+      entities: [{ id: 'seg', layer: 'INNER-L', type: 'LINE', points: [{ x: 0, y: 0, z: 0 }, { x: 100, y: 0, z: 0 }] }],
+    };
+    const outer: ViewportCadBlock = {
+      name: 'Outer',
+      basePoint: { x: 10, y: 10, z: 0 },
+      entities: [{ id: 'nested-ins', layer: 'OUTER-L', type: 'INSERT', blockName: 'inner', points: [{ x: 20, y: 10, z: 0 }], rotationDeg: 90, scale: { x: 2, y: 2, z: 1 } }],
+    };
+    const topInsert: ViewportCadEntity = {
+      id: 'top-id',
+      layer: 'A-FURN',
+      type: 'INSERT',
+      blockName: 'outer',
+      points: [{ x: 1000, y: 2000, z: 0 }],
+      rotationDeg: 0,
+      scale: { x: 1, y: 1, z: 1 },
+    };
+    const result = buildGeometry(request({ entities: [topInsert], blocks: [outer, inner] }));
+    expect(Object.keys(result.cad)).toEqual(['A-FURN']);
+    expect(result.cad['A-FURN'].ranges).toEqual([{ id: 'top-id', start: 0, count: 2 }]);
+    expect(Array.from(result.cad['A-FURN'].positions)).toEqual([1010, 0, 2000, 1010, 0, 2200]);
+  });
+  it('parses chunked raw JSON inside worker and builds 50,000-entity large drawing', async () => {
+    vi.resetModules();
+    let posted: unknown = null;
+    let transferred: Transferable[] = [];
+    const worker = {
+      onmessage: (_event: MessageEvent<GeometryWorkerChunkRequest>) => { void _event; },
+      postMessage: (value: unknown, options?: { transfer?: Transferable[] }) => {
+        posted = value;
+        transferred = options?.transfer ?? [];
+      },
+    };
+    vi.stubGlobal('self', worker);
+    try {
+      await import('./geometryWorker');
+      const entities: ViewportCadEntity[] = Array.from({ length: 50_000 }, (_, i) => ({
+        id: `e-${i}`,
+        layer: i % 2 === 0 ? 'A-WALL' : 'A-GRID',
+        type: 'LINE',
+        points: [{ x: i, y: 0, z: 0 }, { x: i + 1, y: 10, z: 0 }],
+      }));
+      const payload: ViewportPreviewResponse = {
+        revision: 3,
+        rawCadGraph: { layers: [], entities, blocks: [] },
+        semanticModel: { levels: [], walls: [], openings: [], floorSlabs: [], rooms: [], columns: [] },
+      };
+      const json = JSON.stringify(payload);
+      const mid = Math.floor(json.length / 2);
+      worker.onmessage({ data: { id: 'large-1', rawJsonChunks: [json.slice(0, mid), json.slice(mid)] } } as MessageEvent<GeometryWorkerChunkRequest>);
+      const resp = posted as { id: string; cad: Record<string, { indices: Uint32Array; ranges: unknown[] }> };
+      expect(resp.id).toBe('large-1');
+      expect(resp.cad['A-WALL'].ranges).toHaveLength(25_000);
+      expect(resp.cad['A-GRID'].ranges).toHaveLength(25_000);
+      expect(transferred.length).toBe(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('posts all buffers as transferables', async () => {
+    vi.resetModules();
     let transferred: Transferable[] = [];
     const worker = { onmessage: (_event: MessageEvent<GeometryRequest>) => { void _event; }, postMessage: (_value: unknown, options: { transfer: Transferable[] }) => { transferred = options.transfer; } };
     vi.stubGlobal('self', worker);

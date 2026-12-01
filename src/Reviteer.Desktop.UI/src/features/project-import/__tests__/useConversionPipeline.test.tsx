@@ -4,12 +4,17 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   useCancelConversionMutation,
+  useCancelValidationMutation,
   useConversionPollQuery,
   useCurrentConversionRequest,
   useStartConversionMutation,
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
-import { usePreflightValidationState } from '@/features/preflight-exceptions/api/usePreflightExceptions';
+import {
+  useApplyTier1OverrideMutation,
+  useExcludeElementsMutation,
+  usePreflightValidationState,
+} from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { useFirmProfilesQuery } from '@/features/project-import/api/useFirmProfilesQuery';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
@@ -277,5 +282,102 @@ describe('project-import IPC hooks', () => {
     await waitFor(() => expect(result.current.current.request?.arabicCadNormalization).toBe(false));
     expect(result.current.validation.hasValidatedCurrentInputs).toBe(false);
     expect(result.current.validation.needsValidation).toBe(true);
+  });
+
+  it('orders rapid mapping mutations, skips redundant validate on host revision ack, and cancels validation cleanly', async () => {
+    const previousSend = window.external.sendMessage;
+    window.external.sendMessage = vi.fn();
+    const callOrder: string[] = [];
+    let releaseFirstOverride!: () => void;
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      callOrder.push(method);
+      if (method === 'profiles.list') return [];
+      if (method === 'conversion.validate') {
+        return { valid: true, warnings: [], errors: [], revision: 1 };
+      }
+      if (method === 'preflight.applyOverride') {
+        await new Promise<void>((resolve) => {
+          releaseFirstOverride = resolve;
+        });
+        return { ok: true, revision: 2, warnings: [] };
+      }
+      if (method === 'preflight.excludeElements') {
+        return { ok: true, revision: 3, warnings: [] };
+      }
+      return true;
+    });
+
+    try {
+      useProjectImportStore.getState().addFiles([
+        {
+          id: 'c:/cad/plan.dwg::10',
+          name: 'Plan.dwg',
+          path: 'C:/cad/Plan.dwg',
+          sizeBytes: 10,
+          kind: 'dwg',
+          role: 'primary',
+          status: 'ready',
+        },
+      ]);
+
+      const wrapper = createWrapper();
+      const { result } = renderHook(
+        () => ({
+          current: useCurrentConversionRequest(),
+          validate: useValidateConversionMutation(),
+          cancelValidate: useCancelValidationMutation(),
+          applyOverride: useApplyTier1OverrideMutation(),
+          excludeElements: useExcludeElementsMutation(),
+        }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await result.current.validate.mutateAsync(result.current.current.request!);
+      });
+      expect(useProjectImportStore.getState().hostPreviewRevision).toBe(1);
+
+      let p1!: Promise<unknown>;
+      let p2!: Promise<unknown>;
+      act(() => {
+        p1 = result.current.applyOverride.mutateAsync({
+          elementId: 'e1',
+          cadLayer: 'A-WALL',
+          applyToLayer: true,
+          category: 'Walls',
+          family: 'Basic Wall',
+          levelName: 'Level 1',
+          heightMm: 3000,
+          sillMm: 0,
+        });
+        p2 = result.current.excludeElements.mutateAsync(['e2']);
+      });
+
+      await waitFor(() => expect(callOrder).toContain('preflight.applyOverride'));
+      // Second mutation must wait in FIFO order until first finishes
+      expect(callOrder).not.toContain('preflight.excludeElements');
+
+      await act(async () => {
+        releaseFirstOverride();
+        await Promise.all([p1, p2]);
+      });
+
+      expect(callOrder.filter((m) => m === 'conversion.validate')).toHaveLength(1);
+      expect(callOrder.indexOf('preflight.applyOverride')).toBeLessThan(callOrder.indexOf('preflight.excludeElements'));
+      expect(useProjectImportStore.getState().hostPreviewRevision).toBe(3);
+
+      // Cancel in-flight validation bumps revision and clears preview
+      act(() => {
+        useProjectImportStore.getState().startValidation('k1');
+      });
+      await act(async () => {
+        await result.current.cancelValidate.mutateAsync();
+      });
+      expect(useProjectImportStore.getState().jobStatus).toBe('cancelled');
+      expect(callOrder).toContain('conversion.clearPreview');
+    } finally {
+      window.external.sendMessage = previousSend;
+    }
   });
 });

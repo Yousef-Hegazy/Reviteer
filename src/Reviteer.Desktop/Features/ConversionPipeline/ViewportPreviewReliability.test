@@ -1,0 +1,320 @@
+using System.Collections.Concurrent;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.Health;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class ViewportPreviewReliabilityTests
+{
+    [Fact]
+    public void ViewportPreviewBuilderKeepsOnlyReachableBlocksAndDisplayFields()
+    {
+        var blocks = new List<CadBlock>
+        {
+            new("Outer", [
+                new CadEntity("o-line", "A-WALL", "LINE", [new(0, 0, 0), new(100, 0, 0)], Text: "unused", BlockName: null)
+                {
+                    Normal = new(0, 0, 1),
+                    Attributes = [new CadBlockTag("TAG", "VAL")]
+                },
+                new CadEntity("o-ins", "A-WALL", "INSERT", [new(100, 200, 0)], BlockName: "inner")
+                {
+                    RotationDeg = 90,
+                    Scale = new(2, 2, 1)
+                }
+            ], [new CadBlockTag("BLK", "OUT")])
+            { BasePoint = new(10, 20, 0), XrefPath = "site.dwg" },
+            new("Inner", [
+                new CadEntity("i-poly", "A-COLS", "LWPOLYLINE", [new(0, 0, 0), new(50, 0, 0), new(50, 50, 0)])
+                {
+                    IsClosed = true,
+                    VertexBulges = [0, 0.5, 0],
+                    Text = "strip-me",
+                    Normal = new(0, 0, 1)
+                }
+            ], [])
+            { BasePoint = new(5, 5, 0) }
+        };
+
+        for (var i = 0; i < 60; i++)
+        {
+            blocks.Add(new CadBlock($"DeadBlock-{i}", [
+                new CadEntity($"dead-{i}", "0", "INSERT", [new(0, 0, 0)], BlockName: $"DeadBlock-{(i + 1) % 60}")
+            ], []));
+        }
+
+        var raw = new RawCadGraph
+        {
+            SourceFileName = "test.dwg",
+            Units = "mm",
+            Layers = [new CadLayer("A-WALL", 1), new CadLayer("0", 7)],
+            Entities = [
+                new CadEntity("top-ins", "A-WALL", "INSERT", [new(500, 600, 0)], Text: "top-text", BlockName: "outer")
+                {
+                    RotationDeg = 45,
+                    Scale = new(1.5, 1.5, 1),
+                    XrefPath = "xref.dwg",
+                    Attributes = [new CadBlockTag("A", "B")]
+                }
+            ],
+            Blocks = blocks
+        };
+
+        var model = new SemanticBuildingModel
+        {
+            ProjectInfo = new ProjectInfo { Name = "IgnoreMe" },
+            Levels = [new BuildingLevel("lvl-1", "Level 1", 0)],
+            Walls = [new WallElement("w-1", "lvl-1", new(0, 0), new(1000, 0), 200, 3000) { SourceLayer = "A-WALL", TypeName = "StripType" }],
+            Openings = [new OpeningElement("op-1", "w-1", OpeningKind.Door, new(500, 0), 900, 2100) { FamilyName = "StripFamily" }],
+            Columns = [new ColumnElement("col-1", "lvl-1", new(200, 200), ColumnShape.Rectangular, 400, 400, 3000, 30) { SourceLayer = "S-COL", FamilyName = "StripCol" }],
+            FloorSlabs = [new FloorSlab("slab-1", "lvl-1", [new(0, 0), new(1000, 0), new(1000, 1000)], 200) { FamilyName = "StripSlab" }],
+            Rooms = [new RoomElement("rm-1", "lvl-1", "Majlis", [new(0, 0), new(500, 0), new(500, 500)])],
+            Grids = [new GridLine("g-1", "A", new(0, 0), new(0, 1000))]
+        };
+
+        var dto = ViewportPreviewBuilder.Build(7, new ConversionPreview(raw, model, [], []), TestContext.Current.CancellationToken);
+        Assert.Equal(7, dto.Revision);
+        Assert.Equal(["Outer", "Inner"], dto.RawCadGraph.Blocks.Select(b => b.Name).ToArray());
+        Assert.Equal(2, dto.RawCadGraph.Layers.Count);
+
+        var top = Assert.Single(dto.RawCadGraph.Entities);
+        Assert.Equal("top-ins", top.Id);
+        Assert.Equal("A-WALL", top.Layer);
+        Assert.Equal("xref.dwg", top.XrefPath);
+        Assert.Equal(45, top.RotationDeg);
+        Assert.Equal(new Point3(1.5, 1.5, 1), top.Scale);
+
+        var json = JsonSerializer.Serialize(dto, ReviteerJsonContext.Default.ViewportPreviewResponse);
+        Assert.DoesNotContain("DeadBlock", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("strip-me", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("StripType", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("IgnoreMe", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("normal", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("attributes", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChunkedPreviewTransfersLargeDrawingAndRejectsStaleRevision()
+    {
+        using var fixture = new Fixture();
+        var entities = Enumerable.Range(0, 2500)
+            .Select(i => new CadEntity($"e-{i}", i % 2 == 0 ? "A-WALL" : "A-GRID", "LINE", [new(i * 10, 0, 0), new(i * 10 + 5, 100, 0)]))
+            .ToArray();
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("A-WALL", 1), new CadLayer("A-GRID", 2)],
+            Entities = entities
+        };
+        var session = new PreviewSession(new ConversionPipelineFacade(fixture.Guard, new FixedGraphStages(graph)));
+        var ct = TestContext.Current.CancellationToken;
+        await session.ValidateAsync(fixture.Request, ct);
+        var rev = session.CurrentRevision;
+
+        var previewHandler = new GetConversionPreviewHandler(session);
+        var chunkHandler = new GetConversionPreviewChunkHandler(session);
+        var reqPayload = JsonSerializer.Serialize(new GetConversionPreviewRequest(rev, MaxChunkBytes: 32 * 1024, AllowChunked: true), ReviteerJsonContext.Default.GetConversionPreviewRequest);
+        var firstReply = await previewHandler.HandleAsync(new IpcRequestEnvelope("1", "conversion.getPreview", reqPayload), ct);
+        Assert.True(firstReply.Ok);
+
+        var firstChunk = JsonSerializer.Deserialize(firstReply.PayloadJson!, ReviteerJsonContext.Default.ViewportPreviewChunkResponse)!;
+        Assert.True(firstChunk.TotalChunks > 1);
+        Assert.Equal(rev, firstChunk.Revision);
+        Assert.Contains("A-WALL", firstChunk.Layers!);
+
+        var sb = new StringBuilder(firstChunk.TotalChars);
+        sb.Append(firstChunk.ChunkData);
+        for (var idx = 1; idx < firstChunk.TotalChunks; idx++)
+        {
+            var chunkReq = JsonSerializer.Serialize(new GetConversionPreviewChunkRequest(rev, idx), ReviteerJsonContext.Default.GetConversionPreviewChunkRequest);
+            var reply = await chunkHandler.HandleAsync(new IpcRequestEnvelope($"c-{idx}", "conversion.getPreviewChunk", chunkReq), ct);
+            Assert.True(reply.Ok);
+            var chunk = JsonSerializer.Deserialize(reply.PayloadJson!, ReviteerJsonContext.Default.ViewportPreviewChunkResponse)!;
+            sb.Append(chunk.ChunkData);
+        }
+
+        var reassembled = JsonSerializer.Deserialize(sb.ToString(), ReviteerJsonContext.Default.ViewportPreviewResponse)!;
+        Assert.Equal(2500, reassembled.RawCadGraph.Entities.Count);
+        Assert.Equal(rev, reassembled.Revision);
+
+        // Mismatched expectedRevision returns null
+        var staleReq = JsonSerializer.Serialize(new GetConversionPreviewRequest(rev + 99), ReviteerJsonContext.Default.GetConversionPreviewRequest);
+        var staleReply = await previewHandler.HandleAsync(new IpcRequestEnvelope("stale", "conversion.getPreview", staleReq), ct);
+        Assert.Equal("null", staleReply.PayloadJson);
+
+        // Advancing session invalidates stale chunk fetches
+        await session.ValidateAsync(fixture.Request, ct);
+        var staleChunkReq = JsonSerializer.Serialize(new GetConversionPreviewChunkRequest(rev, 1), ReviteerJsonContext.Default.GetConversionPreviewChunkRequest);
+        var staleChunkReply = await chunkHandler.HandleAsync(new IpcRequestEnvelope("stale-c", "conversion.getPreviewChunk", staleChunkReq), ct);
+        Assert.False(staleChunkReply.Ok);
+    }
+
+    [Fact]
+    public async Task IpcDispatcherRunsReadsConcurrentlyKeepsMutationsOrderedAndSurvivesCancel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var releaseSlowProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowProbeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mutationOrder = new ConcurrentQueue<string>();
+        var firstMutationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstMutation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var responses = new ConcurrentQueue<IpcResponseEnvelope>();
+
+        var handlers = new IIpcRequestHandler[]
+        {
+            new DelegateHandler("revit.status", async (_, token) =>
+            {
+                slowProbeStarted.TrySetResult();
+                await releaseSlowProbe.Task.WaitAsync(token);
+                return "closed";
+            }),
+            new DelegateHandler("conversion.getPreview", (_, _) => Task.FromResult("fast-preview")),
+            new OrderedDelegateHandler("preflight.applyOverride", async (req, token) =>
+            {
+                if (req.Id == "m1")
+                {
+                    firstMutationStarted.TrySetResult();
+                    await releaseFirstMutation.Task.WaitAsync(token);
+                }
+                mutationOrder.Enqueue(req.Id);
+                return req.Id;
+            }),
+            new OrderedDelegateHandler("conversion.validate", (_, token) =>
+                Task.FromException<string>(new OperationCanceledException("Superseded validation", token)))
+        };
+
+        var dispatcher = new IpcDispatcher(handlers, NullLogger<IpcDispatcher>.Instance);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var runTask = Task.Run(() => dispatcher.RunAsync(json =>
+        {
+            var env = JsonSerializer.Deserialize(json, ReviteerJsonContext.Default.IpcResponseEnvelope)!;
+            responses.Enqueue(env);
+        }, cts.Token), ct);
+
+        // Slow probe starts, fast read must not stall behind it
+        dispatcher.EnqueueRawMessage(JsonSerializer.Serialize(new IpcRequestEnvelope("probe", "revit.status"), ReviteerJsonContext.Default.IpcRequestEnvelope));
+        await slowProbeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        dispatcher.EnqueueRawMessage(JsonSerializer.Serialize(new IpcRequestEnvelope("fast", "conversion.getPreview"), ReviteerJsonContext.Default.IpcRequestEnvelope));
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!responses.Any(r => r.Id == "fast") && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(15, ct);
+        }
+        Assert.Contains(responses, r => r.Id == "fast" && r.Ok);
+
+        // Mutations execute strictly in arrival order and cancelled validation does not kill dispatcher
+        dispatcher.EnqueueRawMessage(JsonSerializer.Serialize(new IpcRequestEnvelope("m1", "preflight.applyOverride"), ReviteerJsonContext.Default.IpcRequestEnvelope));
+        await firstMutationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        dispatcher.EnqueueRawMessage(JsonSerializer.Serialize(new IpcRequestEnvelope("cancel-me", "conversion.validate"), ReviteerJsonContext.Default.IpcRequestEnvelope));
+        dispatcher.EnqueueRawMessage(JsonSerializer.Serialize(new IpcRequestEnvelope("m2", "preflight.applyOverride"), ReviteerJsonContext.Default.IpcRequestEnvelope));
+        releaseFirstMutation.SetResult();
+        releaseSlowProbe.SetResult();
+
+        dispatcher.Complete();
+        await runTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(["m1", "m2"], mutationOrder.ToArray());
+        var cancelledEnv = Assert.Single(responses, r => r.Id == "cancel-me");
+        Assert.False(cancelledEnv.Ok);
+        Assert.Contains("cancelled", cancelledEnv.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(responses, r => r.Id == "m2" && r.Ok);
+    }
+
+    [Fact]
+    public async Task LargeSyntheticDrawingBuildsBoundedChunkedPreviewWithinBudget()
+    {
+        using var fixture = new Fixture();
+        const int count = 50_000;
+        var entities = new CadEntity[count];
+        for (var i = 0; i < count; i++)
+        {
+            entities[i] = new CadEntity(
+                $"e-{i}",
+                i % 3 == 0 ? "A-WALL" : i % 3 == 1 ? "A-DOOR" : "A-GRID",
+                "LINE",
+                [new(i * 10, 0, 0), new(i * 10 + 5, 100, 0)],
+                Text: $"note-{i}",
+                BlockName: null)
+            {
+                Normal = new(0, 0, 1)
+            };
+        }
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("A-WALL", 1), new CadLayer("A-DOOR", 2), new CadLayer("A-GRID", 3)],
+            Entities = entities
+        };
+        var session = new PreviewSession(new ConversionPipelineFacade(fixture.Guard, new FixedGraphStages(graph)));
+        var ct = TestContext.Current.CancellationToken;
+        await session.ValidateAsync(fixture.Request, ct);
+
+        var handler = new GetConversionPreviewHandler(session);
+        var reqJson = JsonSerializer.Serialize(
+            new GetConversionPreviewRequest(session.CurrentRevision, GetConversionPreviewHandler.DefaultMaxChunkBytes, AllowChunked: true),
+            ReviteerJsonContext.Default.GetConversionPreviewRequest);
+        var reply = await handler.HandleAsync(new IpcRequestEnvelope("big", "conversion.getPreview", reqJson), ct);
+        Assert.True(reply.Ok);
+
+        var first = JsonSerializer.Deserialize(reply.PayloadJson!, ReviteerJsonContext.Default.ViewportPreviewChunkResponse)!;
+        Assert.True(first.TotalChunks > 1);
+        Assert.True(first.ChunkData.Length <= GetConversionPreviewHandler.DefaultMaxChunkBytes / 2);
+        Assert.Equal(3, first.Layers!.Count);
+    }
+
+    private sealed class DelegateHandler(string method, Func<IpcRequestEnvelope, CancellationToken, Task<string>> exec) : IIpcRequestHandler
+    {
+        public string Method => method;
+        public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) =>
+            new(request.Id, true, JsonSerializer.Serialize(await exec(request, cancellationToken).ConfigureAwait(false)));
+    }
+
+    private sealed class OrderedDelegateHandler(string method, Func<IpcRequestEnvelope, CancellationToken, Task<string>> exec) : IOrderedIpcRequestHandler
+    {
+        public string Method => method;
+        public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) =>
+            new(request.Id, true, JsonSerializer.Serialize(await exec(request, cancellationToken).ConfigureAwait(false)));
+    }
+
+    private sealed class FixedGraphStages(RawCadGraph graph) : IConversionStages
+    {
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<RawCadGraph>>([graph]);
+
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(
+            IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((
+                new SemanticBuildingModel
+                {
+                    Levels = [new BuildingLevel("lvl-1", "Level 1", 0)],
+                    Walls = [new WallElement("w-1", "lvl-1", new(0, 0), new(1000, 0), 200, 3000) { SourceLayer = "A-WALL" }]
+                }, [], []));
+
+        public Task<BuildRevitModelResponse> BuildRevitAsync(
+            SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0));
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        private readonly string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        public TrustedPathGuard Guard { get; }
+        public ConversionRequest Request { get; }
+        public Fixture()
+        {
+            Directory.CreateDirectory(root);
+            var cad = Path.Combine(root, "drawing.dxf");
+            var profile = Path.Combine(root, "profile.json");
+            File.WriteAllText(cad, "cad");
+            File.WriteAllText(profile, "{}");
+            Guard = new TrustedPathGuard(Enum.GetValues<PipelineFileRole>().ToDictionary(role => role, _ => (IEnumerable<string>)[root]));
+            Request = new ConversionRequest([cad], profile, null, Path.Combine(root, "result.rvt"));
+        }
+        public void Dispose() => Directory.Delete(root, true);
+    }
+}

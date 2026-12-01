@@ -53,6 +53,43 @@ function isSameValidationRevision(revision: number | undefined): boolean {
   return revision === undefined || useProjectImportStore.getState().validationRevision === revision;
 }
 
+interface OverrideSyncResult {
+  readonly ok?: boolean;
+  readonly revision?: number;
+  readonly warnings?: readonly string[];
+}
+
+function parseOverrideSyncResult(value: unknown): OverrideSyncResult | null {
+  if (value && typeof value === 'object' && 'revision' in value) {
+    return value as OverrideSyncResult;
+  }
+  return null;
+}
+
+let pendingPreflightMutation: Promise<void> = Promise.resolve();
+
+function enqueuePreflightMutation<T>(
+  expectedRevision: number | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  const run = pendingPreflightMutation.then(async () => {
+    if (!isSameValidationRevision(expectedRevision)) {
+      throw new Error('Validation inputs changed before override could be applied.');
+    }
+    return task();
+  });
+  pendingPreflightMutation = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function cancelPreviewAndDiagnosticsQueries(queryClient: QueryClient): void {
+  void queryClient.cancelQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+  void queryClient.cancelQueries({ queryKey: ['viewport', 'preview'] });
+}
+
 function isBrowserFallbackError(error: unknown): boolean {
   if (isNativeHost() || !(error instanceof Error)) {
     return false;
@@ -108,6 +145,7 @@ async function revalidateAfterOverride(
   syncedWithHost: boolean,
   affectedLayers?: readonly string[],
   expectedRevision?: number,
+  hostSyncResult?: OverrideSyncResult | null,
 ): Promise<void> {
   if (!isSameValidationRevision(expectedRevision)) return;
   if (affectedLayers && affectedLayers.length > 0) {
@@ -115,17 +153,23 @@ async function revalidateAfterOverride(
   }
   if (!syncedWithHost) return;
 
-  const request = buildActiveValidationRequest(queryClient);
-  const inputKey = getConversionInputKey(request);
   const revisionBefore = expectedRevision ?? captureValidationRevision();
-  if (request && inputKey) {
-    try {
-      const outcome = await validateConversionInputs(request);
-      if (isSameValidationRevision(revisionBefore)) {
-        useProjectImportStore.getState().finishValidation(outcome, inputKey, revisionBefore);
+  if (hostSyncResult && typeof hostSyncResult.revision === 'number') {
+    useProjectImportStore
+      .getState()
+      .setHostPreviewRevision(hostSyncResult.revision, hostSyncResult.warnings, revisionBefore);
+  } else {
+    const request = buildActiveValidationRequest(queryClient);
+    const inputKey = getConversionInputKey(request);
+    if (request && inputKey) {
+      try {
+        const outcome = await validateConversionInputs(request);
+        if (isSameValidationRevision(revisionBefore)) {
+          useProjectImportStore.getState().finishValidation(outcome, inputKey, revisionBefore);
+        }
+      } catch {
+        // Backend override handlers already re-ran ValidateAsync on the active PreviewSession.
       }
-    } catch {
-      // Backend override handlers already re-ran ValidateAsync on the active PreviewSession.
     }
   }
   if (!isSameValidationRevision(revisionBefore)) return;
@@ -156,24 +200,30 @@ export function useExcludeElementsMutation() {
   const client = useQueryClient();
   return useMutation({
     onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(client);
       usePreflightStore.getState().beginScopeChange();
       return { revision: captureValidationRevision() };
     },
     mutationFn: async (input: readonly string[] | readonly PreflightExceptionItem[]) => {
+      const expectedRevision = captureValidationRevision();
       const rawIds = input.map((entry) => (typeof entry === 'string' ? entry : entry.elementId));
       const uniqueIds = Array.from(new Set(rawIds.filter(Boolean)));
       let syncedWithHost = false;
+      let hostSyncResult: OverrideSyncResult | null = null;
       if (uniqueIds.length > 0) {
-        try {
-          await photinoBridge.invoke('preflight.excludeElements', uniqueIds, 120_000);
-          syncedWithHost = true;
-        } catch (error) {
-          if (!isBrowserFallbackError(error)) throw error;
-        }
+        await enqueuePreflightMutation(expectedRevision, async () => {
+          try {
+            const reply = await photinoBridge.invoke<unknown>('preflight.excludeElements', uniqueIds, 120_000);
+            syncedWithHost = true;
+            hostSyncResult = parseOverrideSyncResult(reply);
+          } catch (error) {
+            if (!isBrowserFallbackError(error)) throw error;
+          }
+        });
       }
-      return { excludedIds: new Set(uniqueIds), syncedWithHost };
+      return { excludedIds: new Set(uniqueIds), syncedWithHost, hostSyncResult };
     },
-    onSuccess: async ({ excludedIds, syncedWithHost }, _vars, context) => {
+    onSuccess: async ({ excludedIds, syncedWithHost, hostSyncResult }, _vars, context) => {
       if (!isSameValidationRevision(context?.revision)) {
         usePreflightStore.getState().acknowledgeScopeChange();
         return;
@@ -208,7 +258,7 @@ export function useExcludeElementsMutation() {
         if (stashed.length > 0) {
           usePreflightStore.getState().stashExcludedItems(stashed);
         }
-        await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+        await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision, hostSyncResult);
       }
       usePreflightStore.getState().acknowledgeScopeChange();
     },
@@ -224,23 +274,29 @@ export function useRestoreElementsMutation() {
   const client = useQueryClient();
   return useMutation({
     onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(client);
       usePreflightStore.getState().beginScopeChange();
       return { revision: captureValidationRevision() };
     },
     mutationFn: async (elementIds: readonly string[]) => {
+      const expectedRevision = captureValidationRevision();
       const uniqueIds = Array.from(new Set(elementIds.filter(Boolean)));
       let syncedWithHost = false;
+      let hostSyncResult: OverrideSyncResult | null = null;
       if (uniqueIds.length > 0) {
-        try {
-          await photinoBridge.invoke('preflight.restoreElements', uniqueIds, 120_000);
-          syncedWithHost = true;
-        } catch (error) {
-          if (!isBrowserFallbackError(error)) throw error;
-        }
+        await enqueuePreflightMutation(expectedRevision, async () => {
+          try {
+            const reply = await photinoBridge.invoke<unknown>('preflight.restoreElements', uniqueIds, 120_000);
+            syncedWithHost = true;
+            hostSyncResult = parseOverrideSyncResult(reply);
+          } catch (error) {
+            if (!isBrowserFallbackError(error)) throw error;
+          }
+        });
       }
-      return { restoredIds: new Set(uniqueIds), syncedWithHost };
+      return { restoredIds: new Set(uniqueIds), syncedWithHost, hostSyncResult };
     },
-    onSuccess: async ({ restoredIds, syncedWithHost }, _vars, context) => {
+    onSuccess: async ({ restoredIds, syncedWithHost, hostSyncResult }, _vars, context) => {
       if (!isSameValidationRevision(context?.revision)) {
         usePreflightStore.getState().acknowledgeScopeChange();
         return;
@@ -292,7 +348,7 @@ export function useRestoreElementsMutation() {
             };
           },
         );
-        await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision);
+        await revalidateAfterOverride(client, syncedWithHost, undefined, context?.revision, hostSyncResult);
       }
       usePreflightStore.getState().acknowledgeScopeChange();
     },
@@ -308,20 +364,26 @@ export function useIgnoreLayersMutation() {
   const client = useQueryClient();
   return useMutation({
     onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(client);
       usePreflightStore.getState().beginScopeChange();
       return { revision: captureValidationRevision() };
     },
     mutationFn: async (layers: string[]) => {
+      const expectedRevision = captureValidationRevision();
       let syncedWithHost = false;
-      try {
-        await photinoBridge.invoke('preflight.ignoreLayers', layers, 120_000);
-        syncedWithHost = true;
-      } catch (error) {
-        if (!isBrowserFallbackError(error)) throw error;
-      }
-      return { layers, syncedWithHost };
+      let hostSyncResult: OverrideSyncResult | null = null;
+      await enqueuePreflightMutation(expectedRevision, async () => {
+        try {
+          const reply = await photinoBridge.invoke<unknown>('preflight.ignoreLayers', layers, 120_000);
+          syncedWithHost = true;
+          hostSyncResult = parseOverrideSyncResult(reply);
+        } catch (error) {
+          if (!isBrowserFallbackError(error)) throw error;
+        }
+      });
+      return { layers, syncedWithHost, hostSyncResult };
     },
-    onSuccess: async ({ layers, syncedWithHost }, _vars, context) => {
+    onSuccess: async ({ layers, syncedWithHost, hostSyncResult }, _vars, context) => {
       if (!isSameValidationRevision(context?.revision)) {
         usePreflightStore.getState().acknowledgeScopeChange();
         return;
@@ -349,7 +411,7 @@ export function useIgnoreLayersMutation() {
           };
         },
       );
-      await revalidateAfterOverride(client, syncedWithHost, layers, context?.revision);
+      await revalidateAfterOverride(client, syncedWithHost, layers, context?.revision, hostSyncResult);
       usePreflightStore.getState().acknowledgeScopeChange();
     },
     onError: (error) => {
@@ -363,21 +425,29 @@ export function useIgnoreLayersMutation() {
 export function useAcceptSuggestedMappingsMutation() {
   const client = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
+    onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(client);
+      return { revision: captureValidationRevision() };
+    },
     mutationFn: async (suggestedItems: readonly PreflightExceptionItem[]) => {
+      const expectedRevision = captureValidationRevision();
       const overrides = suggestedItems.map(buildSuggestedOverride);
       let syncedWithHost = false;
+      let hostSyncResult: OverrideSyncResult | null = null;
       if (overrides.length > 0) {
-        try {
-          await photinoBridge.invoke('preflight.applyOverrides', overrides, 120_000);
-          syncedWithHost = true;
-        } catch (error) {
-          if (!isBrowserFallbackError(error)) throw error;
-        }
+        await enqueuePreflightMutation(expectedRevision, async () => {
+          try {
+            const reply = await photinoBridge.invoke<unknown>('preflight.applyOverrides', overrides, 120_000);
+            syncedWithHost = true;
+            hostSyncResult = parseOverrideSyncResult(reply);
+          } catch (error) {
+            if (!isBrowserFallbackError(error)) throw error;
+          }
+        });
       }
-      return { overrides, syncedWithHost };
+      return { overrides, syncedWithHost, hostSyncResult };
     },
-    onSuccess: async ({ overrides, syncedWithHost }, _vars, context) => {
+    onSuccess: async ({ overrides, syncedWithHost, hostSyncResult }, _vars, context) => {
       if (overrides.length === 0 || !isSameValidationRevision(context?.revision)) return;
       const byLayer = new Map(overrides.map((o) => [o.cadLayer.toLowerCase(), o]));
       const affectedIds: string[] = [];
@@ -434,6 +504,7 @@ export function useAcceptSuggestedMappingsMutation() {
         syncedWithHost,
         overrides.map((o) => o.cadLayer),
         context?.revision,
+        hostSyncResult,
       );
     },
   });
@@ -520,18 +591,26 @@ export function usePreflightDiagnosticsQuery() {
 export function useApplyTier1OverrideMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
-    mutationFn: async (input: Tier1OverrideInput) => {
-      let syncedWithHost = false;
-      try {
-        await photinoBridge.invoke('preflight.applyOverride', input, 120_000);
-        syncedWithHost = true;
-      } catch (error) {
-        if (!isBrowserFallbackError(error)) throw error;
-      }
-      return { input, syncedWithHost };
+    onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(queryClient);
+      return { revision: captureValidationRevision() };
     },
-    onSuccess: async ({ input, syncedWithHost }, _vars, context) => {
+    mutationFn: async (input: Tier1OverrideInput) => {
+      const expectedRevision = captureValidationRevision();
+      let syncedWithHost = false;
+      let hostSyncResult: OverrideSyncResult | null = null;
+      await enqueuePreflightMutation(expectedRevision, async () => {
+        try {
+          const reply = await photinoBridge.invoke<unknown>('preflight.applyOverride', input, 120_000);
+          syncedWithHost = true;
+          hostSyncResult = parseOverrideSyncResult(reply);
+        } catch (error) {
+          if (!isBrowserFallbackError(error)) throw error;
+        }
+      });
+      return { input, syncedWithHost, hostSyncResult };
+    },
+    onSuccess: async ({ input, syncedWithHost, hostSyncResult }, _vars, context) => {
       if (!isSameValidationRevision(context?.revision)) return;
       const affectedIds: string[] = [];
       queryClient.setQueriesData<PreflightDiagnosticsSnapshot>(
@@ -598,6 +677,7 @@ export function useApplyTier1OverrideMutation() {
         syncedWithHost,
         input.applyToLayer ? [input.cadLayer] : undefined,
         context?.revision,
+        hostSyncResult,
       );
     },
   });
@@ -606,20 +686,29 @@ export function useApplyTier1OverrideMutation() {
 export function useApplyTier2SettingsMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
-    mutationFn: async (settings: Tier2Settings) => {
-      let syncedWithHost = false;
-      try {
-        await photinoBridge.invoke('preflight.updateTolerances', settings, 120_000);
-        syncedWithHost = true;
-      } catch (error) {
-        if (!isBrowserFallbackError(error)) throw error;
-      }
-      return { settings, syncedWithHost };
+    onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(queryClient);
+      return { revision: captureValidationRevision() };
     },
-    onSuccess: async ({ settings, syncedWithHost }, _vars, context) => {
+    mutationFn: async (settings: Tier2Settings) => {
+      const expectedRevision = captureValidationRevision();
+      let syncedWithHost = false;
+      let hostSyncResult: OverrideSyncResult | null = null;
+      await enqueuePreflightMutation(expectedRevision, async () => {
+        try {
+          const reply = await photinoBridge.invoke<unknown>('preflight.updateTolerances', settings, 120_000);
+          syncedWithHost = true;
+          hostSyncResult = parseOverrideSyncResult(reply);
+        } catch (error) {
+          if (!isBrowserFallbackError(error)) throw error;
+        }
+      });
+      return { settings, syncedWithHost, hostSyncResult };
+    },
+    onSuccess: async ({ settings, syncedWithHost, hostSyncResult }, _vars, context) => {
+      if (!isSameValidationRevision(context?.revision)) return;
       usePreflightStore.getState().updateTier2Settings(settings);
-      await revalidateAfterOverride(queryClient, syncedWithHost, undefined, context?.revision);
+      await revalidateAfterOverride(queryClient, syncedWithHost, undefined, context?.revision, hostSyncResult);
     },
   });
 }
@@ -627,20 +716,29 @@ export function useApplyTier2SettingsMutation() {
 export function useDuplicateWallTypeMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    onMutate: () => ({ revision: captureValidationRevision() }),
-    mutationFn: async (duplication: Tier3WallTypeDuplication) => {
-      let syncedWithHost = false;
-      try {
-        await photinoBridge.invoke('preflight.duplicateWallType', duplication, 120_000);
-        syncedWithHost = true;
-      } catch (error) {
-        if (!isBrowserFallbackError(error)) throw error;
-      }
-      return { duplication, syncedWithHost };
+    onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(queryClient);
+      return { revision: captureValidationRevision() };
     },
-    onSuccess: async ({ duplication, syncedWithHost }, _vars, context) => {
+    mutationFn: async (duplication: Tier3WallTypeDuplication) => {
+      const expectedRevision = captureValidationRevision();
+      let syncedWithHost = false;
+      let hostSyncResult: OverrideSyncResult | null = null;
+      await enqueuePreflightMutation(expectedRevision, async () => {
+        try {
+          const reply = await photinoBridge.invoke<unknown>('preflight.duplicateWallType', duplication, 120_000);
+          syncedWithHost = true;
+          hostSyncResult = parseOverrideSyncResult(reply);
+        } catch (error) {
+          if (!isBrowserFallbackError(error)) throw error;
+        }
+      });
+      return { duplication, syncedWithHost, hostSyncResult };
+    },
+    onSuccess: async ({ duplication, syncedWithHost, hostSyncResult }, _vars, context) => {
+      if (!isSameValidationRevision(context?.revision)) return;
       usePreflightStore.getState().recordWallTypeDuplication(duplication);
-      await revalidateAfterOverride(queryClient, syncedWithHost, undefined, context?.revision);
+      await revalidateAfterOverride(queryClient, syncedWithHost, undefined, context?.revision, hostSyncResult);
     },
   });
 }
@@ -649,20 +747,26 @@ export function useResetOverridesMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     onMutate: () => {
+      cancelPreviewAndDiagnosticsQueries(queryClient);
       usePreflightStore.getState().beginScopeChange();
       return { revision: captureValidationRevision() };
     },
     mutationFn: async () => {
+      const expectedRevision = captureValidationRevision();
       let syncedWithHost = false;
-      try {
-        await photinoBridge.invoke('preflight.resetOverrides', undefined, 120_000);
-        syncedWithHost = true;
-      } catch (error) {
-        if (!isBrowserFallbackError(error)) throw error;
-      }
-      return { syncedWithHost };
+      let hostSyncResult: OverrideSyncResult | null = null;
+      await enqueuePreflightMutation(expectedRevision, async () => {
+        try {
+          const reply = await photinoBridge.invoke<unknown>('preflight.resetOverrides', undefined, 120_000);
+          syncedWithHost = true;
+          hostSyncResult = parseOverrideSyncResult(reply);
+        } catch (error) {
+          if (!isBrowserFallbackError(error)) throw error;
+        }
+      });
+      return { syncedWithHost, hostSyncResult };
     },
-    onSuccess: async ({ syncedWithHost }, _vars, context) => {
+    onSuccess: async ({ syncedWithHost, hostSyncResult }, _vars, context) => {
       if (!isSameValidationRevision(context?.revision)) {
         usePreflightStore.getState().acknowledgeScopeChange();
         return;
@@ -677,7 +781,7 @@ export function useResetOverridesMutation() {
         return;
       }
       usePreflightStore.getState().beginScopeChange();
-      await revalidateAfterOverride(queryClient, true, undefined, context?.revision);
+      await revalidateAfterOverride(queryClient, true, undefined, context?.revision, hostSyncResult);
       usePreflightStore.getState().acknowledgeScopeChange();
     },
     onError: (error) => {

@@ -1,11 +1,36 @@
+import type { ViewportPreviewResponse } from '@/shared/contracts/generated';
 import { buildGeometry, type GeometryRequest, type GeometryResponse } from './geometryBuilder';
 
+export type GeometryWorkerChunkRequest = {
+  id: string;
+  rawJsonChunks: readonly string[];
+};
+
+export type GeometryWorkerInput = GeometryRequest | GeometryWorkerChunkRequest;
 export type GeometryWorkerError = { id: string; error: string };
 export type GeometryWorkerMessage = GeometryResponse | GeometryWorkerError;
 
-self.onmessage = (event: MessageEvent<GeometryRequest>) => {
+function toGeometryRequest(input: GeometryWorkerInput): GeometryRequest {
+  if ('rawJsonChunks' in input && Array.isArray(input.rawJsonChunks)) {
+    const parsed = JSON.parse(input.rawJsonChunks.join('')) as ViewportPreviewResponse;
+    return {
+      id: input.id,
+      entities: parsed.rawCadGraph.entities,
+      blocks: parsed.rawCadGraph.blocks,
+      walls: parsed.semanticModel.walls,
+      openings: parsed.semanticModel.openings,
+      levels: parsed.semanticModel.levels,
+      rooms: parsed.semanticModel.rooms,
+      columns: parsed.semanticModel.columns,
+      slabs: parsed.semanticModel.floorSlabs,
+    };
+  }
+  return input;
+}
+
+self.onmessage = (event: MessageEvent<GeometryWorkerInput>) => {
   try {
-    const response = buildGeometry(event.data);
+    const response = buildGeometry(toGeometryRequest(event.data));
     const batches = [
       ...Object.values(response.cad),
       ...Object.values(response.walls),

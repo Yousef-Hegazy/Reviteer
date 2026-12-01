@@ -5,7 +5,12 @@ import { createElement, type ReactNode } from 'react';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
-import { loadViewportModel, useViewportModelQuery } from '@/features/viewport-3d/api/useViewportModelQuery';
+import {
+  loadViewportModel,
+  PREVIEW_CHUNK_BYTES,
+  PREVIEW_IPC_TIMEOUT_MS,
+  useViewportModelQuery,
+} from '@/features/viewport-3d/api/useViewportModelQuery';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { buildGeometry } from '@/features/viewport-3d/workers/geometryBuilder';
@@ -57,10 +62,63 @@ describe('viewport preview', () => {
     try { await expect(loadViewportModel()).rejects.toThrow('host failed'); }
     finally { window.external.sendMessage = previous; }
   });
-  it('accepts a host preview when available', async () => {
+  it('uses named 15s preview deadline and accepts a host preview when available', async () => {
+    expect(PREVIEW_IPC_TIMEOUT_MS).toBe(15_000);
     vi.spyOn(photinoBridge, 'invoke').mockResolvedValue(previewFixture);
     expect(await loadViewportModel()).toBe(previewFixture);
-    expect(photinoBridge.invoke).toHaveBeenCalledWith('conversion.getPreview', undefined, 3000);
+    expect(photinoBridge.invoke).toHaveBeenCalledWith(
+      'conversion.getPreview',
+      { allowChunked: true, maxChunkBytes: PREVIEW_CHUNK_BYTES },
+      PREVIEW_IPC_TIMEOUT_MS,
+      undefined,
+    );
+  });
+  it('assembles chunked large previews, reports progress, and cancels cleanly on abort', async () => {
+    const json = JSON.stringify({ revision: 9, rawCadGraph: previewFixture.rawCadGraph, semanticModel: previewFixture.semanticModel });
+    const mid = Math.floor(json.length / 2);
+    const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'conversion.getPreview') {
+        return {
+          revision: 9,
+          chunkIndex: 0,
+          totalChunks: 2,
+          totalChars: json.length,
+          chunkData: json.slice(0, mid),
+          layers: ['A-WALL', 'S-GRID'],
+          levelName: 'Level 01 Ground',
+        };
+      }
+      if (method === 'conversion.getPreviewChunk') {
+        return {
+          revision: 9,
+          chunkIndex: 1,
+          totalChunks: 2,
+          totalChars: json.length,
+          chunkData: json.slice(mid),
+        };
+      }
+      return true;
+    });
+    const progress: Array<[number, number]> = [];
+    const loaded = await loadViewportModel(false, {
+      expectedRevision: 9,
+      onProgress: (l, t) => progress.push([l, t]),
+    });
+    expect(progress).toEqual([[1, 2], [2, 2]]);
+    expect(loaded?.rawJsonChunks).toEqual([json.slice(0, mid), json.slice(mid)]);
+    expect(loaded?.layers).toEqual(['A-WALL', 'S-GRID']);
+    expect(loaded?.levelName).toBe('Level 01 Ground');
+    expect(invokeSpy).toHaveBeenCalledWith('conversion.getPreviewChunk', { revision: 9, chunkIndex: 1 }, PREVIEW_IPC_TIMEOUT_MS, undefined);
+
+    const controller = new AbortController();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'conversion.getPreview') {
+        controller.abort();
+        return { revision: 10, chunkIndex: 0, totalChunks: 3, totalChars: 100, chunkData: '{}' };
+      }
+      return true;
+    });
+    await expect(loadViewportModel(false, { signal: controller.signal })).rejects.toThrow();
   });
   it('discards stale preview responses when validationRevision advances in flight', async () => {
     const previous = window.external.sendMessage;

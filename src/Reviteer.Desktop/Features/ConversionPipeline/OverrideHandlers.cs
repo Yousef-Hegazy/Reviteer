@@ -171,7 +171,7 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
     }
 }
 
-public abstract class OverrideHandler<T>(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+public abstract class OverrideHandler<T>(PreviewSession session, OverrideStore store) : IOrderedIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     protected PreviewSession Session { get; } = session;
@@ -183,8 +183,8 @@ public abstract class OverrideHandler<T>(PreviewSession session, OverrideStore s
         var value = JsonSerializer.Deserialize<T>(request.PayloadJson ?? "null", Options) ?? throw new JsonException("Payload is required.");
         var (active, _, generation) = Session.CaptureActive();
         await SaveAsync(active, value, cancellationToken).ConfigureAwait(false);
-        await Session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, "true");
+        var preview = await Session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(new { ok = true, revision = Session.CurrentRevision, warnings = preview.Warnings }, Options));
     }
 }
 public sealed class Tier1Handler(PreviewSession session, OverrideStore store) : OverrideHandler<Tier1Override>(session, store)
@@ -204,7 +204,7 @@ public sealed class Tier1Handler(PreviewSession session, OverrideStore store) : 
         }
     }
 }
-public sealed class ApplyOverridesHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+public sealed class ApplyOverridesHandler(PreviewSession session, OverrideStore store) : IOrderedIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "preflight.applyOverrides";
@@ -230,12 +230,13 @@ public sealed class ApplyOverridesHandler(PreviewSession session, OverrideStore 
             await store.ClearSessionOverridesAsync([active.OutputPath], false, CancellationToken.None).ConfigureAwait(false);
             throw new OperationCanceledException("Preview session was invalidated or superseded.");
         }
-        await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, "true");
+        var updated = await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(new { ok = true, revision = session.CurrentRevision, warnings = updated.Warnings }, Options));
     }
 }
-public sealed class IgnoreLayersHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+public sealed class IgnoreLayersHandler(PreviewSession session, OverrideStore store) : IOrderedIpcRequestHandler
 {
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "preflight.ignoreLayers";
     public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
     {
@@ -261,8 +262,8 @@ public sealed class IgnoreLayersHandler(PreviewSession session, OverrideStore st
             await store.ClearSessionOverridesAsync([active.OutputPath], false, CancellationToken.None).ConfigureAwait(false);
             throw new OperationCanceledException("Preview session was invalidated or superseded.");
         }
-        await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, "true");
+        var updated = await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(new { ok = true, revision = session.CurrentRevision, warnings = updated.Warnings }, Options));
     }
 }
 
@@ -276,19 +277,20 @@ public sealed class Tier3Handler(PreviewSession session, OverrideStore store) : 
     public override string Method => "preflight.duplicateWallType";
     protected override Task SaveAsync(ConversionRequest request, Tier3Override value, CancellationToken token) => Store.SetTier3Async(request, value, token);
 }
-public sealed class ResetOverridesHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+public sealed class ResetOverridesHandler(PreviewSession session, OverrideStore store) : IOrderedIpcRequestHandler
 {
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "preflight.resetOverrides";
     public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
     {
         var (active, _, generation) = session.CaptureActive();
         await store.ResetAsync(active, cancellationToken).ConfigureAwait(false);
-        await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, "true");
+        var updated = await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(new { ok = true, revision = session.CurrentRevision, warnings = updated.Warnings }, Options));
     }
 }
 
-public sealed class ExcludeElementsHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+public sealed class ExcludeElementsHandler(PreviewSession session, OverrideStore store) : IOrderedIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "preflight.excludeElements";
@@ -300,12 +302,12 @@ public sealed class ExcludeElementsHandler(PreviewSession session, OverrideStore
         var (active, preview, generation) = session.CaptureActive();
         if (preview is null) throw new InvalidOperationException("Validate a conversion first.");
         await store.ExcludeElementsAsync(active, elementIds, cancellationToken).ConfigureAwait(false);
-        await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, "true");
+        var updated = await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(new { ok = true, revision = session.CurrentRevision, warnings = updated.Warnings }, Options));
     }
 }
 
-public sealed class RestoreElementsHandler(PreviewSession session, OverrideStore store) : IIpcRequestHandler
+public sealed class RestoreElementsHandler(PreviewSession session, OverrideStore store) : IOrderedIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Method => "preflight.restoreElements";
@@ -316,7 +318,7 @@ public sealed class RestoreElementsHandler(PreviewSession session, OverrideStore
         if (elementIds.Length == 0) return new(request.Id, true, "true");
         var (active, _, generation) = session.CaptureActive();
         await store.RemoveElementOverridesAsync(active, elementIds, cancellationToken).ConfigureAwait(false);
-        await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
-        return new(request.Id, true, "true");
+        var updated = await session.ValidateIfCurrentAsync(active, generation, cancellationToken).ConfigureAwait(false);
+        return new(request.Id, true, JsonSerializer.Serialize(new { ok = true, revision = session.CurrentRevision, warnings = updated.Warnings }, Options));
     }
 }

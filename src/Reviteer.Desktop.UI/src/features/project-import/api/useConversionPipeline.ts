@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { clearConversionPreview } from '@/features/project-import/api/previewSessionIpc';
 import {
   browseCadFilesFromHost,
   browseOutputPathFromHost,
@@ -160,6 +161,23 @@ export function useCancelConversionMutation() {
   });
 }
 
+export function useCancelValidationMutation() {
+  const queryClient = useQueryClient();
+  const cancelValidation = useProjectImportStore((s) => s.cancelValidation);
+
+  return useMutation({
+    mutationFn: async () => {
+      const { validationRevision, outputPath } = useProjectImportStore.getState();
+      cancelValidation(validationRevision);
+      void queryClient.cancelQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+      void queryClient.cancelQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+      queryClient.removeQueries({ queryKey: PREFLIGHT_QUERY_KEY });
+      queryClient.removeQueries({ queryKey: VIEWPORT_PREVIEW_QUERY_KEY });
+      await clearConversionPreview(outputPath ? [outputPath] : []);
+    },
+  });
+}
+
 export function useOpenInRevitMutation() {
   return useMutation({
     mutationFn: (path: string) => openOutputInRevit(path),
@@ -189,7 +207,7 @@ export function useConversionPollQuery() {
   const tickElapsed = useProjectImportStore((s) => s.tickElapsed);
 
   useEffect(() => {
-    if (jobStatus !== 'running') {
+    if (jobStatus !== 'running' && jobStatus !== 'validating') {
       return undefined;
     }
     const timer = setInterval(() => {

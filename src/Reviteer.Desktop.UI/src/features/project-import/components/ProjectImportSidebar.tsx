@@ -227,7 +227,7 @@ export function ProjectImportSidebar() {
                 !diagnosticsQuery.isError &&
                 buildableCount === 0 &&
                 error !== 'NO_MAPPED_ELEMENTS' && <NoMappedLayersAlert />}
-              <BuildProgressSection onRetry={handleConvert} />
+              <BuildProgressSection onRetry={handleConvert} onRetryValidate={handleValidate} />
             </div>
           </div>
         </TabsContent>

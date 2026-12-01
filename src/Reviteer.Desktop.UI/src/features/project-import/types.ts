@@ -79,4 +79,5 @@ export interface ValidationOutcome {
   readonly valid: boolean;
   readonly warnings: readonly string[];
   readonly errors: readonly string[];
+  readonly revision?: number;
 }

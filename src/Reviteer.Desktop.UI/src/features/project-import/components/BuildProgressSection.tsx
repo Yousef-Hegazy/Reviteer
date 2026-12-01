@@ -18,6 +18,7 @@ import {
 import {
   useBrowseOutputMutation,
   useCancelConversionMutation,
+  useCancelValidationMutation,
   useOpenInRevitMutation,
 } from '@/features/project-import/api/useConversionPipeline';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
@@ -69,7 +70,7 @@ function StageMarker({ state }: { state: PipelineStageItem['state'] }) {
   return <span className="size-4 shrink-0 rounded-full border border-border bg-card" />;
 }
 
-export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
+export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () => void; onRetryValidate?: () => void}) {
   const { t } = useTranslation();
   const jobId = useProjectImportStore((s) => s.jobId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
@@ -85,6 +86,7 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
   const lastResult = useProjectImportStore((s) => s.lastResult);
 
   const cancelMutation = useCancelConversionMutation();
+  const cancelValidationMutation = useCancelValidationMutation();
   const openInRevitMutation = useOpenInRevitMutation();
   const browseOutputMutation = useBrowseOutputMutation();
   const resetBrowseOutput = browseOutputMutation.reset;
@@ -151,6 +153,16 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
 
       {jobStatus === 'validating' && (
         <p className="text-xs text-muted-foreground">{t('projectImport.validatingStatus')}</p>
+      )}
+      {jobStatus === 'cancelled' && isValidationMode && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <p className="text-muted-foreground">{t('projectImport.validationCancelledStatus')}</p>
+          {onRetryValidate && (
+            <Button type="button" variant="outline" size="xs" onClick={onRetryValidate}>
+              {t('projectImport.retryValidate')}
+            </Button>
+          )}
+        </div>
       )}
       {jobStatus === 'validated' && (
         <p className="text-xs font-medium text-foreground">
@@ -396,17 +408,34 @@ export function BuildProgressSection({onRetry}: {onRetry?: () => void}) {
 
       <div className="flex items-center justify-between border-t border-border pt-2">
         <div>
-          {jobStatus === 'running' && jobId && (
+          {((jobStatus === 'running' && jobId) || jobStatus === 'validating') && (
             <Button
               type="button"
               variant="ghost"
               size="xs"
               className="h-auto px-1.5 py-0.5 text-status-red"
-              disabled={cancelMutation.isPending}
-              onClick={() => cancelMutation.mutate(jobId)}
+              disabled={cancelMutation.isPending || cancelValidationMutation.isPending}
+              onClick={() => {
+                if (jobStatus === 'validating') {
+                  cancelValidationMutation.mutate();
+                } else if (jobId) {
+                  cancelMutation.mutate(jobId);
+                }
+              }}
             >
               <XCircle className="size-3" aria-hidden="true" />
               <span>{t('projectImport.cancel')}</span>
+            </Button>
+          )}
+          {jobStatus === 'failed' && isValidationMode && onRetryValidate && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="h-auto px-2 py-0.5 text-xs"
+              onClick={onRetryValidate}
+            >
+              {t('projectImport.retryValidate')}
             </Button>
           )}
         </div>

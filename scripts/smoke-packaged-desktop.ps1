@@ -4,7 +4,8 @@ param(
     [string]$PreservedRvt = 'D:\Downloads\Documents\Reviteer\Drawing-.rvt',
     [string]$OutputRvt = '',
     [string]$ReleaseRoot = 'artifacts\release',
-    [switch]$SkipPackage
+    [switch]$SkipPackage,
+    [switch]$RevitClosed
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,14 +60,20 @@ foreach ($required in @($hostExe, $packagedExe, $shippedIndex, (Join-Path $shipp
     }
 }
 
-Write-Host 'Step 3: Running headless shipped-UI + packaged-host + Revit 2027 smoke driver...' -ForegroundColor Cyan
-& node (Join-Path $PSScriptRoot 'smoke-desktop-driver.mjs') `
-    --index $shippedIndex `
-    --host $hostExe `
-    --cad $CadFile `
-    --output $resolvedOutput `
-    --profiles $shippedProfiles `
-    --templates $shippedTemplates
+Write-Host 'Step 3: Running headless shipped-UI + packaged-host smoke driver...' -ForegroundColor Cyan
+$driverArgs = @(
+    (Join-Path $PSScriptRoot 'smoke-desktop-driver.mjs'),
+    '--index', $shippedIndex,
+    '--host', $hostExe,
+    '--cad', $CadFile,
+    '--output', $resolvedOutput,
+    '--profiles', $shippedProfiles,
+    '--templates', $shippedTemplates
+)
+if ($RevitClosed) {
+    $driverArgs += @('--revitClosed', '1')
+}
+& node @driverArgs
 if ($LASTEXITCODE -ne 0) { throw 'Packaged desktop smoke driver failed.' }
 
 $afterHashes = @{

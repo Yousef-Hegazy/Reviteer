@@ -75,6 +75,10 @@ export interface CadLayer {
   readonly isVisible: boolean;
 }
 
+export interface CancelConversionPreviewRequest {
+  readonly revision?: number | null;
+}
+
 export interface CeilingElement {
   readonly id: string;
   readonly levelId: string;
@@ -257,6 +261,17 @@ export interface FloorSlab {
   readonly familyName?: string | null;
 }
 
+export interface GetConversionPreviewChunkRequest {
+  readonly revision: number;
+  readonly chunkIndex: number;
+}
+
+export interface GetConversionPreviewRequest {
+  readonly expectedRevision?: number | null;
+  readonly maxChunkBytes?: number | null;
+  readonly allowChunked?: boolean | null;
+}
+
 export interface GridLine {
   readonly id: string;
   readonly name: string;
@@ -436,6 +451,99 @@ export interface TitleblockMetadata {
   readonly projectNumber?: string | null;
   readonly client?: string | null;
   readonly drawingNumber?: string | null;
+}
+
+export interface ViewportCadBlock {
+  readonly name: string;
+  readonly entities: ReadonlyArray<ViewportCadEntity>;
+  readonly basePoint?: Point3 | null;
+}
+
+export interface ViewportCadEntity {
+  readonly id: string;
+  readonly layer: string;
+  readonly type: string;
+  readonly points: ReadonlyArray<Point3>;
+  readonly blockName?: string | null;
+  readonly isClosed?: boolean | null;
+  readonly vertexBulges?: ReadonlyArray<number> | null;
+  readonly radiusMm?: number | null;
+  readonly startAngleDeg?: number | null;
+  readonly endAngleDeg?: number | null;
+  readonly rotationDeg?: number | null;
+  readonly scale?: Point3 | null;
+  readonly xrefPath?: string | null;
+}
+
+export interface ViewportCadGraph {
+  readonly layers: ReadonlyArray<CadLayer>;
+  readonly entities: ReadonlyArray<ViewportCadEntity>;
+  readonly blocks: ReadonlyArray<ViewportCadBlock>;
+}
+
+export interface ViewportColumnElement {
+  readonly id: string;
+  readonly levelId: string;
+  readonly position: Point2;
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly heightMm: number;
+  readonly rotationDeg: number;
+  readonly sourceLayer?: string | null;
+}
+
+export interface ViewportFloorSlab {
+  readonly id: string;
+  readonly boundary: ReadonlyArray<Point2>;
+}
+
+export interface ViewportOpeningElement {
+  readonly id: string;
+  readonly wallId: string;
+  readonly position: Point2;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly sillHeightMm: number;
+}
+
+export interface ViewportPreviewChunkResponse {
+  readonly revision: number;
+  readonly chunkIndex: number;
+  readonly totalChunks: number;
+  readonly totalChars: number;
+  readonly chunkData: string;
+  readonly layers?: ReadonlyArray<string> | null;
+  readonly levelName?: string | null;
+}
+
+export interface ViewportPreviewResponse {
+  readonly revision: number;
+  readonly rawCadGraph: ViewportCadGraph;
+  readonly semanticModel: ViewportSemanticModel;
+}
+
+export interface ViewportRoomElement {
+  readonly id: string;
+  readonly boundary: ReadonlyArray<Point2>;
+}
+
+export interface ViewportSemanticModel {
+  readonly levels: ReadonlyArray<BuildingLevel>;
+  readonly walls: ReadonlyArray<ViewportWallElement>;
+  readonly openings: ReadonlyArray<ViewportOpeningElement>;
+  readonly floorSlabs: ReadonlyArray<ViewportFloorSlab>;
+  readonly rooms: ReadonlyArray<ViewportRoomElement>;
+  readonly columns: ReadonlyArray<ViewportColumnElement>;
+}
+
+export interface ViewportWallElement {
+  readonly id: string;
+  readonly levelId: string;
+  readonly start: Point2;
+  readonly end: Point2;
+  readonly thicknessMm: number;
+  readonly heightMm: number;
+  readonly sourceLayer?: string | null;
 }
 
 export interface WallElement {
