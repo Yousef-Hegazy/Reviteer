@@ -26,6 +26,14 @@ public enum CadRegionRole
     Reference
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<CadRegionRoleConfidence>))]
+public enum CadRegionRoleConfidence
+{
+    Confident,
+    Uncertain,
+    Confirmed
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<CadUnitResolutionStatus>))]
 public enum CadUnitResolutionStatus
 {
@@ -127,7 +135,10 @@ public sealed record CadRegionSummary(
     Point2 BoundsMaxMm,
     string? AssignedLevelName = null,
     double? AssignedElevationMm = null,
-    string? DatumSource = null);
+    string? DatumSource = null,
+    CadRegionRoleConfidence RoleConfidence = CadRegionRoleConfidence.Confident,
+    string? RoleEvidence = null,
+    string? RoleUncertaintyReason = null);
 
 public sealed record LevelStackPreviewItem(
     string LevelId,

@@ -168,6 +168,8 @@ export interface CadRegionOverride {
 
 export type CadRegionRole = 'Building' | 'Storey' | 'SectionElevation' | 'Detail' | 'Reference';
 
+export type CadRegionRoleConfidence = 'Confident' | 'Uncertain' | 'Confirmed';
+
 export interface CadRegionSummary {
   readonly regionId: string;
   readonly filePath: string;
@@ -180,6 +182,9 @@ export interface CadRegionSummary {
   readonly assignedLevelName?: string | null;
   readonly assignedElevationMm?: number | null;
   readonly datumSource?: string | null;
+  readonly roleConfidence: CadRegionRoleConfidence;
+  readonly roleEvidence?: string | null;
+  readonly roleUncertaintyReason?: string | null;
 }
 
 export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
@@ -499,6 +504,7 @@ export interface OpenRevitDocumentResponse {
   readonly projectBasePointMm?: Point3 | null;
   readonly surveyPointMm?: Point3 | null;
   readonly controlPointResults?: ReadonlyArray<ControlPointVerificationResult> | null;
+  readonly floorPlans?: ReadonlyArray<ReopenedFloorPlanInfo> | null;
 }
 
 export interface OpeningElement {
@@ -577,6 +583,26 @@ export interface RawCadGraph {
   readonly layers: ReadonlyArray<CadLayer>;
   readonly entities: ReadonlyArray<CadEntity>;
   readonly blocks: ReadonlyArray<CadBlock>;
+}
+
+export interface ReopenedFloorPlanInfo {
+  readonly viewName: string;
+  readonly levelName: string;
+  readonly elevationMm: number;
+  readonly visibleWallCount: number;
+  readonly visibleElementCount: number;
+  readonly textNoteCount: number;
+  readonly visibleBoundsMm?: DocumentViewBoundsMm | null;
+  readonly textNotes?: ReadonlyArray<ReopenedTextNoteInfo> | null;
+}
+
+export interface ReopenedTextNoteInfo {
+  readonly text: string;
+  readonly ownerViewName: string;
+  readonly ownerLevelName?: string | null;
+  readonly positionXMm: number;
+  readonly positionYMm: number;
+  readonly rotationDeg: number;
 }
 
 export interface RevitBuildPassProgress {

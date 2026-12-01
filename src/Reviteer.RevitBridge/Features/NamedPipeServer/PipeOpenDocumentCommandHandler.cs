@@ -61,6 +61,7 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             var controlPointResults = payload.ControlPoints is { Count: > 0 }
                 ? RevitSharedCoordinatesHelper.VerifyControlPoints(doc, payload.ControlPoints)
                 : null;
+            var floorPlans = InspectFloorPlans(doc);
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
@@ -73,7 +74,8 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 TrueNorthAngleDeg: trueNorthAngleDeg,
                 ProjectBasePointMm: projectBasePointMm,
                 SurveyPointMm: surveyPointMm,
-                ControlPointResults: controlPointResults);
+                ControlPointResults: controlPointResults,
+                FloorPlans: floorPlans);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else
@@ -135,6 +137,55 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             wallCount,
             elements.Count,
             hasBounds ? new DocumentViewBoundsMm(minX, minY, maxX, maxY) : null);
+    }
+
+    private static ReopenedFloorPlanInfo[] InspectFloorPlans(Document doc)
+    {
+        var plans = new FilteredElementCollector(doc)
+            .OfClass(typeof(ViewPlan))
+            .Cast<ViewPlan>()
+            .Where(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan && v.GenLevel is not null)
+            .OrderBy(v => v.GenLevel!.Elevation)
+            .ThenBy(v => v.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedFloorPlanInfo>(plans.Length);
+        foreach (var plan in plans)
+        {
+            var level = plan.GenLevel!;
+            var (wallCount, elementCount, boundsMm) = InspectActiveView(doc, plan);
+            var notes = new FilteredElementCollector(doc, plan.Id)
+                .OfClass(typeof(TextNote))
+                .WhereElementIsNotElementType()
+                .Cast<TextNote>()
+                .Where(n => n.OwnerViewId == plan.Id)
+                .OrderBy(n => n.Id.Value)
+                .Select(n =>
+                {
+                    var dir = n.BaseDirection;
+                    var rotDeg = Math.Round(Math.Atan2(dir.Y, dir.X) * 180.0 / Math.PI, 3);
+                    return new ReopenedTextNoteInfo(
+                        Text: n.Text?.Trim() ?? string.Empty,
+                        OwnerViewName: plan.Name,
+                        OwnerLevelName: level.Name,
+                        PositionXMm: Math.Round(UnitUtils.ConvertFromInternalUnits(n.Coord.X, UnitTypeId.Millimeters), 3),
+                        PositionYMm: Math.Round(UnitUtils.ConvertFromInternalUnits(n.Coord.Y, UnitTypeId.Millimeters), 3),
+                        RotationDeg: rotDeg);
+                })
+                .ToArray();
+
+            results.Add(new ReopenedFloorPlanInfo(
+                ViewName: plan.Name,
+                LevelName: level.Name,
+                ElevationMm: Math.Round(UnitUtils.ConvertFromInternalUnits(level.Elevation, UnitTypeId.Millimeters), 3),
+                VisibleWallCount: wallCount,
+                VisibleElementCount: elementCount,
+                TextNoteCount: notes.Length,
+                VisibleBoundsMm: boundsMm,
+                TextNotes: notes));
+        }
+
+        return results.ToArray();
     }
 #endif
 }

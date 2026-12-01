@@ -204,6 +204,154 @@ public sealed class MultiStoryLivePathTests
         Assert.True(assignments[1].UsesProfileDefault);
     }
 
+    [Fact]
+    public async Task PlanTitleAndGeometryClassifySectionLayerPlanAndArabicElevationAndStackTextNotesAndRoomsPerLevel()
+    {
+        using var fixture = new MultiStoryFixture();
+        var sheetPath = Path.Combine(fixture.Root, "bilingual-villa.dxf");
+        await File.WriteAllTextAsync(sheetPath, "0\nEOF\n", TestContext.Current.CancellationToken);
+
+        // Synthetic 4-region sheet mirroring Drawing-.dwg pitfalls:
+        // 1) Ground Floor at Y: 40000..44000 with explicit title "الدور الأرضي", room boundary, room label, ExportTextNote, AND a stray SECTION-layer cut line
+        // 2) First Floor at Y: 20000..24000 with explicit title "الدور الأول", room boundary, room label, ExportTextNote
+        // 3) Annex at Y: 0..4000 with explicit title "الملحق العلوي", room boundary, room label, ExportTextNote
+        // 4) Elevation at X: 30000..36000 with Arabic title "الأرتفعات" and sparse HH linework
+        // 5) Uncertain region at X: 50000..54000 with no title and sparse unmapped linework
+        static CadEntity[] MakeRoomBox(string prefix, double ox, double oy) =>
+        [
+            new CadEntity($"{prefix}-w1a", "WALLG", "LINE", [new(ox, oy, 0), new(ox + 6000, oy, 0)]),
+            new CadEntity($"{prefix}-w1b", "WALLG", "LINE", [new(ox, oy + 200, 0), new(ox + 6000, oy + 200, 0)]),
+            new CadEntity($"{prefix}-w2a", "WALLG", "LINE", [new(ox + 6000, oy, 0), new(ox + 6000, oy + 4000, 0)]),
+            new CadEntity($"{prefix}-w2b", "WALLG", "LINE", [new(ox + 5800, oy, 0), new(ox + 5800, oy + 4000, 0)]),
+            new CadEntity($"{prefix}-w3a", "WALLG", "LINE", [new(ox + 6000, oy + 4000, 0), new(ox, oy + 4000, 0)]),
+            new CadEntity($"{prefix}-w3b", "WALLG", "LINE", [new(ox + 6000, oy + 3800, 0), new(ox, oy + 3800, 0)]),
+            new CadEntity($"{prefix}-w4a", "WALLG", "LINE", [new(ox, oy + 4000, 0), new(ox, oy, 0)]),
+            new CadEntity($"{prefix}-w4b", "WALLG", "LINE", [new(ox + 200, oy + 4000, 0), new(ox + 200, oy, 0)]),
+            new CadEntity($"{prefix}-room", "A-AREA", "LWPOLYLINE", [new(ox + 200, oy + 200, 0), new(ox + 5800, oy + 200, 0), new(ox + 5800, oy + 3800, 0), new(ox + 200, oy + 3800, 0)]) { IsClosed = true },
+        ];
+
+        var entities = new List<CadEntity>();
+        entities.AddRange(MakeRoomBox("gf", 0, 40000));
+        entities.Add(new CadEntity("gf-cut", "SECTION", "LINE", [new(1000, 39800, 0), new(5000, 39800, 0)]));
+        entities.Add(new CadEntity("gf-title", "TEXT", "TEXT", [new(3000, 40500, 0)], "الدور الأرضي"));
+        entities.Add(new CadEntity("gf-rname", "A-ROOM-TXT", "TEXT", [new(3000, 42000, 0)], "مجلس"));
+        entities.Add(new CadEntity("gf-note", "A-NOTE", "TEXT", [new(1500, 41500, 0)], "GF NOTE"));
+
+        entities.AddRange(MakeRoomBox("ff", 0, 20000));
+        entities.Add(new CadEntity("ff-title", "TEXT", "TEXT", [new(3000, 20500, 0)], "الدور الأول"));
+        entities.Add(new CadEntity("ff-rname", "A-ROOM-TXT", "TEXT", [new(3000, 22000, 0)], "غرفة نوم"));
+        entities.Add(new CadEntity("ff-note", "A-NOTE", "TEXT", [new(1500, 21500, 0)], "FF NOTE"));
+
+        entities.AddRange(MakeRoomBox("ax", 0, 0));
+        entities.Add(new CadEntity("ax-title", "TEXT", "TEXT", [new(3000, 500, 0)], "الملحق العلوي"));
+        entities.Add(new CadEntity("ax-rname", "A-ROOM-TXT", "TEXT", [new(3000, 2000, 0)], "ملحق"));
+        entities.Add(new CadEntity("ax-note", "A-NOTE", "TEXT", [new(1500, 1500, 0)], "ANNEX NOTE"));
+
+        entities.Add(new CadEntity("el-l1", "HH", "LINE", [new(30000, 0, 0), new(36000, 0, 0)]));
+        entities.Add(new CadEntity("el-v1", "HH", "LINE", [new(30000, 0, 0), new(30000, 3600, 0)]));
+        entities.Add(new CadEntity("el-l2", "HH", "LINE", [new(30000, 3600, 0), new(36000, 3600, 0)]));
+        entities.Add(new CadEntity("el-title", "TEXT", "TEXT", [new(31000, 500, 0)], "الأرتفعات"));
+
+        entities.Add(new CadEntity("unc-1", "HH", "LINE", [new(50000, 0, 0), new(52000, 0, 0)]));
+        entities.Add(new CadEntity("unc-2", "HH", "LINE", [new(50000, 1200, 0), new(52000, 1200, 0)]));
+
+        var sheetGraph = new RawCadGraph
+        {
+            Units = "mm",
+            Layers = [new CadLayer("WALLG", 7), new CadLayer("SECTION", 1), new CadLayer("A-AREA", 3), new CadLayer("A-ROOM-TXT", 4), new CadLayer("A-NOTE", 5), new CadLayer("TEXT", 2), new CadLayer("HH", 8)],
+            Entities = entities
+        };
+
+        var ingestion = new MapIngestion(new Dictionary<string, RawCadGraph>(StringComparer.OrdinalIgnoreCase) { [sheetPath] = sheetGraph });
+        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard);
+        var decision = await coordinationService.InspectAsync(new InspectCadCoordinationRequest([sheetPath]), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(decision.Regions);
+        Assert.Equal(5, decision.Regions!.Count);
+        Assert.Equal(CadRegionRole.Storey, decision.Regions[0].Role);
+        Assert.Equal(CadRegionRoleConfidence.Confident, decision.Regions[0].RoleConfidence);
+        Assert.Equal("Ground Floor", decision.Regions[0].AssignedLevelName);
+        Assert.Equal(CadRegionRole.Storey, decision.Regions[1].Role);
+        Assert.Equal("First Floor", decision.Regions[1].AssignedLevelName);
+        Assert.Equal(CadRegionRole.Storey, decision.Regions[2].Role);
+        Assert.Equal("Annex", decision.Regions[2].AssignedLevelName);
+        Assert.Equal(CadRegionRole.SectionElevation, decision.Regions[3].Role);
+        Assert.Equal(CadRegionRoleConfidence.Confident, decision.Regions[3].RoleConfidence);
+        Assert.Equal(CadRegionRoleConfidence.Uncertain, decision.Regions[4].RoleConfidence);
+        Assert.False(string.IsNullOrWhiteSpace(decision.Regions[4].RoleUncertaintyReason));
+
+        var stages = new ConversionStages(
+            ingestion,
+            new InlineProfileLoader(),
+            new DeterministicRuleMapper(),
+            new WallCenterlineSolver(),
+            new OpeningsAndJoinsSolver(),
+            new SingleFloorModelBuilder(),
+            new StubBridge(),
+            coordinationService,
+            new MultiStoryStackingSolver());
+
+        var request = new ConversionRequest(
+            [sheetPath],
+            fixture.ProfilePath,
+            null,
+            fixture.OutputPath,
+            CoordinationOverrides:
+            [
+                new CadFileCoordinationOverride(
+                    sheetPath,
+                    Regions: [new CadRegionOverride(decision.Regions[4].RegionId, CadRegionRole.Reference)])
+            ]);
+
+        var settings = ConversionOverrides.Empty with
+        {
+            Tier1 =
+            [
+                new Tier1Override("gf-w1a", "WALLG", true, "WallsExterior", "Basic Wall", "Ground Floor", 3600, 0),
+                new Tier1Override("gf-room", "A-AREA", true, "Rooms", "Room", "Ground Floor", 3600, 0),
+                new Tier1Override("gf-rname", "A-ROOM-TXT", true, "Rooms", "Rooms", "Ground Floor", 3600, 0),
+                new Tier1Override("gf-note", "A-NOTE", true, "TextNotes", "TextNotes", "Ground Floor", 3600, 0)
+            ]
+        };
+
+        var previewResult = await stages.BuildPreviewModelWithCoordinationAsync(
+            [sheetGraph],
+            fixture.ProfilePath,
+            settings,
+            decision,
+            request.CoordinationOverrides,
+            TestContext.Current.CancellationToken);
+
+        var model = previewResult.Model;
+        Assert.Equal(3, model.Levels.Count);
+        Assert.Equal("Ground Floor", model.Levels[0].Name);
+        Assert.Equal("First Floor", model.Levels[1].Name);
+        Assert.Equal("Annex", model.Levels[2].Name);
+
+        // TextNotes are placed on their owning resolved LevelId and stacked to Ground Floor's coordinates (~Y=41500)
+        Assert.Equal(3, model.TextNotes.Count);
+        var gfNote = Assert.Single(model.TextNotes, n => n.Text == "GF NOTE");
+        var ffNote = Assert.Single(model.TextNotes, n => n.Text == "FF NOTE");
+        var axNote = Assert.Single(model.TextNotes, n => n.Text == "ANNEX NOTE");
+        Assert.Equal(model.Levels[0].Id, gfNote.LevelId);
+        Assert.Equal(model.Levels[1].Id, ffNote.LevelId);
+        Assert.Equal(model.Levels[2].Id, axNote.LevelId);
+        Assert.InRange(gfNote.Position.Y, 41400, 41600);
+        Assert.InRange(ffNote.Position.Y, 41400, 41600);
+        Assert.InRange(axNote.Position.Y, 41400, 41600);
+
+        // Room labels matched within their own level after stacking
+        Assert.Contains(model.Rooms, r => r.LevelId == model.Levels[0].Id && r.Name == "مجلس");
+        Assert.Contains(model.Rooms, r => r.LevelId == model.Levels[1].Id && r.Name == "غرفة نوم");
+        Assert.Contains(model.Rooms, r => r.LevelId == model.Levels[2].Id && r.Name == "ملحق");
+
+        // 2D viewport preview preserves raw sheet coordinates for TextLabels
+        var viewport = ViewportPreviewBuilder.Build(1, new ConversionPreview(sheetGraph, model, previewResult.Preflight, previewResult.Warnings, previewResult.TextDiagnostics, decision), TestContext.Current.CancellationToken);
+        Assert.InRange(viewport.RawCadGraph.TextLabels!.Single(l => l.Text == "GF NOTE").Position.Y, 41400, 41600);
+        Assert.InRange(viewport.RawCadGraph.TextLabels!.Single(l => l.Text == "FF NOTE").Position.Y, 21400, 21600);
+        Assert.InRange(viewport.RawCadGraph.TextLabels!.Single(l => l.Text == "ANNEX NOTE").Position.Y, 1400, 1600);
+    }
+
     private sealed class MapIngestion(IReadOnlyDictionary<string, RawCadGraph> map) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string filePath, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>

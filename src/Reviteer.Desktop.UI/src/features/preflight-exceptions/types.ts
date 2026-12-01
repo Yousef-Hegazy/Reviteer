@@ -90,6 +90,14 @@ export interface PreflightRegionSummary {
   activeCount?: number;
   excludedCount?: number;
   status?: 'active' | 'partial' | 'excluded';
+  exclusionKind?: 'none' | 'role' | 'manual';
+  filePath?: string | null;
+  role?: string | null;
+  roleConfidence?: string | null;
+  roleEvidence?: string | null;
+  roleUncertaintyReason?: string | null;
+  assignedLevelName?: string | null;
+  assignedElevationMm?: number | null;
   elementIds: string[];
   layers: string[];
   sampleText?: string | null;

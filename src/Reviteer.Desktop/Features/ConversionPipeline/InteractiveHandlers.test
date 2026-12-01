@@ -192,12 +192,12 @@ public sealed class InteractiveHandlersTests
         // and isolate region-1 by ignoring region-2 entities.
         var overrides = new[]
         {
-            new Tier1Override("r1-w1a", "WALLG", true, "Walls", "Basic Wall", "Level 1", 3400, 0),
-            new Tier1Override("r1-slab", "S-SLAB", true, "Floors", "Generic 200mm", "Level 1", 3000, 0),
-            new Tier1Override("r1-w2a", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
-            new Tier1Override("r1-w2b", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
-            new Tier1Override("r2-w1a", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
-            new Tier1Override("r2-w1b", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
+            new Tier1Override("r1-w1a", "WALLG", true, "Walls", "Basic Wall", "Ground Floor", 3400, 0),
+            new Tier1Override("r1-slab", "S-SLAB", true, "Floors", "Generic 200mm", "Ground Floor", 3000, 0),
+            new Tier1Override("r1-w2a", "WALLG", false, "Ignore", "Ignore", "Ground Floor", 3000, 0),
+            new Tier1Override("r1-w2b", "WALLG", false, "Ignore", "Ignore", "Ground Floor", 3000, 0),
+            new Tier1Override("r2-w1a", "WALLG", false, "Ignore", "Ignore", "Ground Floor", 3000, 0),
+            new Tier1Override("r2-w1b", "WALLG", false, "Ignore", "Ignore", "Ground Floor", 3000, 0),
         };
         await new ApplyOverridesHandler(session, store).HandleAsync(Payload("preflight.applyOverrides", overrides), token);
         await new IgnoreLayersHandler(session, store).HandleAsync(Payload("preflight.ignoreLayers", new[] { "TEXT" }), token);
@@ -226,7 +226,7 @@ public sealed class InteractiveHandlersTests
         Assert.Equal(2, root.GetProperty("regions").GetArrayLength());
 
         // Replacing WALLG layer rule via a different entity replaces previous WALLG layer rule without erasing entity exceptions
-        await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", new Tier1Override("r1-w1b", "WALLG", true, "Walls", "Basic Wall", "Level 1", 3600, 0)), token);
+        await new Tier1Handler(session, store).HandleAsync(Payload("preflight.applyOverride", new Tier1Override("r1-w1b", "WALLG", true, "Walls", "Basic Wall", "Ground Floor", 3600, 0)), token);
         Assert.Equal(3600, Assert.Single(session.Current!.SemanticModel.Walls).HeightMm);
 
         // Restoring region-2 brings back region-2 wall while preserving layer rules

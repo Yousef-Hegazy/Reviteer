@@ -92,20 +92,26 @@ internal static class MultiStoryPlanResolver
                     .GroupBy(r => r.RegionId, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
 
-                var resolvedRoles = regions
-                    .Select(r => regionOverrides.TryGetValue(r.Id, out var ro) && ro.Role is not null
-                        ? ro.Role.Value
-                        : InferRegionRole(r, fileRole, regions.Count))
-                    .ToArray();
+                var classifications = new RegionRoleClassification[regions.Count];
+                for (var rIdx = 0; rIdx < regions.Count; rIdx++)
+                {
+                    var region = regions[rIdx];
+                    regionOverrides.TryGetValue(region.Id, out var ro);
+                    var entityIdSet = region.ElementIds.ToHashSet(StringComparer.Ordinal);
+                    var regionEntities = graph.Entities.Where(e => entityIdSet.Contains(e.Id)).ToArray();
+                    classifications[rIdx] = CadRegionRoleClassifier.Classify(region, regionEntities, fileRole, regions.Count, ro);
+                }
 
                 for (var rIdx = 0; rIdx < regions.Count; rIdx++)
                 {
                     var region = regions[rIdx];
-                    var regionRole = resolvedRoles[rIdx];
+                    var classification = classifications[rIdx];
+                    var regionRole = classification.Role;
                     regionOverrides.TryGetValue(region.Id, out var ro);
 
                     var entityIdSet = region.ElementIds.ToHashSet(StringComparer.Ordinal);
                     var regionEntities = graph.Entities.Where(e => entityIdSet.Contains(e.Id)).ToArray();
+                    var displaySample = classification.PreferredTitleText ?? region.SampleText;
 
                     if (regionRole == CadRegionRole.SectionElevation)
                     {
@@ -115,11 +121,14 @@ internal static class MultiStoryPlanResolver
                             filePath,
                             fileName,
                             regionRole,
-                            region.SampleText,
+                            displaySample,
                             region.ElementCount,
                             new Point2(region.BoundsMm.MinX, region.BoundsMm.MinY),
                             new Point2(region.BoundsMm.MaxX, region.BoundsMm.MaxY),
-                            DatumSource: "Section/Elevation evidence"));
+                            DatumSource: "Section/Elevation evidence",
+                            RoleConfidence: classification.Confidence,
+                            RoleEvidence: classification.Evidence,
+                            RoleUncertaintyReason: classification.UncertaintyReason));
                         continue;
                     }
 
@@ -130,10 +139,13 @@ internal static class MultiStoryPlanResolver
                             filePath,
                             fileName,
                             regionRole,
-                            region.SampleText,
+                            displaySample,
                             region.ElementCount,
                             new Point2(region.BoundsMm.MinX, region.BoundsMm.MinY),
-                            new Point2(region.BoundsMm.MaxX, region.BoundsMm.MaxY)));
+                            new Point2(region.BoundsMm.MaxX, region.BoundsMm.MaxY),
+                            RoleConfidence: classification.Confidence,
+                            RoleEvidence: classification.Evidence,
+                            RoleUncertaintyReason: classification.UncertaintyReason));
                         continue;
                     }
 
@@ -141,8 +153,11 @@ internal static class MultiStoryPlanResolver
                     var basePoint = new Point2(
                         (region.BoundsMm.MinX + region.BoundsMm.MaxX) / 2.0,
                         (region.BoundsMm.MinY + region.BoundsMm.MaxY) / 2.0);
-                    var levelName = ro?.LevelName;
-                    var roleHint = InferFloorRole(!string.IsNullOrWhiteSpace(levelName) ? levelName : region.SampleText, ro?.ElevationMm);
+                    var levelName = !string.IsNullOrWhiteSpace(ro?.LevelName)
+                        ? ro!.LevelName!.Trim()
+                        : classification.InferredLevelName;
+                    var roleHint = classification.InferredFloorRole
+                        ?? InferFloorRole(!string.IsNullOrWhiteSpace(levelName) ? levelName : displaySample, ro?.ElevationMm);
 
                     rawSlices.Add((
                         filePath,
@@ -161,12 +176,15 @@ internal static class MultiStoryPlanResolver
                         filePath,
                         fileName,
                         regionRole,
-                        region.SampleText,
+                        displaySample,
                         region.ElementCount,
                         new Point2(region.BoundsMm.MinX, region.BoundsMm.MinY),
                         new Point2(region.BoundsMm.MaxX, region.BoundsMm.MaxY),
                         AssignedLevelName: levelName,
-                        AssignedElevationMm: ro?.ElevationMm));
+                        AssignedElevationMm: ro?.ElevationMm,
+                        RoleConfidence: classification.Confidence,
+                        RoleEvidence: classification.Evidence,
+                        RoleUncertaintyReason: classification.UncertaintyReason));
                 }
             }
             else
@@ -457,33 +475,6 @@ internal static class MultiStoryPlanResolver
             @"(?:^|\s)([+-]\d+(?:\.\d+)?)\s*(?:m)?\s*$",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         return match.Success ? HeightAnnotationParser.ParseDatumElevationMm(match.Groups[1].Value) : null;
-    }
-
-    internal static CadRegionRole InferRegionRole(CadSpatialRegion region, CadFileRole fileRole, int totalRegions)
-    {
-        var combined = $"{region.SampleText} {string.Join(' ', region.Layers)}";
-        if (ContainsAny(combined, "section", "elevation", "datum", "مقطع", "واجهة"))
-            return CadRegionRole.SectionElevation;
-        if (ContainsAny(combined, "detail", "blowup", "تفصيل"))
-            return CadRegionRole.Detail;
-        if (ContainsAny(combined, "titleblock", "legend", "notes", "keyplan", "schedule", "reference", "جدول", "ملاحظات"))
-            return CadRegionRole.Reference;
-        if (fileRole == CadFileRole.FloorPlan || totalRegions > 1)
-            return CadRegionRole.Storey;
-        return CadRegionRole.Building;
-    }
-
-    private static string InferLevelName(string? sampleText, string? fileName, int index)
-    {
-        var candidate = !string.IsNullOrWhiteSpace(sampleText) ? sampleText! : (fileName ?? string.Empty);
-        if (ContainsAny(candidate, "basement", "cellar", "قبو", "بدروم")) return "Basement";
-        if (ContainsAny(candidate, "ground", "gf", "أرضي", "ارضي")) return "Ground Floor";
-        if (ContainsAny(candidate, "first", "1st", "ff", "أول", "اول")) return "First Floor";
-        if (ContainsAny(candidate, "second", "2nd", "sf", "ثاني")) return "Second Floor";
-        if (ContainsAny(candidate, "third", "3rd", "ثالث")) return "Third Floor";
-        if (ContainsAny(candidate, "roof", "penthouse", "سطح")) return "Roof";
-        if (ContainsAny(candidate, "annex", "ملحق")) return "Annex";
-        return $"Level {index + 1}";
     }
 
     private static FloorRole InferFloorRole(string? text, double? elevationMm)

@@ -41,6 +41,14 @@ export function PreflightSummaryCard({
   }));
   const includedEntries = multiRegionEntries.filter((entry) => entry.activeCount > 0);
   const excludedEntries = multiRegionEntries.filter((entry) => entry.activeCount === 0);
+  const roleExcludedEntries = excludedEntries.filter(
+    (entry) =>
+      entry.region.exclusionKind === 'role' ||
+      entry.region.role === 'SectionElevation' ||
+      entry.region.role === 'Detail' ||
+      entry.region.role === 'Reference',
+  );
+  const manualExcludedEntries = excludedEntries.filter((entry) => !roleExcludedEntries.includes(entry));
   const totalActiveElements = multiRegionEntries.reduce((sum, entry) => sum + entry.activeCount, 0);
   const totalRegionElements = multiRegionEntries.reduce((sum, entry) => sum + entry.region.elementCount, 0);
 
@@ -96,10 +104,17 @@ export function PreflightSummaryCard({
                 total: totalRegionElements,
               })}
             </span>
-            {excludedEntries.length > 0 && (
+            {manualExcludedEntries.length > 0 && (
               <span className="text-muted-foreground tabular-nums">
                 {t('preflight.summary.excludedRegionsList', {
-                  excluded: excludedEntries.map((e) => e.index).join(', '),
+                  excluded: manualExcludedEntries.map((e) => e.index).join(', '),
+                })}
+              </span>
+            )}
+            {roleExcludedEntries.length > 0 && (
+              <span className="text-muted-foreground tabular-nums">
+                {t('preflight.summary.roleExcludedRegionsList', {
+                  excluded: roleExcludedEntries.map((e) => e.index).join(', '),
                 })}
               </span>
             )}

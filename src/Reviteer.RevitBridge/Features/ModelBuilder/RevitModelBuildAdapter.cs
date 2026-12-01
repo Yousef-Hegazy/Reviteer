@@ -16,7 +16,7 @@ public sealed class RevitModelBuildAdapter(RevitFailureProcessor processor) : IR
         var doc = string.IsNullOrWhiteSpace(request.TemplatePath)
             ? ui.Application.NewProjectDocument(UnitSystem.Metric)
             : ui.Application.NewProjectDocument(request.TemplatePath);
-        return new LiveModelBuildDocument(doc, processor, context.Failures, request.DocumentOptions, request.Model.ProjectInfo);
+        return new LiveModelBuildDocument(doc, processor, context.Failures, request.DocumentOptions, request.Model.ProjectInfo, request.Model);
     }
 }
 
@@ -28,9 +28,11 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     private readonly TransactionGroup _group;
     private readonly DocumentGenerationOptions? _documentOptions;
     private readonly Reviteer.Contracts.ProjectInfo? _projectInfo;
+    private readonly SemanticBuildingModel? _model;
     private readonly RevitGeometrySanitizer _sanitizer;
     private readonly List<Wall> _createdWalls = [];
     private readonly List<WallSegmentRecord> _acceptedWalls = [];
+    private readonly Dictionary<string, long> _createdElementIds = new(StringComparer.Ordinal);
     private bool _finished;
     private readonly List<string> _warnings = [];
     private readonly RevitTypeLookupHelper _typeLookup;
@@ -40,7 +42,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     private HashSet<long>? _claimedLevelIds;
     private HashSet<string>? _usedGridNames;
 
-    public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures, DocumentGenerationOptions? documentOptions, Reviteer.Contracts.ProjectInfo? projectInfo = null)
+    public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures, DocumentGenerationOptions? documentOptions, Reviteer.Contracts.ProjectInfo? projectInfo = null, SemanticBuildingModel? model = null)
     {
         ArgumentNullException.ThrowIfNull(doc);
         if (doc.IsFamilyDocument)
@@ -58,6 +60,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         _failures = failures;
         _documentOptions = documentOptions;
         _projectInfo = projectInfo;
+        _model = model;
         _sanitizer = new RevitGeometrySanitizer(doc.Application.ShortCurveTolerance);
         _typeLookup = new RevitTypeLookupHelper(doc, _warnings);
         _group = new TransactionGroup(doc, "Reviteer model build");
@@ -99,6 +102,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
                         if (subStatus == TransactionStatus.Committed)
                         {
                             ids.Add(created.Key, created.Element.Id.Value);
+                            _createdElementIds[created.Key] = created.Element.Id.Value;
                             createdCount++;
                         }
                         else
@@ -171,7 +175,14 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         }
 
         RevitSharedCoordinatesHelper.ApplySharedCoordinates(_doc, _projectInfo, _warnings);
-        RevitDocumentationHelper.CreateRequestedDocuments(_doc, _documentOptions, _createdWalls, _warnings);
+        var docOptions = _documentOptions ?? new DocumentGenerationOptions(
+            GenerateFloorPlans: true,
+            GenerateElevations: false,
+            GenerateSchedules: false,
+            GenerateAnnotations: false,
+            GenerateRoofPlan: false,
+            GenerateSections: 0);
+        RevitDocumentationHelper.CreateRequestedDocuments(_doc, docOptions, _createdWalls, _warnings, _model, _createdElementIds);
         RevitDocumentationHelper.EnsureFittedIsometricStartingView(_doc, _warnings);
         if (_group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Model transaction group failed.");
         _finished = true;
