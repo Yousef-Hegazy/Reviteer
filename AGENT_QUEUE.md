@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-12-01 10:23:59 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 5 | Done: 31/43
+Updated UTC: 2026-12-01 11:34:05 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 5 | Figma Gate: 2 | Blocked: 8 | Done: 32/47
 
 ## No milestone — Epic None (4/5 Done)
 
@@ -49,7 +49,7 @@ Updated UTC: 2026-12-01 10:23:59 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | DONE | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
 | [#44](https://github.com/Yousef-Hegazy/Reviteer/issues/44) | S2-06: Desktop Host Interactive IPC Wiring (Browse, Profiles, Validate, Preview) & Dev Revit .addin Script | DONE | Codex · Med | FR-01, FR-08, FR-11, FR-12, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/, scripts/register-revit-dev.ps1 |
 
-## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (4/6 Done)
+## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (5/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -58,7 +58,11 @@ Updated UTC: 2026-12-01 10:23:59 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | DONE | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
 | [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | DONE | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
 | [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
-| [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | READY | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
+| [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | DONE | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
+| [#65](https://github.com/Yousef-Hegazy/Reviteer/issues/65) | Extract hosted doors/windows from blocks, attributes, and linework candidates with uncertain/unhosted review | BLOCKED (missing Depends on) | — · Med | FR-06, FR-07, NFR-01, NFR-07 | Unknown |  |
+| [#66](https://github.com/Yousef-Hegazy/Reviteer/issues/66) | Support ARC and polyline bulge geometry and detect silently dropped source entities | BLOCKED (missing Depends on) | — · Med | FR-06, NFR-07, NFR-08 | Unknown |  |
+| [#67](https://github.com/Yousef-Hegazy/Reviteer/issues/67) | Wire supported slabs, shafts, and roofs through preview and Revit creation with explicit review for missing evidence | BLOCKED (missing Depends on) | — · Med | FR-06, FR-07, FR-13, NFR-07 | Unknown |  |
+| [#68](https://github.com/Yousef-Hegazy/Reviteer/issues/68) | S3-06b: Desktop Host Standards Profile Save, PDF Importer & Presets IPC Wiring | READY | — · Med | FR-08, FR-10, NFR-01, SEC-03 | Unknown | Reviteer.Desktop/Features/StandardsIpc/ |
 
 ## Sprint 4: Automated Documentation & Sheet Packaging — Epic [#6](https://github.com/Yousef-Hegazy/Reviteer/issues/6) (0/5 Done)
 
