@@ -60,7 +60,7 @@ function DialogContent({
   showCloseButton?: boolean
 }) {
   const { resolvedDir, closeLabel, previousFocusRef, handleCloseAutoFocus } = useOverlayContent({
-    dir,
+    dir: dir === 'ltr' || dir === 'rtl' ? dir : undefined,
     onCloseAutoFocus,
   })
 

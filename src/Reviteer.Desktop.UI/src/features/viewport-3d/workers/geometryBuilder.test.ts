@@ -40,8 +40,8 @@ describe('geometry builder', () => {
     }
   });
   it('groups 3D wall and column batches by sourceLayer for spotlighting', () => {
-    const wallA: WallElement = { ...wall, id: 'w-a', sourceLayer: 'E-B-WALL' };
-    const wallB: WallElement = { ...wall, id: 'w-b', sourceLayer: 'A-PARAPET' };
+    const wallA: ViewportWallElement = { ...wall, id: 'w-a', sourceLayer: 'E-B-WALL' };
+    const wallB: ViewportWallElement = { ...wall, id: 'w-b', sourceLayer: 'A-PARAPET' };
     const colA = { id: 'c-a', levelId: 'l', position: { x: 20, y: 20 }, widthMm: 400, depthMm: 400, heightMm: 3000, rotationDeg: 0, sourceLayer: 'S-COLM' };
     const colB = { ...colA, id: 'c-b', position: { x: 40, y: 40 }, sourceLayer: 'S-COLS-MISC' };
     const result = buildGeometry(request({ walls: [wallA, wallB], columns: [colA, colB] }));
@@ -121,12 +121,12 @@ describe('geometry builder', () => {
       }));
       const payload: ViewportPreviewResponse = {
         revision: 3,
-        rawCadGraph: { layers: [], entities, blocks: [] },
+        rawCadGraph: { layers: [], entities, blocks: [], textLabels: [] },
         semanticModel: { levels: [], walls: [], openings: [], floorSlabs: [], rooms: [], columns: [] },
       };
       const json = JSON.stringify(payload);
       const mid = Math.floor(json.length / 2);
-      worker.onmessage({ data: { id: 'large-1', rawJsonChunks: [json.slice(0, mid), json.slice(mid)] } } as MessageEvent<GeometryWorkerChunkRequest>);
+      worker.onmessage({ data: { id: 'large-1', rawJsonChunks: [json.slice(0, mid), json.slice(mid)] } } as unknown as MessageEvent<GeometryWorkerChunkRequest>);
       const resp = posted as { id: string; cad: Record<string, { indices: Uint32Array; ranges: unknown[] }> };
       expect(resp.id).toBe('large-1');
       expect(resp.cad['A-WALL'].ranges).toHaveLength(25_000);
@@ -143,7 +143,7 @@ describe('geometry builder', () => {
     vi.stubGlobal('self', worker);
     try {
       await import('./geometryWorker');
-      worker.onmessage({ data: request({ walls: [wall], columns: [{ id: 'c', levelId: 'l', position: { x: 5, y: 5 }, shape: 'Rectangular', widthMm: 2, depthMm: 2, heightMm: 10, rotationDeg: 0, heightSource: 'ProfileDefault', sourceLayer: 'S-COLUMN' }] }) } as MessageEvent<GeometryRequest>);
+      worker.onmessage({ data: request({ walls: [wall], columns: [{ id: 'c', levelId: 'l', position: { x: 5, y: 5 }, widthMm: 2, depthMm: 2, heightMm: 10, rotationDeg: 0, sourceLayer: 'S-COLUMN' }] }) } as MessageEvent<GeometryRequest>);
       expect(transferred).toHaveLength(6);
       expect(transferred.every(buffer => buffer instanceof ArrayBuffer)).toBe(true);
     } finally { vi.unstubAllGlobals(); }

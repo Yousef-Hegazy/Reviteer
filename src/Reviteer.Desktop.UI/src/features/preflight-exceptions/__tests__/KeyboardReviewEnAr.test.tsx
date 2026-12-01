@@ -44,10 +44,10 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en');
     useShellStore.setState({ locale: 'en' });
-    usePreflightStore.setState({ drawerOpen: false, activeFilter: 'all', searchQuery: '' });
-    useViewportStore.setState({ selectedElementId: null });
+    usePreflightStore.setState({ drawerOpen: false, reasonFilter: 'all', searchQuery: '' });
+    useViewportStore.setState({ selected: null });
     useProjectImportStore.setState({
-      files: [{ id: 'f1', name: '01-bilingual-architecture.dxf', path: '01-bilingual-architecture.dxf', status: 'validated', entityCount: 40 }],
+      files: [{ id: 'f1', name: '01-bilingual-architecture.dxf', path: '01-bilingual-architecture.dxf', sizeBytes: 1024, kind: 'dxf', role: 'primary', status: 'ready' }],
       selectedProfileId: 'metric-residential',
       outputPath: 'output/01.rvt',
       activeInputKey: '01-bilingual-architecture.dxf',

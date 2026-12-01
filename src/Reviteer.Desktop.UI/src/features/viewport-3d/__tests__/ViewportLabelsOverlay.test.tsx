@@ -61,7 +61,7 @@ describe('ViewportLabelsOverlay', () => {
     useShellStore.setState({ locale: 'en', cameraMode: '2d' });
     useViewportStore.getState().clearPreviewState();
     useViewportStore.setState({ labels: true });
-    const files = [{ name: 'floor.dxf', path: 'C:/cad/floor.dxf', sizeBytes: 120 }];
+    const files = [{ id: 'f-1', name: 'floor.dxf', path: 'C:/cad/floor.dxf', sizeBytes: 120, kind: 'dxf' as const, role: 'primary' as const, status: 'ready' as const }];
     const req = buildConversionRequest(files, DEFAULT_FIRM_PROFILES, 'riyadh-villa-sbc1101', 'C:/cad/floor.rvt', true);
     const inputKey = getConversionInputKey(req);
     useProjectImportStore.setState({

@@ -1,6 +1,6 @@
 import type { RawCadGraph, SemanticBuildingModel, ViewportPreviewResponse } from '@/shared/contracts/generated';
 
-export interface ViewportPreview extends Omit<ViewportPreviewResponse, 'revision'> {
+export interface ViewportPreview extends Omit<ViewportPreviewResponse, 'revision' | 'rawCadGraph' | 'semanticModel'> {
   readonly revision?: number;
   readonly rawCadGraph: RawCadGraph | ViewportPreviewResponse['rawCadGraph'];
   readonly semanticModel: SemanticBuildingModel | ViewportPreviewResponse['semanticModel'];
@@ -45,6 +45,6 @@ export const previewFixture: FixtureViewportPreview = {
     floorSlabs: [{id: 'slab-1', levelId, boundary: perimeter, thicknessMm: 200, heightOffsetMm: -200, isWetArea: false}],
     rooms: [{id: 'room-1', levelId, name: 'Majlis', boundary: points([[0, 0], [5000, 0], [5000, 7000], [0, 7000]])}, {id: 'room-2', levelId, name: 'Family living', boundary: points([[5000, 0], [14000, 0], [14000, 7000], [5000, 7000]])}],
     columns: [{id: 'column-1', levelId, position: {x: 5000, y: 7000}, shape: 'Rectangular', widthMm: 400, depthMm: 400, heightMm: 3200, rotationDeg: 0, heightSource: 'ProfileDefault', sourceLayer: 'S-COLUMN'}],
-    beams: [], stairs: [], ramps: [], ceilings: [], roofs: [], shaftOpenings: [],
+    beams: [], stairs: [], ramps: [], ceilings: [], roofs: [], shaftOpenings: [], textNotes: [],
   }, diagnostics: {w1: 'green', w5: 'amber', 'door-1': 'green', 'column-1': 'amber'},
 };
