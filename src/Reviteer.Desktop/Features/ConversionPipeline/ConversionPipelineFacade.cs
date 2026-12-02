@@ -156,7 +156,21 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 // The existing pipe protocol cannot cancel an already dispatched Revit transaction.
                 // Keep waiting for its actual outcome rather than reporting a false cancellation.
                 var result = await stages.BuildRevitAsync(model, template, output, settings, request.OverwriteExisting, CancellationToken.None).ConfigureAwait(false);
-                if (result.Succeeded) await channel.Writer.WriteAsync(new("Complete", 100), CancellationToken.None).ConfigureAwait(false);
+                if (result.Succeeded)
+                {
+                    var hasUnresolvedSourceContent =
+                        preflight.Any(p => p.Severity != PreflightSeverity.Green) ||
+                        warnings.Any(w =>
+                            w.StartsWith("Unmapped layer:", StringComparison.OrdinalIgnoreCase) ||
+                            w.StartsWith("Unhosted opening:", StringComparison.OrdinalIgnoreCase) ||
+                            w.StartsWith("Curved polyline skipped:", StringComparison.OrdinalIgnoreCase)) ||
+                        (settings.ExcludedElementIds is { Count: > 0 });
+                    if (hasUnresolvedSourceContent && result.Outcome == BuildOutcome.Usable)
+                    {
+                        result = result with { Outcome = BuildOutcome.Partial };
+                    }
+                    await channel.Writer.WriteAsync(new("Complete", 100), CancellationToken.None).ConfigureAwait(false);
+                }
                 return new ConversionResult(result, warnings)
                 {
                     Preflight = preflight,

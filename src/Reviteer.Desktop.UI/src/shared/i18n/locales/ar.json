@@ -115,7 +115,7 @@
     "fallbackFamily": "العائلة الاحتياطية",
     "coordination": {
       "configure": "الوحدات والمحاذاة",
-      "configureFile": "ضبط الوحدات والمحاذاة للملف {{name}}",
+      "configureFile": "الوحدات والمحاذاة ({{name}})",
       "roleLabel": "الدور",
       "roles": {
         "PrimaryPlan": "مخطط رئيسي",
@@ -142,7 +142,7 @@
       "levelAssignmentsTitle": "تعيينات المناسيب ومصادر الارتفاع",
       "datumExtracted": "دليل مستخرج",
       "datumProfileDefault": "افتراضي الملف",
-      "sheetTitle": "تنسيق CAD والمقياس",
+      "sheetTitle": "الوحدات والمحاذاة",
       "sheetDescription": "تحقق من دور الملف والوحدات وفحص المسافة المعلومة وتحويل المحاذاة قبل البناء.",
       "unitsSection": "الوحدات والمقياس الصريح",
       "detectedUnits": "الوحدة المكتشفة $INSUNITS: {{label}} (رمز {{code}})",
@@ -327,6 +327,10 @@
     "acceptSuggestedMappings": "اعتماد التعيينات المقترحة",
     "previous": "السابق",
     "next": "التالي",
+    "expandReview": "توسيع المراجعة",
+    "collapseReview": "العرض القياسي",
+    "showEditor": "التعيين والقواعد",
+    "hideEditor": "إخفاء المحرر",
     "loadingDiagnostics": "جارٍ تحميل نتائج الفحص…",
     "loadingShort": "جارٍ الفحص…",
     "diagnosticsLoadFailed": "تعذر تحميل نتائج الفحص المسبق.",
@@ -412,7 +416,16 @@
       "matchedRoom": "الغرفة: {{name}}",
       "applyToLayer": "تطبيق على الطبقة",
       "revert": "استعادة",
-      "noMatching": "لا توجد تسميات نصية مطابقة."
+      "noMatching": "لا توجد تسميات نصية مطابقة.",
+      "decisionBadge": "{{count}} يتطلب قراراً",
+      "shxBadge": "{{count}} خط SHX",
+      "shxGroupHeading": "تحذيرات خطوط SHX ({{count}})",
+      "shxFontCount": "{{font}} · {{count}} عنصر",
+      "shxInfoNote": "تحذيرات معلوماتية للخطوط والأحرف — لا تتطلب قراراً ما لم يظهر تنبيه غرفة أو حدود.",
+      "layerCount": "{{count}} عنصر",
+      "undoBulk": "تراجع ({{layer}})",
+      "showRowOverrides": "تعديلات الصفوف ({{count}})",
+      "hideRowOverrides": "إخفاء الصفوف"
     }
   },
   "settings": {

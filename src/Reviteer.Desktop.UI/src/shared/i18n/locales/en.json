@@ -115,7 +115,7 @@
     "fallbackFamily": "Fallback Family",
     "coordination": {
       "configure": "Units & Alignment",
-      "configureFile": "Configure units and alignment for {{name}}",
+      "configureFile": "Units & Alignment ({{name}})",
       "roleLabel": "Role",
       "roles": {
         "PrimaryPlan": "Primary Plan",
@@ -142,7 +142,7 @@
       "levelAssignmentsTitle": "Level Assignments & Datum Sources",
       "datumExtracted": "Evidence",
       "datumProfileDefault": "Profile Default",
-      "sheetTitle": "CAD Coordination & Scale",
+      "sheetTitle": "Units & Alignment",
       "sheetDescription": "Verify drawing role, units, known-distance check, and alignment transform before building.",
       "unitsSection": "Units & Explicit Scale",
       "detectedUnits": "Detected $INSUNITS: {{label}} (code {{code}})",
@@ -327,6 +327,10 @@
     "acceptSuggestedMappings": "Accept Suggested Mappings",
     "previous": "Previous",
     "next": "Next",
+    "expandReview": "Expand review",
+    "collapseReview": "Standard width",
+    "showEditor": "Mapping & Rules",
+    "hideEditor": "Hide editor",
     "loadingDiagnostics": "Loading pre-flight diagnostics…",
     "loadingShort": "Checking…",
     "diagnosticsLoadFailed": "Could not load pre-flight diagnostics.",
@@ -412,7 +416,16 @@
       "matchedRoom": "Room: {{name}}",
       "applyToLayer": "Apply to layer",
       "revert": "Revert",
-      "noMatching": "No matching text labels."
+      "noMatching": "No matching text labels.",
+      "decisionBadge": "{{count}} needs decision",
+      "shxBadge": "{{count}} SHX font",
+      "shxGroupHeading": "SHX font warnings ({{count}})",
+      "shxFontCount": "{{font}} · {{count}} items",
+      "shxInfoNote": "Informational font/glyph warnings — no decision required unless a room or boundary flag is shown.",
+      "layerCount": "{{count}} items",
+      "undoBulk": "Undo ({{layer}})",
+      "showRowOverrides": "Row overrides ({{count}})",
+      "hideRowOverrides": "Hide rows"
     }
   },
   "settings": {

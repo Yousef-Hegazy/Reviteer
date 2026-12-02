@@ -85,7 +85,7 @@ public sealed class ConversionPipelineTests
     {
         var graph = new RawCadGraph { Entities = [new CadEntity("same", "wall", "LINE", [new(0, 0, 0), new(1, 0, 0)])] };
         var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
-            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge());
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge(BuildOutcome.Usable));
         var graphs = await stages.IngestAsync(["first.dxf", "second.dxf"], TestContext.Current.CancellationToken);
         Assert.Equal(2, graphs.SelectMany(x => x.Entities).Select(x => x.Id).Distinct().Count());
     }
@@ -97,7 +97,7 @@ public sealed class ConversionPipelineTests
         var graph = new RawCadGraph { Layers = [new CadLayer("wall", 1)], Entities =
         [new CadEntity("face-a", "wall", "LINE", [new(0, 0, 0), new(5000, 0, 0)]), new CadEntity("face-b", "wall", "LINE", [new(0, 200, 0), new(5000, 200, 0)])] };
         var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
-            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge());
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge(BuildOutcome.Usable));
         var settings = new ConversionOverrides([new Tier1Override("face-a", "wall", true, "Walls", "Basic Wall", "Level 1", 2800, 0)],
             new Tier2Override("", true, true, true, true, 20, 450, 1), [new Tier3Override("Basic Wall", "Custom Wall", 250, "Test")]);
         var (model, _, diagnostics) = await stages.BuildModelAsync([graph], fixture.Request.ProfilePath, settings, TestContext.Current.CancellationToken);
@@ -107,6 +107,27 @@ public sealed class ConversionPipelineTests
         Assert.Equal("Custom Wall", wall.TypeName);
         Assert.Equal("wall", wall.SourceLayer);
         Assert.All(diagnostics, x => Assert.Equal(PreflightSeverity.Green, x.Severity));
+    }
+
+    [Fact]
+    public async Task LabelsExportPartialWhenUnresolvedSourceContentRemainsEvenIfRevitCreatesEveryElement()
+    {
+        using var fixture = new Fixture();
+        var graph = new RawCadGraph
+        {
+            Layers = [new CadLayer("slab", 1), new CadLayer("A-UNMAPPED", 2)],
+            Entities =
+            [
+                new CadEntity("1", "slab", "LWPOLYLINE", [new(0, 0, 0), new(5000, 0, 0), new(5000, 5000, 0), new(0, 5000, 0)]) { IsClosed = true },
+                new CadEntity("unmapped-1", "A-UNMAPPED", "LINE", [new(100, 100, 0), new(900, 100, 0)])
+            ]
+        };
+        var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge(BuildOutcome.Usable));
+        var result = await new ConversionPipelineFacade(fixture.Guard, stages)
+            .ConvertAsync(fixture.Request, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Build.Succeeded);
+        Assert.Equal(BuildOutcome.Partial, result.Build.Outcome);
     }
 
     [Fact]
@@ -181,7 +202,7 @@ public sealed class ConversionPipelineTests
             ]
         };
         var stages = new ConversionStages(new FakeIngestion(graph), new FakeProfile(), new DeterministicRuleMapper(),
-            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge());
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(), new FakeBridge(BuildOutcome.Usable));
         var settings = new ConversionOverrides([
             new Tier1Override("ff-1", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
             new Tier1Override("ff-2", "WALLG", false, "Ignore", "Ignore", "Level 1", 3000, 0),
@@ -413,7 +434,7 @@ public sealed class ConversionPipelineTests
             Name = "Test", LayerMappings = new FirmProfileLayerMappings { Slabs = ["slab"] }
         });
     }
-    private sealed class FakeBridge : IRevitIpcClient
+    private sealed class FakeBridge(BuildOutcome outcome = BuildOutcome.Failed) : IRevitIpcClient
     {
         public object? Request { get; private set; }
         public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -422,7 +443,7 @@ public sealed class ConversionPipelineTests
         {
             Assert.Equal("buildModel", method);
             Request = payload;
-            var response = new BuildRevitModelResponse(true, "result.rvt", [], [], [], 0);
+            var response = new BuildRevitModelResponse(true, "result.rvt", [], [], [], 0, outcome);
             return Task.FromResult((TResponse?)(object)response);
         }
     }

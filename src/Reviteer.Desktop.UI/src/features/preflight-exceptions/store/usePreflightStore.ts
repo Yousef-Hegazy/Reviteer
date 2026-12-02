@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  CadTextDisposition,
   ExceptionFilter,
   PreflightExceptionItem,
   Tier1OverrideInput,
@@ -7,6 +8,19 @@ import type {
   Tier3WallTypeDuplication,
   TierTab,
 } from '@/features/preflight-exceptions/types';
+
+export interface TextBulkUndoSnapshotItem {
+  id: string;
+  disposition: CadTextDisposition;
+  hasEntityOverride: boolean;
+  levelName: string;
+}
+
+export interface TextBulkUndoEntry {
+  cadLayer: string;
+  appliedDisposition: CadTextDisposition;
+  previousItems: TextBulkUndoSnapshotItem[];
+}
 
 export const DEFAULT_TIER2_SETTINGS: Tier2Settings = {
   templatePath: '',
@@ -21,6 +35,8 @@ export const DEFAULT_TIER2_SETTINGS: Tier2Settings = {
 
 interface PreflightStoreState {
   drawerOpen: boolean;
+  editorOpen: boolean;
+  expandedReview: boolean;
   activeTier: TierTab;
   reasonFilter: ExceptionFilter;
   searchQuery: string;
@@ -31,7 +47,10 @@ interface PreflightStoreState {
   scopeSyncError: string | null;
   duplicatedWallTypes: Tier3WallTypeDuplication[];
   lastSavedProfileAlert: string | null;
+  textBulkUndo: TextBulkUndoEntry | null;
   setDrawerOpen: (open: boolean) => void;
+  setEditorOpen: (open: boolean) => void;
+  setExpandedReview: (expanded: boolean) => void;
   setActiveTier: (tier: TierTab) => void;
   setReasonFilter: (filter: ExceptionFilter) => void;
   setSearchQuery: (query: string) => void;
@@ -43,12 +62,15 @@ interface PreflightStoreState {
   stashExcludedItems: (items: readonly PreflightExceptionItem[]) => void;
   popRestoredItems: (ids: ReadonlySet<string>) => PreflightExceptionItem[];
   recordWallTypeDuplication: (duplication: Tier3WallTypeDuplication) => void;
+  setTextBulkUndo: (entry: TextBulkUndoEntry | null) => void;
   clearTemporaryMappings: () => void;
   resetAll: () => void;
 }
 
 export const usePreflightStore = create<PreflightStoreState>((set, get) => ({
   drawerOpen: false,
+  editorOpen: false,
+  expandedReview: false,
   activeTier: 'tier1',
   reasonFilter: 'all',
   searchQuery: '',
@@ -59,8 +81,11 @@ export const usePreflightStore = create<PreflightStoreState>((set, get) => ({
   scopeSyncError: null,
   duplicatedWallTypes: [],
   lastSavedProfileAlert: null,
+  textBulkUndo: null,
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
-  setActiveTier: (activeTier) => set({ activeTier }),
+  setEditorOpen: (editorOpen) => set({ editorOpen }),
+  setExpandedReview: (expandedReview) => set({ expandedReview }),
+  setActiveTier: (activeTier) => set({ activeTier, editorOpen: true }),
   setReasonFilter: (reasonFilter) => set({ reasonFilter }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   updateTier2Settings: (patch) =>
@@ -118,17 +143,22 @@ export const usePreflightStore = create<PreflightStoreState>((set, get) => ({
       duplicatedWallTypes: [...s.duplicatedWallTypes, duplication],
       lastSavedProfileAlert: `${duplication.newWallTypeName} (${duplication.thicknessMm} mm) → ${duplication.profileName}`,
     })),
+  setTextBulkUndo: (textBulkUndo) => set({ textBulkUndo }),
   clearTemporaryMappings: () =>
     set({
+      editorOpen: false,
       reasonFilter: 'all',
       searchQuery: '',
       overridesByElementId: {},
       excludedItemsById: {},
       pendingScopeChanges: 0,
       scopeSyncError: null,
+      textBulkUndo: null,
     }),
   resetAll: () =>
     set({
+      editorOpen: false,
+      expandedReview: false,
       reasonFilter: 'all',
       searchQuery: '',
       tier2Settings: { ...DEFAULT_TIER2_SETTINGS },
@@ -138,5 +168,6 @@ export const usePreflightStore = create<PreflightStoreState>((set, get) => ({
       scopeSyncError: null,
       duplicatedWallTypes: [],
       lastSavedProfileAlert: null,
+      textBulkUndo: null,
     }),
 }));

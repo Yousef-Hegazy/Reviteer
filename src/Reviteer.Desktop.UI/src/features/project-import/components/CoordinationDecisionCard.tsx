@@ -41,10 +41,15 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
   const hasRotation = Math.abs(decision.trueNorthAngleDeg) > 1e-4;
 
   const uncertainRegions = (decision.regions ?? []).filter((r) => r.roleConfidence === 'Uncertain');
-  const firstUncertainFile =
-    uncertainRegions.length > 0
-      ? files.find((f) => f.path.toLowerCase() === uncertainRegions[0].filePath.toLowerCase()) ?? files[0]
-      : null;
+  const firstBlockedSummary = decision.files.find(
+    (s) =>
+      s.unitStatus === 'UnitlessNeedsScale' ||
+      s.unitStatus === 'ContradictoryUnits' ||
+      s.blockingReasons.length > 0,
+  );
+  const firstBlockedFile = firstBlockedSummary
+    ? files.find((f) => f.path.toLowerCase() === firstBlockedSummary.path.toLowerCase()) ?? files[0]
+    : files[0] ?? null;
 
   const statusBadgeClass = !decision.canBuild
     ? 'border-status-red-border bg-status-red-bg text-status-red'
@@ -190,26 +195,38 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
           <AlertDescription className="min-w-0 space-y-1.5 text-[11px] text-status-amber">
             <p className="font-semibold">{t('projectImport.coordination.uncertainRolesTitle')}</p>
-            <ul className="space-y-1">
-              {uncertainRegions.map((region) => (
-                <li key={`${region.filePath}:${region.regionId}`} className="whitespace-normal break-words">
-                  <span className="font-mono font-medium">{region.regionId}</span>
-                  {region.sampleText ? ` (${region.sampleText})` : ''} ·{' '}
-                  {t(`projectImport.coordination.regionRoles.${region.role}`)}:{' '}
-                  {region.roleUncertaintyReason ?? region.roleEvidence}
-                </li>
-              ))}
+            <ul className="space-y-1.5">
+              {uncertainRegions.map((region) => {
+                const targetFile = files.find(
+                  (f) => f.path.toLowerCase() === region.filePath.toLowerCase(),
+                );
+                return (
+                  <li
+                    key={`${region.filePath}:${region.regionId}`}
+                    className="flex items-start justify-between gap-2 whitespace-normal break-words"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="font-mono font-medium">{region.regionId}</span>
+                      {region.sampleText ? ` (${region.sampleText})` : ''} ·{' '}
+                      {t(`projectImport.coordination.regionRoles.${region.role}`)}:{' '}
+                      {region.roleUncertaintyReason ?? region.roleEvidence}
+                    </span>
+                    {targetFile && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0"
+                        title={t('projectImport.coordination.configureFile', { name: targetFile.name })}
+                        onClick={() => setEditingId(targetFile.id)}
+                      >
+                        {t('projectImport.coordination.editRoleAction')}
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
-            {firstUncertainFile && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => setEditingId(firstUncertainFile.id)}
-              >
-                {t('projectImport.coordination.editRoleAction')}
-              </Button>
-            )}
           </AlertDescription>
         </Alert>
       )}
@@ -220,7 +237,7 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
           className="min-w-0 border-status-red-border bg-status-red-bg px-2.5 py-2 text-status-red"
         >
           <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-          <AlertDescription className="min-w-0 space-y-1 text-[11px] text-status-red">
+          <AlertDescription className="min-w-0 space-y-1.5 text-[11px] text-status-red">
             <p className="font-semibold">{t('projectImport.coordination.blockingTitle')}</p>
             <ul className="list-disc space-y-0.5 ps-4">
               {decision.blockingReasons.map((reason) => (
@@ -229,6 +246,16 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
                 </li>
               ))}
             </ul>
+            {firstBlockedFile && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setEditingId(firstBlockedFile.id)}
+              >
+                {t('projectImport.coordination.configure')}
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Loader2, Search } from 'lucide-react';
+import { AlertCircle, ChevronDown, Loader2, Maximize2, Minimize2, Search, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   BUILDING_SUGGESTION_CATEGORIES,
@@ -60,6 +60,10 @@ export function AmberExceptionDrawer() {
   const locale = useShellStore((s) => s.locale);
   const drawerOpen = usePreflightStore((s) => s.drawerOpen);
   const setDrawerOpen = usePreflightStore((s) => s.setDrawerOpen);
+  const editorOpen = usePreflightStore((s) => s.editorOpen);
+  const setEditorOpen = usePreflightStore((s) => s.setEditorOpen);
+  const expandedReview = usePreflightStore((s) => s.expandedReview);
+  const setExpandedReview = usePreflightStore((s) => s.setExpandedReview);
   const activeTier = usePreflightStore((s) => s.activeTier);
   const setActiveTier = usePreflightStore((s) => s.setActiveTier);
   const reasonFilter = usePreflightStore((s) => s.reasonFilter);
@@ -92,6 +96,12 @@ export function AmberExceptionDrawer() {
     setPage(0);
     setBlockedReason(null);
   }, [importRevision]);
+
+  useEffect(() => {
+    if (activeTier !== 'tier1') {
+      setEditorOpen(true);
+    }
+  }, [activeTier, setEditorOpen]);
 
   const isLoadingDiagnostics =
     jobStatus === 'validating' || (diagnosticsQuery.isFetching && !diagnosticsQuery.data);
@@ -320,11 +330,48 @@ export function AmberExceptionDrawer() {
     <Sheet open={drawerOpen} onOpenChange={(open) => { if (!open) closeDrawer(); else setDrawerOpen(true); }}>
       <SheetContent
         side={locale === 'ar' ? 'left' : 'right'}
-        className="flex h-full w-full flex-col gap-0 overflow-hidden p-0 text-start sm:max-w-md"
+        className={cn(
+          'flex h-full max-h-dvh w-full flex-col gap-0 overflow-hidden p-0 text-start',
+          expandedReview ? 'sm:max-w-3xl' : 'sm:max-w-md',
+        )}
       >
-        <SheetHeader className="shrink-0 border-b bg-muted p-4 pe-10 text-start">
-          <SheetTitle className="text-base">{t('preflight.drawerTitle')}</SheetTitle>
-          <SheetDescription className="text-xs">{t('preflight.drawerSubtitle')}</SheetDescription>
+        <SheetHeader className="shrink-0 border-b bg-muted p-3 pe-10 text-start">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <SheetTitle className="text-base">{t('preflight.drawerTitle')}</SheetTitle>
+              <SheetDescription className="text-xs">{t('preflight.drawerSubtitle')}</SheetDescription>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant={editorOpen ? 'secondary' : 'outline'}
+                data-testid="toggle-mapping-editor"
+                aria-expanded={editorOpen}
+                onClick={() => setEditorOpen(!editorOpen)}
+                className="gap-1 text-[11px]"
+              >
+                <SlidersHorizontal className="size-3" aria-hidden="true" />
+                <span>{editorOpen ? t('preflight.hideEditor') : t('preflight.showEditor')}</span>
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={expandedReview ? 'secondary' : 'ghost'}
+                data-testid="toggle-expanded-review"
+                aria-pressed={expandedReview}
+                aria-label={expandedReview ? t('preflight.collapseReview') : t('preflight.expandReview')}
+                title={expandedReview ? t('preflight.collapseReview') : t('preflight.expandReview')}
+                onClick={() => setExpandedReview(!expandedReview)}
+              >
+                {expandedReview ? (
+                  <Minimize2 className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="size-3.5" aria-hidden="true" />
+                )}
+              </Button>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {isLoadingDiagnostics && (
               <Badge variant="outline" className="gap-1.5 bg-card text-muted-foreground">
@@ -468,6 +515,7 @@ export function AmberExceptionDrawer() {
           onMapLayer={(elementId, layer) => {
             selectViewportElement(elementId);
             setActiveTier('tier1');
+            setEditorOpen(true);
             useViewportStore.getState().focusLayer(layer);
           }}
           onIgnoreLayer={(layer) => ignoreMutation.mutate([layer])}
@@ -500,34 +548,54 @@ export function AmberExceptionDrawer() {
             closeDrawer();
             importStore.setEditingCoordinationFileId(targetFile.id);
           }}
-          onSelectElement={selectViewportElement}
+          onSelectElement={(elementId) => {
+            selectViewportElement(elementId);
+            setEditorOpen(true);
+          }}
           onPageChange={setPage}
         />
 
-        <div className="max-h-[45%] shrink-0 overflow-y-auto border-t bg-muted px-4 py-3">
-          <Tabs value={activeTier} onValueChange={(v) => setActiveTier(v as TierTab)}>
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="tier1" className="text-xs">
-                {t('preflight.tiers.tier1')}
-              </TabsTrigger>
-              <TabsTrigger value="tier2" className="text-xs">
-                {t('preflight.tiers.tier2')}
-              </TabsTrigger>
-              <TabsTrigger value="tier3" className="text-xs">
-                {t('preflight.tiers.tier3')}
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="tier1" className="mt-2">
-              <Tier1RemapPanel item={selectedItem} layerMatchCount={layerMatchCount} />
-            </TabsContent>
-            <TabsContent value="tier2" className="mt-2">
-              <Tier2TolerancePanel />
-            </TabsContent>
-            <TabsContent value="tier3" className="mt-2">
-              <Tier3WallTypePanel item={selectedItem} />
-            </TabsContent>
-          </Tabs>
-        </div>
+        {editorOpen && (
+          <div
+            data-testid="mapping-editor-pane"
+            className="max-h-[38%] shrink-0 overflow-y-auto border-t bg-muted px-4 py-2.5"
+          >
+            <div className="mb-2 flex items-center justify-end">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setEditorOpen(false)}
+                className="h-6 gap-1 text-[11px]"
+              >
+                <ChevronDown className="size-3" aria-hidden="true" />
+                <span>{t('preflight.hideEditor')}</span>
+              </Button>
+            </div>
+            <Tabs value={activeTier} onValueChange={(v) => setActiveTier(v as TierTab)}>
+              <TabsList className="grid w-full grid-cols-3">
+                <TabsTrigger value="tier1" className="text-xs">
+                  {t('preflight.tiers.tier1')}
+                </TabsTrigger>
+                <TabsTrigger value="tier2" className="text-xs">
+                  {t('preflight.tiers.tier2')}
+                </TabsTrigger>
+                <TabsTrigger value="tier3" className="text-xs">
+                  {t('preflight.tiers.tier3')}
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value="tier1" className="mt-2">
+                <Tier1RemapPanel item={selectedItem} layerMatchCount={layerMatchCount} />
+              </TabsContent>
+              <TabsContent value="tier2" className="mt-2">
+                <Tier2TolerancePanel />
+              </TabsContent>
+              <TabsContent value="tier3" className="mt-2">
+                <Tier3WallTypePanel item={selectedItem} />
+              </TabsContent>
+            </Tabs>
+          </div>
+        )}
 
         <SheetFooter className="shrink-0 flex-col items-stretch gap-2 border-t bg-muted p-4">
           {activeBlockedReason && (

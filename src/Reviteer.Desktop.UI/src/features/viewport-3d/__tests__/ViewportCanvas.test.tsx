@@ -8,6 +8,7 @@ import { PREVIEW_CHUNK_BYTES, PREVIEW_IPC_TIMEOUT_MS } from '@/features/viewport
 import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryRequest, GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
+import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import i18n from '@/shared/i18n/i18n';

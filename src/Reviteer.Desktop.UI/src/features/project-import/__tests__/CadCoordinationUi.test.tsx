@@ -1,4 +1,4 @@
-import '@/shared/i18n/i18n';
+import i18n from '@/shared/i18n/i18n';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -9,6 +9,7 @@ import { usePreflightStore } from '@/features/preflight-exceptions/store/usePref
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import type { CadCoordinationDecision, InspectCadCoordinationRequest } from '@/shared/contracts/generated';
 import { createQueryClient } from '@/shared/query/queryClient';
+import { useShellStore } from '@/shared/stores/useShellStore';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -19,10 +20,14 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   };
 }
 
-function renderSidebar() {
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
+function renderSidebar(dir: 'ltr' | 'rtl' = 'ltr') {
   const client = createQueryClient();
   return render(
-    <DirectionProvider dir="ltr">
+    <DirectionProvider dir={dir}>
       <QueryClientProvider client={client}>
         <TooltipProvider>
           <ProjectImportSidebar />
@@ -82,7 +87,9 @@ function makeDecision(
 }
 
 describe('CAD coordination pre-build UI', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en');
+    useShellStore.getState().setLocale('en');
     usePreflightStore.getState().resetAll();
     useProjectImportStore.setState({
       activeTab: 'import',
@@ -155,7 +162,7 @@ describe('CAD coordination pre-build UI', () => {
 
     // Open coordination sheet via Resolve button and apply known-distance check (10 units = 10000 mm -> 1000 mm/unit)
     fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
-    expect(await screen.findByText('CAD Coordination & Scale')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Units & Alignment' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Measured (drawing units)'), { target: { value: '10' } });
     fireEvent.change(screen.getByLabelText('Known length (mm)'), { target: { value: '10000' } });
@@ -198,6 +205,7 @@ describe('CAD coordination pre-build UI', () => {
               filePath: 'Multi_Region.dxf',
               fileName: 'Multi_Region.dxf',
               role: 'Storey',
+              roleConfidence: 'Confident',
               sampleText: 'GROUND FLOOR',
               elementCount: 12,
               boundsMinMm: { x: 0, y: 0 },
@@ -211,6 +219,7 @@ describe('CAD coordination pre-build UI', () => {
               filePath: 'Multi_Region.dxf',
               fileName: 'Multi_Region.dxf',
               role: (region2Override?.role as 'Storey' | 'SectionElevation') ?? 'Storey',
+              roleConfidence: 'Confident',
               sampleText: 'SECTION A-A',
               elementCount: 8,
               boundsMinMm: { x: 20000, y: 0 },
@@ -265,7 +274,7 @@ describe('CAD coordination pre-build UI', () => {
     expect(screen.getByText('Evidence')).toBeInTheDocument();
     expect(screen.getByText('Profile Default')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Configure units and alignment/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Units & Alignment/i }));
     expect(await screen.findByTestId('coordination-regions-section')).toBeInTheDocument();
 
     const region2Level = screen.getByLabelText('Level for region-2');
@@ -328,5 +337,177 @@ describe('CAD coordination pre-build UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit role' }));
     expect(await screen.findByText('Uncertain role')).toBeInTheDocument();
+  });
+
+  it('uses a bounded flex scroll container, exposes visible Units & Alignment triggers, opens per-file warnings, and returns focus on close', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'profiles.list') return [];
+      if (method === 'coordination.inspect') {
+        return makeDecision({
+          canBuild: false,
+          alignmentStatus: 'Blocked',
+          blockingReasons: ['Plan_A.dxf is unitless.'],
+          files: [
+            {
+              ...makeDecision().files[0],
+              fileId: 'f0',
+              fileName: 'Plan_A.dxf',
+              path: 'Plan_A.dxf',
+              unitStatus: 'UnitlessNeedsScale',
+              blockingReasons: ['Plan_A.dxf is unitless.'],
+            },
+            {
+              ...makeDecision().files[0],
+              fileId: 'f1',
+              fileName: 'Plan_B.dxf',
+              path: 'Plan_B.dxf',
+              unitStatus: 'Verified',
+              effectiveMillimetersPerUnit: 1,
+              unitEvidence: '$INSUNITS=4 (mm)',
+              blockingReasons: [],
+            },
+          ],
+          regions: [
+            {
+              regionId: 'region-b1',
+              filePath: 'Plan_B.dxf',
+              fileName: 'Plan_B.dxf',
+              role: 'Storey',
+              sampleText: 'SECTION B-B',
+              elementCount: 10,
+              boundsMinMm: { x: 0, y: 0 },
+              boundsMaxMm: { x: 5000, y: 5000 },
+              roleConfidence: 'Uncertain',
+              roleUncertaintyReason: 'Confirm Plan_B region role.',
+            },
+          ],
+        });
+      }
+      return true;
+    });
+
+    renderSidebar();
+    const dropzone = screen.getByTestId('cad-dropzone');
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [
+          new File(['a'], 'Plan_A.dxf', { type: 'application/octet-stream' }),
+          new File(['b'], 'Plan_B.dxf', { type: 'application/octet-stream' }),
+        ],
+      },
+    });
+
+    const rowTriggerB = await screen.findByRole('button', { name: 'Units & Alignment (Plan_B.dxf)' });
+    expect(rowTriggerB).toHaveTextContent('Units & Alignment');
+    rowTriggerB.focus();
+    fireEvent.click(rowTriggerB);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.className).toContain('overflow-hidden');
+    expect(dialog.className).toContain('max-h-dvh');
+    expect(screen.getByRole('heading', { name: 'Units & Alignment' })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Plan_B.dxf');
+
+    const body = screen.getByTestId('coordination-sheet-body');
+    expect(body.className).toContain('min-h-0');
+    expect(body.className).toContain('flex-1');
+    expect(body.className).toContain('overflow-y-auto');
+    expect(body).toHaveAttribute('tabindex', '0');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(rowTriggerB).toHaveFocus());
+
+    // Direct action next to uncertain region warning opens Plan_B.dxf and restores focus on Escape
+    const editRoleBtn = screen.getByRole('button', { name: 'Edit role' });
+    editRoleBtn.focus();
+    fireEvent.click(editRoleBtn);
+    const secondDialog = await screen.findByRole('dialog');
+    expect(secondDialog).toHaveTextContent('Plan_B.dxf');
+    fireEvent.keyDown(secondDialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(editRoleBtn).toHaveFocus());
+  });
+
+  it.each<{ locale: 'en' | 'ar'; dir: 'ltr' | 'rtl'; triggerLabel: string; doneLabel: string }>([
+    { locale: 'en', dir: 'ltr', triggerLabel: 'Units & Alignment (Multi_4_Regions.dxf)', doneLabel: 'Done' },
+    { locale: 'ar', dir: 'rtl', triggerLabel: 'الوحدات والمحاذاة (Multi_4_Regions.dxf)', doneLabel: 'تم' },
+  ])('lets user reach Region 4, set it to Section / Elevation, click Done, and revalidate ($locale)', async ({
+    locale,
+    dir,
+    triggerLabel,
+    doneLabel,
+  }) => {
+    await i18n.changeLanguage(locale);
+    useShellStore.getState().setLocale(locale);
+
+    const inspectRequests: InspectCadCoordinationRequest[] = [];
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+      if (method === 'profiles.list') return [];
+      if (method === 'coordination.inspect') {
+        const req = payload as InspectCadCoordinationRequest;
+        inspectRequests.push(req);
+        const r4Override = req.overrides?.[0]?.regions?.find((r) => r.regionId === 'region-4');
+        return makeDecision({
+          canBuild: true,
+          alignmentStatus: 'Resolved',
+          blockingReasons: [],
+          files: [
+            {
+              ...makeDecision().files[0],
+              fileName: 'Multi_4_Regions.dxf',
+              path: 'Multi_4_Regions.dxf',
+              unitStatus: 'Verified',
+              effectiveMillimetersPerUnit: 1,
+              unitEvidence: '$INSUNITS=4 (mm)',
+              blockingReasons: [],
+            },
+          ],
+          regions: ['region-1', 'region-2', 'region-3', 'region-4'].map((id) => ({
+            regionId: id,
+            filePath: 'Multi_4_Regions.dxf',
+            fileName: 'Multi_4_Regions.dxf',
+            role: id === 'region-4' && r4Override?.role ? r4Override.role : 'Storey',
+            sampleText: id === 'region-4' ? 'ELEVATION 1' : id.toUpperCase(),
+            elementCount: 10,
+            boundsMinMm: { x: 0, y: 0 },
+            boundsMaxMm: { x: 4000, y: 4000 },
+            roleConfidence: id === 'region-4' && !r4Override?.role ? 'Uncertain' : 'Confident',
+          })),
+        });
+      }
+      return true;
+    });
+
+    renderSidebar(dir);
+    fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+      dataTransfer: {
+        files: [new File(['dxf'], 'Multi_4_Regions.dxf', { type: 'application/octet-stream' })],
+      },
+    });
+
+    const trigger = await screen.findByRole('button', { name: triggerLabel });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    expect(await screen.findByTestId('coordination-regions-section')).toBeInTheDocument();
+    const region4Select = screen.getByLabelText(
+      locale === 'ar' ? 'دور المنطقة region-4' : 'Role for region-4',
+    );
+    fireEvent.click(region4Select);
+    const secElevOption = await screen.findByRole('option', {
+      name: locale === 'ar' ? 'مقطع / واجهة' : 'Section / Elevation',
+    });
+    fireEvent.click(secElevOption);
+
+    fireEvent.click(screen.getByRole('button', { name: doneLabel }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    await waitFor(() => {
+      const latest = inspectRequests[inspectRequests.length - 1];
+      const r4 = latest?.overrides?.[0]?.regions?.find((r) => r.regionId === 'region-4');
+      expect(r4?.role).toBe('SectionElevation');
+    });
   });
 });

@@ -381,6 +381,7 @@ describe('useProjectImportStore', () => {
     store.setRulesSheetOpen(true);
     usePreflightStore.getState().updateTier2Settings({ gapHealingToleranceMm: 35 });
     usePreflightStore.getState().recordWallTypeDuplication({
+      sourceWallType: 'Generic - 200mm',
       newWallTypeName: 'Wall-350',
       thicknessMm: 350,
       profileName: 'KSA Commercial',

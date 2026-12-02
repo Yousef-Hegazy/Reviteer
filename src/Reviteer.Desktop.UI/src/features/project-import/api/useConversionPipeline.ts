@@ -64,13 +64,15 @@ export function useCadCoordinationQuery() {
     queryFn: () => inspectCadCoordination(requestPayload),
   });
 
+  const coordinationDecision = useProjectImportStore((s) => s.coordinationDecision);
+
   useEffect(() => {
     if (files.length === 0) {
       setCoordinationDecision(null);
-    } else if (query.data) {
+    } else if (query.data && coordinationDecision !== query.data) {
       setCoordinationDecision(query.data);
     }
-  }, [files.length, query.data, setCoordinationDecision]);
+  }, [files.length, query.data, coordinationDecision, setCoordinationDecision]);
 
   return query;
 }

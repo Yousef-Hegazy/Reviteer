@@ -114,4 +114,137 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
     fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
+
+  it.each([
+    { locale: 'en' as const, width: 1439, height: 793 },
+    { locale: 'ar' as const, width: 1439, height: 793 },
+    { locale: 'en' as const, width: 1920, height: 1032 },
+    { locale: 'ar' as const, width: 1920, height: 1032 },
+  ])(
+    'keeps list primary, editor on-demand, Region 4 & bulk actions reachable, and Partial badge visible at $width x $height in $locale',
+    async ({ locale, width, height }) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+      window.dispatchEvent(new Event('resize'));
+
+      await act(async () => {
+        await i18n.changeLanguage(locale);
+        useShellStore.setState({ locale });
+        usePreflightStore.getState().resetAll();
+        useProjectImportStore.setState({
+          files: [],
+          jobStatus: 'validated',
+          runMode: 'validation',
+          activeInputKey: null,
+          validatedInputKey: null,
+        });
+      });
+
+      const snapshot = buildFallbackPreflightSnapshot();
+      snapshot.regions = [1, 2, 3, 4].map((idx) => ({
+        id: `reg-${idx}`,
+        boundsMm: { minX: idx * 10000, minY: 0, maxX: idx * 10000 + 5000, maxY: 5000 },
+        elementCount: 4,
+        activeCount: 4,
+        layers: ['A-WALL'],
+        elementIds: [`el-${idx}`],
+        status: 'active',
+        sampleText: `Region ${idx} Plan`,
+      }));
+
+      const client = createQueryClient();
+      client.setQueryData(PREFLIGHT_QUERY_KEY, snapshot);
+      vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+        if (method === 'revit.status') return { connected: true, version: '2027' };
+        if (method === 'profiles.list') return [{ id: 'metric-residential', name: 'Metric residential', path: 'Profiles/metric-residential.json' }];
+        if (method === 'preflight.getDiagnostics') return snapshot;
+        return {};
+      });
+      const dir = locale === 'ar' ? 'rtl' : 'ltr';
+
+      render(
+        <DirectionProvider dir={dir}>
+          <QueryClientProvider client={client}>
+            <div dir={dir}>
+              <PreflightStatusTrigger />
+              <AmberExceptionDrawer />
+              <BuildProgressSection onRetry={vi.fn()} onRetryValidate={vi.fn()} />
+            </div>
+          </QueryClientProvider>
+        </DirectionProvider>,
+      );
+
+      // Open drawer
+      const triggerBtn = screen.getByRole('group').querySelector('button')!;
+      fireEvent.click(triggerBtn);
+      const dialog = await screen.findByRole('dialog');
+
+      // Editor is hidden on initial open so the exceptions scroll list is the primary scroll area
+      expect(dialog.className).toContain('max-h-dvh');
+      expect(screen.queryByTestId('mapping-editor-pane')).not.toBeInTheDocument();
+      const scrollList = screen.getByTestId('exceptions-scroll-list');
+      expect(scrollList.className).toContain('flex-1');
+      expect(scrollList.className).toContain('overflow-y-auto');
+
+      // Expanded review mode widens the drawer on demand
+      const expandToggle = screen.getByTestId('toggle-expanded-review');
+      expect(dialog.className).toContain('sm:max-w-md');
+      expandToggle.focus();
+      expect(expandToggle).toHaveFocus();
+      fireEvent.click(expandToggle);
+      expect(dialog.className).toContain('sm:max-w-3xl');
+
+      // Mapping editor opens on demand via keyboard-focusable toggle
+      const editorToggle = screen.getByTestId('toggle-mapping-editor');
+      editorToggle.focus();
+      expect(editorToggle).toHaveFocus();
+      fireEvent.click(editorToggle);
+      expect(await screen.findByTestId('mapping-editor-pane')).toBeInTheDocument();
+
+      // Region 4 and bulk actions and footer are reachable and focusable
+      const region4Row = screen.getByTestId('region-row-reg-4');
+      expect(region4Row).toBeInTheDocument();
+      const region4Buttons = region4Row.querySelectorAll('button');
+      region4Buttons[0].focus();
+      expect(region4Buttons[0]).toHaveFocus();
+
+      const acceptSuggestedBtn = screen.getByRole('button', {
+        name: i18n.t('preflight.acceptSuggestedMappings'),
+      });
+      acceptSuggestedBtn.focus();
+      expect(acceptSuggestedBtn).toHaveFocus();
+
+      const acceptBuildBtn = screen.getByRole('button', {
+        name: i18n.t('preflight.acceptAndBuild'),
+      });
+      acceptBuildBtn.focus();
+      expect(acceptBuildBtn).toHaveFocus();
+
+      // Partial export badge renders when unresolved source content exists even with 0 skipped elements
+      act(() => {
+        useProjectImportStore.setState({
+          jobStatus: 'completed',
+          runMode: 'build',
+          percent: 100,
+          warnings: ['Unmapped layer: A-MISC'],
+          lastResult: {
+            build: {
+              succeeded: true,
+              outputRvtPath: 'output/01.rvt',
+              passes: [
+                { passName: 'Walls', plannedCount: 4, createdCount: 4, skippedCount: 0, elapsedMs: 10, warnings: [], errors: [] },
+              ],
+              warnings: [],
+              errors: [],
+              elapsedMs: 120,
+              outcome: 'Usable',
+            },
+            warnings: ['Unmapped layer: A-MISC'],
+          },
+        });
+      });
+      const partialBadge = await screen.findByTestId('build-outcome-partial-badge');
+      expect(partialBadge).toHaveTextContent(i18n.t('preflight.regions.partialBadge'));
+    },
+  );
 });

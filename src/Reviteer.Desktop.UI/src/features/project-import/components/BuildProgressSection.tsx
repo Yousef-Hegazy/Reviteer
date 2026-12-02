@@ -23,6 +23,7 @@ import {
 } from '@/features/project-import/api/useConversionPipeline';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
+import { Badge } from '@/shared/ui/badge';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { isNativeHost } from '@/shared/bridge/photinoBridge';
 import type { PipelineStageItem } from '@/features/project-import/types';
@@ -117,7 +118,10 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
   const isPartialBuild =
     jobStatus === 'completed' &&
     Boolean(lastResult?.build.succeeded) &&
-    (lastResult?.build.outcome === 'Partial' || passes.some((p) => p.skippedCount > 0));
+    (lastResult?.build.outcome === 'Partial' ||
+      passes.some((p) => p.skippedCount > 0) ||
+      unmapped.length > 0 ||
+      unhostedOpenings.length > 0);
   const isUsableBuild =
     jobStatus === 'completed' && Boolean(lastResult?.build.succeeded) && !isPartialBuild;
 
@@ -171,9 +175,20 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
       )}
       {jobStatus === 'completed' && lastResult?.build.succeeded && (
         <div className="space-y-1.5 text-xs">
-          <p className={cn('font-medium', isPartialBuild ? 'text-status-amber' : 'text-status-green')}>
-            {isPartialBuild ? t('projectImport.buildPartialStatus') : t('projectImport.buildSuccessStatus')}
-          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className={cn('font-medium', isPartialBuild ? 'text-status-amber' : 'text-status-green')}>
+              {isPartialBuild ? t('projectImport.buildPartialStatus') : t('projectImport.buildSuccessStatus')}
+            </p>
+            {isPartialBuild && (
+              <Badge
+                variant="outline"
+                data-testid="build-outcome-partial-badge"
+                className="border-status-amber-border bg-status-amber-bg text-[10px] text-status-amber"
+              >
+                {t('preflight.regions.partialBadge')}
+              </Badge>
+            )}
+          </div>
           {lastResult.build.outputRvtPath && (
             <div className="space-y-1.5">
               <p className="truncate font-mono text-xs text-muted-foreground" title={lastResult.build.outputRvtPath}>

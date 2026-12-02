@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KnownDistanceCheckField } from '@/features/project-import/components/KnownDistanceCheckField';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import type { QueuedCadFile } from '@/features/project-import/types';
 import type { CadFileRole, CadRegionOverride, CadRegionRole, KnownDistanceCheck } from '@/shared/contracts/generated';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
-import { ScrollArea } from '@/shared/ui/scroll-area';
 import {
   Select,
   SelectContent,
@@ -70,7 +70,8 @@ function parseOptionalNumber(raw: string): number | null {
 }
 
 export function CadFileCoordinationSheet() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isRtl = i18n.dir() === 'rtl';
   const files = useProjectImportStore((s) => s.files);
   const editingId = useProjectImportStore((s) => s.editingCoordinationFileId);
   const decision = useProjectImportStore((s) => s.coordinationDecision);
@@ -78,8 +79,10 @@ export function CadFileCoordinationSheet() {
   const setFileCoordination = useProjectImportStore((s) => s.setFileCoordination);
 
   const file = files.find((f) => f.id === editingId) ?? null;
-  const summary = file
-    ? decision?.files.find((s) => s.path.toLowerCase() === file.path.toLowerCase()) ?? null
+  const [lastFile, setLastFile] = useState<QueuedCadFile | null>(null);
+  const activeFile = file ?? lastFile;
+  const summary = activeFile
+    ? decision?.files.find((s) => s.path.toLowerCase() === activeFile.path.toLowerCase()) ?? null
     : null;
 
   const [customScale, setCustomScale] = useState('');
@@ -93,6 +96,7 @@ export function CadFileCoordinationSheet() {
 
   useEffect(() => {
     if (!file) return;
+    setLastFile(file);
     const ov = file.coordinationOverride;
     setCustomScale(ov?.explicitMillimetersPerUnit ? String(ov.explicitMillimetersPerUnit) : '');
     setMeasuredUnits(ov?.knownDistanceCheck ? String(ov.knownDistanceCheck.measuredDrawingUnits) : '');
@@ -104,21 +108,22 @@ export function CadFileCoordinationSheet() {
     setLevelInput(ov?.levelName ?? '');
   }, [file]);
 
-  if (!file) {
+  if (!activeFile) {
     return null;
   }
 
-  const ov = file.coordinationOverride;
-  const activeRole: CadFileRole = ov?.role ?? file.cadRole ?? (file.role === 'xref' ? 'Xref' : 'PrimaryPlan');
+  const targetFile = activeFile;
+  const ov = targetFile.coordinationOverride;
+  const activeRole: CadFileRole = ov?.role ?? targetFile.cadRole ?? (targetFile.role === 'xref' ? 'Xref' : 'PrimaryPlan');
   const fileRegions = (decision?.regions ?? []).filter(
-    (r) => r.filePath.toLowerCase() === file.path.toLowerCase(),
+    (r) => r.filePath.toLowerCase() === targetFile.path.toLowerCase(),
   );
   const updateRegionOverride = (regionId: string, patch: Partial<CadRegionOverride>) => {
     const existing = ov?.regions ?? [];
     const current = existing.find((r) => r.regionId === regionId) ?? { regionId };
     const nextItem: CadRegionOverride = { ...current, ...patch, regionId };
     const nextRegions = [...existing.filter((r) => r.regionId !== regionId), nextItem];
-    setFileCoordination(file.id, { regions: nextRegions });
+    setFileCoordination(targetFile.id, { regions: nextRegions });
   };
   const scalePreset = resolveScalePresetValue(ov?.explicitMillimetersPerUnit);
   const activeScale = ov?.explicitMillimetersPerUnit ?? summary?.effectiveMillimetersPerUnit ?? 1;
@@ -126,18 +131,18 @@ export function CadFileCoordinationSheet() {
   const handleScalePresetChange = (value: string) => {
     if (value === 'auto') {
       setCustomScale('');
-      setFileCoordination(file.id, { explicitMillimetersPerUnit: null });
+      setFileCoordination(targetFile.id, { explicitMillimetersPerUnit: null });
       return;
     }
     if (value === 'custom') {
       const parsed = parseOptionalNumber(customScale) ?? summary?.suggestedMillimetersPerUnit ?? activeScale;
       setCustomScale(String(parsed));
-      setFileCoordination(file.id, { explicitMillimetersPerUnit: parsed > 0 ? parsed : null });
+      setFileCoordination(targetFile.id, { explicitMillimetersPerUnit: parsed > 0 ? parsed : null });
       return;
     }
     const parsed = Number(value);
     setCustomScale(value);
-    setFileCoordination(file.id, { explicitMillimetersPerUnit: parsed });
+    setFileCoordination(targetFile.id, { explicitMillimetersPerUnit: parsed });
   };
 
   const runKnownDistanceCheck = (applyDerivedScale: boolean) => {
@@ -154,7 +159,7 @@ export function CadFileCoordinationSheet() {
       passed: applyDerivedScale || relErr <= 2.0,
       applyDerivedScale,
     };
-    setFileCoordination(file.id, {
+    setFileCoordination(targetFile.id, {
       knownDistanceCheck: check,
       ...(applyDerivedScale ? { explicitMillimetersPerUnit: check.impliedMillimetersPerUnit } : {}),
     });
@@ -164,24 +169,47 @@ export function CadFileCoordinationSheet() {
   };
 
   const commitTransforms = () => {
-    setFileCoordination(file.id, {
-      levelName: levelInput.trim() || null,
-      translationXMm: parseOptionalNumber(txInput),
-      translationYMm: parseOptionalNumber(tyInput),
-      elevationMm: parseOptionalNumber(elevInput),
-      rotationDeg: parseOptionalNumber(rotInput),
+    const nextLevel = levelInput.trim() || null;
+    const nextTx = parseOptionalNumber(txInput);
+    const nextTy = parseOptionalNumber(tyInput);
+    const nextElev = parseOptionalNumber(elevInput);
+    const nextRot = parseOptionalNumber(rotInput);
+    if (
+      (ov?.levelName ?? null) === nextLevel &&
+      (ov?.translationXMm ?? null) === nextTx &&
+      (ov?.translationYMm ?? null) === nextTy &&
+      (ov?.elevationMm ?? null) === nextElev &&
+      (ov?.rotationDeg ?? null) === nextRot
+    ) {
+      return;
+    }
+    setFileCoordination(targetFile.id, {
+      levelName: nextLevel,
+      translationXMm: nextTx,
+      translationYMm: nextTy,
+      elevationMm: nextElev,
+      rotationDeg: nextRot,
     });
   };
 
   return (
     <Sheet open={Boolean(file)} onOpenChange={(open) => { if (!open) setEditingId(null); }}>
-      <SheetContent side="right" className="sm:max-w-md">
-        <SheetHeader>
+      <SheetContent
+        side={isRtl ? 'left' : 'right'}
+        className="flex h-full max-h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-md"
+      >
+        <SheetHeader className="shrink-0 border-b border-border">
           <SheetTitle className="truncate">{t('projectImport.coordination.sheetTitle')}</SheetTitle>
-          <SheetDescription className="truncate font-mono text-xs">{file.name}</SheetDescription>
+          <SheetDescription className="truncate font-mono text-xs">{targetFile.name}</SheetDescription>
         </SheetHeader>
 
-        <ScrollArea className="flex-1 px-4 pb-4">
+        <div
+          data-testid="coordination-sheet-body"
+          tabIndex={0}
+          role="region"
+          aria-label={t('projectImport.coordination.sheetTitle')}
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="coord-role-select" className="text-xs font-medium">
@@ -189,7 +217,7 @@ export function CadFileCoordinationSheet() {
               </Label>
               <Select
                 value={activeRole}
-                onValueChange={(value) => setFileCoordination(file.id, { role: value as CadFileRole })}
+                onValueChange={(value) => setFileCoordination(targetFile.id, { role: value as CadFileRole })}
               >
                 <SelectTrigger id="coord-role-select" className="w-full text-xs">
                   <SelectValue />
@@ -263,7 +291,7 @@ export function CadFileCoordinationSheet() {
                     onClick={() => {
                       const val = parseOptionalNumber(customScale);
                       if (val && val > 0) {
-                        setFileCoordination(file.id, { explicitMillimetersPerUnit: val });
+                        setFileCoordination(targetFile.id, { explicitMillimetersPerUnit: val });
                       }
                     }}
                   >
@@ -277,7 +305,7 @@ export function CadFileCoordinationSheet() {
                   <Checkbox
                     checked={Boolean(ov?.confirmContradictoryUnits)}
                     onCheckedChange={(checked) =>
-                      setFileCoordination(file.id, { confirmContradictoryUnits: Boolean(checked) })
+                      setFileCoordination(targetFile.id, { confirmContradictoryUnits: Boolean(checked) })
                     }
                   />
                   <span>{t('projectImport.coordination.confirmConflict')}</span>
@@ -297,7 +325,7 @@ export function CadFileCoordinationSheet() {
               onClear={() => {
                 setMeasuredUnits('');
                 setKnownMm('');
-                setFileCoordination(file.id, { knownDistanceCheck: null });
+                setFileCoordination(targetFile.id, { knownDistanceCheck: null });
               }}
             />
 
@@ -476,9 +504,9 @@ export function CadFileCoordinationSheet() {
               </>
             )}
           </div>
-        </ScrollArea>
+        </div>
 
-        <SheetFooter>
+        <SheetFooter className="shrink-0 border-t border-border bg-card">
           <Button
             type="button"
             size="sm"
