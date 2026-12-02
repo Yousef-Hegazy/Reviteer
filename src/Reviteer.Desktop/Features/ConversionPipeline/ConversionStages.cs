@@ -159,8 +159,10 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
 
         var cascade = new HeightCascade();
         var unhostedWarnings = new List<string>();
-        var allOpeningSources = new List<CadEntity>();
-        var allOpeningElements = new List<OpeningElement>();
+        var openingDiagnosticWarnings = new List<string>();
+        var droppedEntityWarnings = new List<string>();
+        var deviationEntityIds = new HashSet<string>(StringComparer.Ordinal);
+        var heightBySourceEntityId = new Dictionary<string, HeightSourceTier>(StringComparer.Ordinal);
         var floorInputs = new List<FloorStackInput>(planResolution.PlanSlices.Count);
         var targetBasePoint = planResolution.PlanSlices.Count > 1
             ? planResolution.PlanSlices[0].BasePoint
@@ -199,12 +201,38 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 .SelectMany(e => Segments(e).Select(segment => (Entity: e, Segment: segment))).ToArray();
             var walls = wallSources.Select(x => new WallFace(x.Segment.Start, x.Segment.End)).ToArray();
             var centerlines = await wallSolver.SolveAsync(walls, settings.Tier2 is null ? null : new WallCenterlineOptions { MaxThicknessMm = settings.Tier2.WallPairingMaxThicknessMm, ParallelToleranceDeg = settings.Tier2.AngleSnapToleranceDeg }, token).ConfigureAwait(false);
-            var openingSources = sliceEntities.Where(e => e.Type == "INSERT" && e.Points.Count > 0 && Category(e) is "Doors" or "Windows").ToArray();
-            var inserts = openingSources
-                .Select((e, i) => new OpeningInsert($"opening-{sliceIndex + 1:D2}-{i + 1:D6}", Category(e) == "Doors" ? OpeningKind.Door : OpeningKind.Window,
-                    new Point2(e.Points[0].X, e.Points[0].Y))).ToArray();
+            var extraction = CadOpeningExtractor.Extract(
+                sliceEntities,
+                combinedBlocks,
+                Category,
+                sliceIndex,
+                profile.Defaults.InteriorDoorWidthMm,
+                1200);
+            var candidateById = extraction.Candidates.ToDictionary(c => c.Insert.Id, StringComparer.Ordinal);
+            var inserts = extraction.Candidates.Select(c => c.Insert).ToArray();
             var joined = await joins.SolveAsync(centerlines, inserts, settings.Tier2?.GapHealingToleranceMm ?? 100, token).ConfigureAwait(false);
-            unhostedWarnings.AddRange(joined.UnhostedOpenings.Select(o => $"Unhosted opening: {o.Id}"));
+            var sliceEntityById = sliceEntities.GroupBy(e => e.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+            openingDiagnosticWarnings.AddRange(extraction.Warnings);
+            foreach (var c in extraction.Candidates.Where(c => c.Insert.IsUncertain))
+            {
+                foreach (var srcId in c.Insert.SourceEntityIds ?? []) deviationEntityIds.Add(srcId);
+            }
+            foreach (var u in joined.UnhostedOpenings)
+            {
+                var srcLabel = u.SourceEntityIds is { Count: > 0 } ? string.Join(",", u.SourceEntityIds) : u.Id;
+                unhostedWarnings.Add($"Unhosted opening: {u.Id} (source: {srcLabel})");
+                foreach (var srcId in u.SourceEntityIds ?? []) deviationEntityIds.Add(srcId);
+            }
+            foreach (var h in joined.Openings.Where(o => o.IsAmbiguousHost))
+            {
+                var wallsLabel = h.CandidateWallIds is { Count: > 0 } ? string.Join(", ", h.CandidateWallIds) : h.WallId;
+                openingDiagnosticWarnings.Add($"Ambiguous host for opening {h.Id}: multiple candidate walls ({wallsLabel}); selected '{h.WallId}'.");
+                if (candidateById.TryGetValue(h.Id, out var cand))
+                {
+                    foreach (var srcId in cand.Insert.SourceEntityIds ?? []) deviationEntityIds.Add(srcId);
+                }
+            }
 
             var wallElements = joined.Walls.Select(w =>
             {
@@ -228,20 +256,51 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
 
             var openingElements = joined.Openings.Select(o =>
             {
-                var index = Array.FindIndex(inserts, insert => insert.Id == o.Id);
-                var annotations = index < 0 ? [] : openingSources[index].Attributes?.Select(a => a.Value).Prepend(openingSources[index].Text ?? string.Empty).ToArray() ?? [];
-                var extracted = annotations.Select(HeightAnnotationParser.ParseOpeningHeightMm).FirstOrDefault(value => value.HasValue);
+                var candidate = candidateById[o.Id];
+                var primarySource = candidate.Insert.SourceEntityId is not null && sliceEntityById.TryGetValue(candidate.Insert.SourceEntityId, out var se) ? se : null;
+                var annotations = primarySource is null ? [] : primarySource.Attributes?.Select(a => a.Value).Prepend(primarySource.Text ?? string.Empty).ToArray() ?? [];
+                var extracted = candidate.EvidencedHeightMm ?? annotations.Select(HeightAnnotationParser.ParseOpeningHeightMm).FirstOrDefault(value => value.HasValue);
                 var fallback = o.Kind == OpeningKind.Door ? profile.Defaults.DoorHeadHeightMm : profile.Defaults.WindowHeadHeightMm - profile.Defaults.WindowSillHeightMm;
-                var elementOverride = index < 0 ? null : Remap(openingSources[index]);
-                var resolved = cascade.Resolve(new(elementOverride?.HeightMm ?? extracted, fallback, null));
-                var sill = o.Kind == OpeningKind.Door ? 0 : elementOverride?.SillMm ?? annotations.Select(HeightAnnotationParser.ParseSillHeightMm).FirstOrDefault(value => value.HasValue) ?? profile.Defaults.WindowSillHeightMm;
+                var elementOverride = primarySource is null ? null : Remap(primarySource);
+                var resolved = cascade.Resolve(new(elementOverride is { HeightMm: > 0 } ? elementOverride.HeightMm : extracted, fallback, null));
+                var sill = o.Kind == OpeningKind.Door ? 0 : (elementOverride is { SillMm: > 0 } ? elementOverride.SillMm : (double?)null) ?? candidate.EvidencedSillMm ?? annotations.Select(HeightAnnotationParser.ParseSillHeightMm).FirstOrDefault(value => value.HasValue) ?? profile.Defaults.WindowSillHeightMm;
+                foreach (var srcId in candidate.Insert.SourceEntityIds ?? [])
+                {
+                    heightBySourceEntityId[srcId] = resolved.SourceTier;
+                }
                 return new OpeningElement(o.Id, o.WallId, o.Kind, o.Position,
-                    o.Kind == OpeningKind.Door ? profile.Defaults.InteriorDoorWidthMm : 1200, resolved.HeightMm, sill)
-                { HeightSource = resolved.SourceTier, FamilyName = elementOverride?.Family };
+                    candidate.MeasuredWidthMm, resolved.HeightMm, sill)
+                {
+                    HeightSource = resolved.SourceTier,
+                    FamilyName = elementOverride?.Family ?? candidate.FamilyName,
+                    LevelId = level.Id,
+                    SourceEntityId = candidate.Insert.SourceEntityId,
+                    SourceEntityIds = candidate.Insert.SourceEntityIds,
+                    OrientationDeg = candidate.Insert.OrientationDeg ?? o.WallAngleDeg,
+                    FlipHand = candidate.Insert.FlipHand,
+                    FlipFacing = candidate.Insert.FlipFacing
+                };
             }).ToArray();
 
-            allOpeningSources.AddRange(openingSources);
-            allOpeningElements.AddRange(openingElements);
+            // Detect silently dropped mapped source entities (#66)
+            var consumedOpeningIds = extraction.ConsumedEntityIds.ToHashSet(StringComparer.Ordinal);
+            foreach (var entity in sliceEntities)
+            {
+                var cat = Category(entity);
+                string? dropReason = cat switch
+                {
+                    "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" when !Segments(entity).Any() => $"Unsupported or degenerate {cat} geometry ({entity.Type}).",
+                    "Doors" or "Windows" when !consumedOpeningIds.Contains(entity.Id) => $"Entity ({entity.Type}) on {cat} layer did not form a recognized block or linework opening.",
+                    "Columns" when !entity.Type.Equals("INSERT", StringComparison.OrdinalIgnoreCase) && !entity.Type.Equals("CIRCLE", StringComparison.OrdinalIgnoreCase) && !((entity.Type.Equals("LWPOLYLINE", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE2D", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE", StringComparison.OrdinalIgnoreCase)) && entity.IsClosed == true && entity.Points.Count >= 3) => $"Unsupported or unclosed column geometry ({entity.Type}).",
+                    "Slabs" or "Rooms" when !Segments(entity).Any() => $"Unsupported or degenerate {cat} boundary ({entity.Type}).",
+                    _ => null
+                };
+                if (dropReason is not null)
+                {
+                    droppedEntityWarnings.Add($"Dropped entity {entity.Id} on layer '{entity.Layer}' ({cat}): {dropReason}");
+                    deviationEntityIds.Add(entity.Id);
+                }
+            }
 
             var columnGraph = new RawCadGraph { Entities = sliceEntities.Where(e => Category(e) == "Columns").ToArray(), Blocks = combinedBlocks };
             var floorModel = await modelBuilder.BuildAsync(new SingleFloorInput
@@ -385,13 +444,12 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             : allEntities;
         var warnings = mappings.Where(m => m.IsUnmapped && activeEntities.Any(e => string.Equals(e.Layer, m.Layer, StringComparison.OrdinalIgnoreCase) && !IsExcluded(e) && Remap(e) is null)).Select(m => $"Unmapped layer: {m.Layer}")
             .Concat(unhostedWarnings)
+            .Concat(openingDiagnosticWarnings)
+            .Concat(droppedEntityWarnings)
             .Concat(stackingWarnings)
-            .Concat(activeEntities.Where(e => e.VertexBulges?.Any(b => b != 0) == true).Select(e => $"Curved polyline skipped: {e.Id}"))
             .Concat(textResult.Warnings)
             .ToArray();
         var mappingsByLayer = mappings.ToDictionary(m => m.Layer, StringComparer.OrdinalIgnoreCase);
-        var heightByOpeningId = allOpeningElements.ToDictionary(o => o.Id, o => o.HeightSource, StringComparer.Ordinal);
-        var openingIndexById = allOpeningSources.Select((entity, index) => (entity.Id, index)).GroupBy(x => x.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().index, StringComparer.Ordinal);
         var preflightInputs = activeEntities.Where(entity => Category(entity) != "Ignore").Select(entity =>
         {
             var mapping = mappingsByLayer[entity.Layer];
@@ -408,13 +466,13 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                     "Doors" or "Windows" or "Columns" or "Rooms" or "TextNotes" or "Ignore" => activeCategory,
                     _ => "Review"
                 };
-            var found = openingIndexById.TryGetValue(entity.Id, out var index);
             return new PreflightElement(
                 entity,
                 mapping,
                 [new SuggestedRemapping(suggestedCategory, mapping.IsUnmapped ? "" : mapping.Family)],
                 IsAmbiguous: !mapping.IsUnmapped && !isSupportedProfileCategory,
-                HeightSource: found && index < allOpeningElements.Count && heightByOpeningId.TryGetValue(allOpeningElements[index].Id, out var source) ? source : null);
+                HasDeviation: deviationEntityIds.Contains(entity.Id),
+                HeightSource: heightBySourceEntityId.TryGetValue(entity.Id, out var source) ? source : null);
         });
         var preflight = await new PreflightDiagnosticsEngine().DiagnoseAsync(preflightInputs, token).ConfigureAwait(false);
         return (model, warnings, preflight, textResult.Diagnostics, levelAssignments);
@@ -430,13 +488,8 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 
-    private static IEnumerable<BoundarySegment> Segments(CadEntity entity)
-    {
-        if (entity.Type is not ("LINE" or "LWPOLYLINE" or "POLYLINE2D" or "POLYLINE3D")) yield break;
-        if (entity.VertexBulges?.Any(b => b != 0) == true) yield break;
-        for (var i = 1; i < entity.Points.Count; i++) yield return Segment(entity.Points[i - 1], entity.Points[i]);
-        if (entity.IsClosed == true && entity.Points.Count > 2) yield return Segment(entity.Points[^1], entity.Points[0]);
-    }
+    private static IEnumerable<BoundarySegment> Segments(CadEntity entity) =>
+        CadCurveTessellator.ExtractSegments(entity).Select(s => new BoundarySegment(s.Start, s.End));
 
     private static double DistanceToSegment(Point2 point, BoundarySegment segment)
     {

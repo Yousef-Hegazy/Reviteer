@@ -6,9 +6,24 @@ using Reviteer.GeometryEngine.Features.WallCenterlines;
 
 namespace Reviteer.GeometryEngine.Features.OpeningsAndJoins;
 
-public sealed record OpeningInsert(string Id, OpeningKind Kind, Point2 Position);
+public sealed record OpeningInsert(string Id, OpeningKind Kind, Point2 Position)
+{
+    public double? OrientationDeg { get; init; }
+    public double? WidthMm { get; init; }
+    public string? SourceEntityId { get; init; }
+    public IReadOnlyList<string>? SourceEntityIds { get; init; }
+    public bool? FlipHand { get; init; }
+    public bool? FlipFacing { get; init; }
+    public bool IsUncertain { get; init; }
+    public string? UncertaintyReason { get; init; }
+}
 public sealed record JoinedWall(string Id, Point2 Start, Point2 End, double ThicknessMm);
-public sealed record HostedOpening(string Id, OpeningKind Kind, string WallId, Point2 Position, double OffsetMm);
+public sealed record HostedOpening(string Id, OpeningKind Kind, string WallId, Point2 Position, double OffsetMm)
+{
+    public double? WallAngleDeg { get; init; }
+    public bool IsAmbiguousHost { get; init; }
+    public IReadOnlyList<string>? CandidateWallIds { get; init; }
+}
 public sealed record JoinResult(IReadOnlyList<JoinedWall> Walls, IReadOnlyList<HostedOpening> Openings, IReadOnlyList<OpeningInsert> UnhostedOpenings);
 
 public static class OpeningsAndJoinsRegistration
@@ -59,9 +74,10 @@ public sealed class OpeningsAndJoinsSolver
         }
         var walls = pieces.Distinct().OrderBy(s => s.A.X).ThenBy(s => s.A.Y).ThenBy(s => s.B.X)
             .ThenBy(s => s.B.Y).ThenBy(s => s.Thickness)
-            .Select((s, i) => new JoinedWall($"wall-{i + 1:D6}", s.A, s.B, s.Thickness)).ToArray();
+            .Select((s, i) => new JoinedWall($"wall-{i + 1:D6}", s.A, s.B, s.Thickness)).ToList();
+        BridgeOpeningGaps(walls, inserts, tolerance);
         var wallIndex = new STRtree<int>();
-        for (var i = 0; i < walls.Length; i++) wallIndex.Insert(Bounds(walls[i].Start, walls[i].End, tolerance), i);
+        for (var i = 0; i < walls.Count; i++) wallIndex.Insert(Bounds(walls[i].Start, walls[i].End, tolerance), i);
         wallIndex.Build();
         var hosted = new List<HostedOpening>();
         var unhosted = new List<OpeningInsert>();
@@ -73,11 +89,32 @@ public sealed class OpeningsAndJoinsSolver
             if (string.IsNullOrWhiteSpace(insert.Id)) throw new ArgumentException("Opening IDs are required.", nameof(inserts));
             var candidates = wallIndex.Query(Bounds(insert.Position, insert.Position, tolerance))
                 .Select(i => walls[i]).Select(w => (Wall: w, Point: Project(insert.Position, w.Start, w.End)))
-                .Select(x => (x.Wall, x.Point, Distance: Distance(insert.Position, x.Point)))
-                .Where(x => x.Distance <= tolerance).OrderBy(x => x.Distance).ThenBy(x => x.Wall.Id, StringComparer.Ordinal).ToArray();
+                .Select(x =>
+                {
+                    var dist = Distance(insert.Position, x.Point);
+                    var wallAngle = Math.Atan2(x.Wall.End.Y - x.Wall.Start.Y, x.Wall.End.X - x.Wall.Start.X) * 180.0 / Math.PI;
+                    var angleDiff = insert.OrientationDeg.HasValue ? AxialAngleDiffDeg(wallAngle, insert.OrientationDeg.Value) : 0.0;
+                    return (x.Wall, x.Point, Distance: dist, WallAngleDeg: wallAngle, AngleDiffDeg: angleDiff);
+                })
+                .Where(x => x.Distance <= tolerance)
+                .OrderBy(x => x.AngleDiffDeg > 25.0 ? 1 : 0)
+                .ThenBy(x => x.Distance)
+                .ThenBy(x => x.AngleDiffDeg)
+                .ThenBy(x => x.Wall.Id, StringComparer.Ordinal)
+                .ToArray();
             if (candidates.Length == 0) { unhosted.Add(insert); continue; }
             var best = candidates[0];
-            hosted.Add(new HostedOpening(insert.Id, insert.Kind, best.Wall.Id, best.Point, Distance(best.Wall.Start, best.Point)));
+            var closeTies = candidates
+                .Where(c => c.Wall.Id != best.Wall.Id && Math.Abs(c.Distance - best.Distance) <= 10.0 && Math.Abs(c.AngleDiffDeg - best.AngleDiffDeg) <= 10.0)
+                .Select(c => c.Wall.Id)
+                .ToArray();
+            var isAmbiguous = closeTies.Length > 0;
+            hosted.Add(new HostedOpening(insert.Id, insert.Kind, best.Wall.Id, best.Point, Distance(best.Wall.Start, best.Point))
+            {
+                WallAngleDeg = best.WallAngleDeg,
+                IsAmbiguousHost = isAmbiguous,
+                CandidateWallIds = isAmbiguous ? new[] { best.Wall.Id }.Concat(closeTies).ToArray() : null
+            });
         }
         return new JoinResult(walls, hosted, unhosted);
     }
@@ -143,6 +180,68 @@ public sealed class OpeningsAndJoinsSolver
         }
         result.Add(end);
         return result;
+    }
+
+    private static void BridgeOpeningGaps(List<JoinedWall> walls, IReadOnlyList<OpeningInsert> inserts, double tolerance)
+    {
+        foreach (var insert in inserts.OrderBy(x => x.Id, StringComparer.Ordinal))
+        {
+            if (insert.WidthMm is not (> 0 and var width) || !insert.OrientationDeg.HasValue) continue;
+            var alreadyHosted = walls.Any(w => Distance(insert.Position, Project(insert.Position, w.Start, w.End)) <= tolerance);
+            if (alreadyHosted) continue;
+
+            var rad = insert.OrientationDeg.Value * Math.PI / 180.0;
+            var ux = Math.Cos(rad);
+            var uy = Math.Sin(rad);
+            var halfW = width * 0.5;
+            var j1 = new Point2(insert.Position.X - halfW * ux, insert.Position.Y - halfW * uy);
+            var j2 = new Point2(insert.Position.X + halfW * ux, insert.Position.Y + halfW * uy);
+
+            int FindWallAtJamb(Point2 jamb, int excludeIndex)
+            {
+                var bestIdx = -1;
+                var bestDist = tolerance;
+                for (var i = 0; i < walls.Count; i++)
+                {
+                    if (i == excludeIndex) continue;
+                    var w = walls[i];
+                    var wAngle = Math.Atan2(w.End.Y - w.Start.Y, w.End.X - w.Start.X) * 180.0 / Math.PI;
+                    if (AxialAngleDiffDeg(wAngle, insert.OrientationDeg.Value) > 15.0) continue;
+                    var d = Math.Min(Distance(jamb, w.Start), Distance(jamb, w.End));
+                    if (d <= bestDist) { bestDist = d; bestIdx = i; }
+                }
+                return bestIdx;
+            }
+
+            var i1 = FindWallAtJamb(j1, -1);
+            var i2 = FindWallAtJamb(j2, i1);
+            if (i1 >= 0 && i2 >= 0)
+            {
+                var w1 = walls[i1];
+                var w2 = walls[i2];
+                var far1 = Distance(j1, w1.Start) > Distance(j1, w1.End) ? w1.Start : w1.End;
+                var far2 = Distance(j2, w2.Start) > Distance(j2, w2.End) ? w2.Start : w2.End;
+                var merged = new JoinedWall(w1.Id, far1, far2, (w1.ThicknessMm + w2.ThicknessMm) * 0.5);
+                walls[i1] = merged;
+                walls.RemoveAt(i2);
+            }
+            else if (i1 >= 0 || i2 >= 0)
+            {
+                var idx = i1 >= 0 ? i1 : i2;
+                var jamb = i1 >= 0 ? j1 : j2;
+                var otherJamb = i1 >= 0 ? j2 : j1;
+                var w = walls[idx];
+                var far = Distance(jamb, w.Start) > Distance(jamb, w.End) ? w.Start : w.End;
+                walls[idx] = new JoinedWall(w.Id, far, otherJamb, w.ThicknessMm);
+            }
+        }
+    }
+
+    private static double AxialAngleDiffDeg(double aDeg, double bDeg)
+    {
+        var diff = Math.Abs((aDeg - bDeg) % 180.0);
+        if (diff > 90.0) diff = 180.0 - diff;
+        return diff;
     }
 
     private static double Parameter(Segment s, Point2 p) => (p.X - s.A.X) * (s.B.X - s.A.X) + (p.Y - s.A.Y) * (s.B.Y - s.A.Y);

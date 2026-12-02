@@ -51,7 +51,7 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             }
 
             var activeView = uiDoc.ActiveView;
-            var (visibleWalls, visibleElements, visibleBounds) = InspectActiveView(doc, activeView);
+            var (visibleWalls, visibleElements, visibleBounds, _, _) = InspectActiveView(doc, activeView);
             var textNoteCount = new FilteredElementCollector(doc)
                 .OfClass(typeof(TextNote))
                 .WhereElementIsNotElementType()
@@ -62,6 +62,9 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 ? RevitSharedCoordinatesHelper.VerifyControlPoints(doc, payload.ControlPoints)
                 : null;
             var floorPlans = InspectFloorPlans(doc);
+            var openings = InspectOpenings(doc);
+            var totalDoors = openings.Count(o => o.Kind == "Door");
+            var totalWindows = openings.Count(o => o.Kind == "Window");
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
@@ -75,7 +78,10 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 ProjectBasePointMm: projectBasePointMm,
                 SurveyPointMm: surveyPointMm,
                 ControlPointResults: controlPointResults,
-                FloorPlans: floorPlans);
+                FloorPlans: floorPlans,
+                TotalDoorCount: totalDoors,
+                TotalWindowCount: totalWindows,
+                Openings: openings);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else
@@ -87,11 +93,11 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
     }
 
 #if REVIT_API_AVAILABLE
-    private static (int WallCount, int ElementCount, DocumentViewBoundsMm? BoundsMm) InspectActiveView(Document doc, View? activeView)
+    private static (int WallCount, int ElementCount, DocumentViewBoundsMm? BoundsMm, int DoorCount, int WindowCount) InspectActiveView(Document doc, View? activeView)
     {
         if (activeView is null)
         {
-            return (0, 0, null);
+            return (0, 0, null, 0, 0);
         }
 
         var filter = new ElementMulticategoryFilter(new[]
@@ -109,6 +115,8 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             .ToElements();
 
         var wallCount = 0;
+        var doorCount = 0;
+        var windowCount = 0;
         var hasBounds = false;
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
@@ -118,6 +126,14 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             if (element is Wall)
             {
                 wallCount++;
+            }
+            else if (element.Category?.BuiltInCategory == BuiltInCategory.OST_Doors)
+            {
+                doorCount++;
+            }
+            else if (element.Category?.BuiltInCategory == BuiltInCategory.OST_Windows)
+            {
+                windowCount++;
             }
 
             var box = element.get_BoundingBox(activeView) ?? element.get_BoundingBox(null);
@@ -136,7 +152,52 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
         return (
             wallCount,
             elements.Count,
-            hasBounds ? new DocumentViewBoundsMm(minX, minY, maxX, maxY) : null);
+            hasBounds ? new DocumentViewBoundsMm(minX, minY, maxX, maxY) : null,
+            doorCount,
+            windowCount);
+    }
+
+    private static ReopenedOpeningInfo[] InspectOpenings(Document doc)
+    {
+        var filter = new ElementMulticategoryFilter(new[] { BuiltInCategory.OST_Doors, BuiltInCategory.OST_Windows });
+        var instances = new FilteredElementCollector(doc)
+            .WherePasses(filter)
+            .WhereElementIsNotElementType()
+            .OfType<FamilyInstance>()
+            .OrderBy(fi => fi.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedOpeningInfo>(instances.Length);
+        foreach (var fi in instances)
+        {
+            var kind = fi.Category?.BuiltInCategory == BuiltInCategory.OST_Doors ? "Door" : "Window";
+            var symbol = fi.Symbol;
+            var level = doc.GetElement(fi.LevelId) as Level;
+            var hostId = fi.Host?.Id.Value ?? -1;
+            var widthFt = symbol?.get_Parameter(BuiltInParameter.FAMILY_WIDTH_PARAM)?.AsDouble()
+                ?? symbol?.get_Parameter(BuiltInParameter.DOOR_WIDTH)?.AsDouble()
+                ?? symbol?.get_Parameter(BuiltInParameter.WINDOW_WIDTH)?.AsDouble() ?? 0;
+            var heightFt = symbol?.get_Parameter(BuiltInParameter.FAMILY_HEIGHT_PARAM)?.AsDouble()
+                ?? symbol?.get_Parameter(BuiltInParameter.DOOR_HEIGHT)?.AsDouble()
+                ?? symbol?.get_Parameter(BuiltInParameter.WINDOW_HEIGHT)?.AsDouble() ?? 0;
+            var sillFt = fi.get_Parameter(BuiltInParameter.INSTANCE_SILL_HEIGHT_PARAM)?.AsDouble() ?? 0;
+            var loc = (fi.Location as LocationPoint)?.Point;
+            results.Add(new ReopenedOpeningInfo(
+                Kind: kind,
+                FamilyName: symbol?.FamilyName ?? string.Empty,
+                TypeName: symbol?.Name ?? string.Empty,
+                LevelName: level?.Name ?? string.Empty,
+                HostWallId: hostId,
+                WidthMm: Math.Round(UnitUtils.ConvertFromInternalUnits(widthFt, UnitTypeId.Millimeters), 1),
+                HeightMm: Math.Round(UnitUtils.ConvertFromInternalUnits(heightFt, UnitTypeId.Millimeters), 1),
+                SillHeightMm: Math.Round(UnitUtils.ConvertFromInternalUnits(sillFt, UnitTypeId.Millimeters), 1),
+                PositionXMm: loc is null ? 0 : Math.Round(UnitUtils.ConvertFromInternalUnits(loc.X, UnitTypeId.Millimeters), 1),
+                PositionYMm: loc is null ? 0 : Math.Round(UnitUtils.ConvertFromInternalUnits(loc.Y, UnitTypeId.Millimeters), 1),
+                HandFlipped: fi.HandFlipped,
+                FacingFlipped: fi.FacingFlipped));
+        }
+
+        return results.ToArray();
     }
 
     private static ReopenedFloorPlanInfo[] InspectFloorPlans(Document doc)
@@ -153,7 +214,7 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
         foreach (var plan in plans)
         {
             var level = plan.GenLevel!;
-            var (wallCount, elementCount, boundsMm) = InspectActiveView(doc, plan);
+            var (wallCount, elementCount, boundsMm, doorCount, windowCount) = InspectActiveView(doc, plan);
             var notes = new FilteredElementCollector(doc, plan.Id)
                 .OfClass(typeof(TextNote))
                 .WhereElementIsNotElementType()
@@ -182,7 +243,9 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 VisibleElementCount: elementCount,
                 TextNoteCount: notes.Length,
                 VisibleBoundsMm: boundsMm,
-                TextNotes: notes));
+                TextNotes: notes,
+                VisibleDoorCount: doorCount,
+                VisibleWindowCount: windowCount));
         }
 
         return results.ToArray();

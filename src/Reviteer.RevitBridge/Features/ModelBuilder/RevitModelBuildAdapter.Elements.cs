@@ -312,9 +312,27 @@ internal sealed partial class LiveModelBuildDocument
             return null;
         }
 
-        var baseElevation = (_doc.GetElement(host.LevelId) as Level)?.Elevation ?? 0.0;
+        Level? openingLevel = null;
+        if (!string.IsNullOrWhiteSpace(x.LevelId) && TryGetLevel(ids, x.LevelId, ModelBuildPass.Openings, x.Id, out var explicitLevel))
+        {
+            openingLevel = explicitLevel;
+        }
+        openingLevel ??= _doc.GetElement(host.LevelId) as Level;
+
+        var baseElevation = openingLevel?.Elevation ?? 0.0;
         var point = new XYZ(placement.ProjectedXFeet, placement.ProjectedYFeet, baseElevation + placement.SillHeightFeet);
-        var opening = _doc.Create.NewFamilyInstance(point, symbol, host, StructuralType.NonStructural);
+        var opening = openingLevel is not null
+            ? _doc.Create.NewFamilyInstance(point, symbol, host, openingLevel, StructuralType.NonStructural)
+            : _doc.Create.NewFamilyInstance(point, symbol, host, StructuralType.NonStructural);
+
+        if (x.FlipHand == true && opening.CanFlipHand && !opening.HandFlipped)
+        {
+            opening.flipHand();
+        }
+        if (x.FlipFacing == true && opening.CanFlipFacing && !opening.FacingFlipped)
+        {
+            opening.flipFacing();
+        }
 
         if (x.Kind == OpeningKind.Window)
         {

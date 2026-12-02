@@ -1,4 +1,5 @@
 using Reviteer.Contracts;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
 
 namespace Reviteer.GeometryEngine.Features.SingleFloorModel;
 
@@ -36,10 +37,13 @@ internal static class CadColumnFootprints
             foreach (var child in block.Entities) Visit(child, transform.Compose(insert), definitions, active, output, sourceLayer, token);
             active.Remove(block.Name);
         }
-        else if ((entity.Type.Equals("LWPOLYLINE", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE", StringComparison.OrdinalIgnoreCase)) && entity.IsClosed == true)
+        else if ((entity.Type.Equals("LWPOLYLINE", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE2D", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE", StringComparison.OrdinalIgnoreCase)) && entity.IsClosed == true)
         {
-            if (entity.VertexBulges?.Any(b => b != 0) == true) return;
-            output.Add(new(entity.Points.Select(transform.Apply).ToArray(), SourceLayer: sourceLayer));
+            var polygon = entity.VertexBulges?.Any(b => Math.Abs(b) > 1e-9) == true
+                ? CadCurveTessellator.TessellateClosedPolygon(entity)
+                : entity.Points.Select(p => new Point2(p.X, p.Y)).ToArray();
+            if (polygon.Count >= 3)
+                output.Add(new(polygon.Select(p => transform.Apply(new Point3(p.X, p.Y, 0))).ToArray(), SourceLayer: sourceLayer));
         }
         else if (entity.Type.Equals("CIRCLE", StringComparison.OrdinalIgnoreCase) && entity.Points.Count > 0 && entity.RadiusMm is > 0 and var radius)
         {

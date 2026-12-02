@@ -44,6 +44,12 @@ public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, 
 {
     public string? FamilyName { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
+    public string? LevelId { get; init; }
+    public string? SourceEntityId { get; init; }
+    public IReadOnlyList<string>? SourceEntityIds { get; init; }
+    public double? OrientationDeg { get; init; }
+    public bool? FlipHand { get; init; }
+    public bool? FlipFacing { get; init; }
 }
 public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double HeightOffsetMm = 0, bool IsWetArea = false)
 {

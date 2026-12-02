@@ -60,6 +60,19 @@ public sealed record ReopenedTextNoteInfo(
     double PositionXMm,
     double PositionYMm,
     double RotationDeg);
+public sealed record ReopenedOpeningInfo(
+    string Kind,
+    string FamilyName,
+    string TypeName,
+    string LevelName,
+    long HostWallId,
+    double WidthMm,
+    double HeightMm,
+    double SillHeightMm,
+    double PositionXMm,
+    double PositionYMm,
+    bool HandFlipped,
+    bool FacingFlipped);
 public sealed record ReopenedFloorPlanInfo(
     string ViewName,
     string LevelName,
@@ -68,7 +81,9 @@ public sealed record ReopenedFloorPlanInfo(
     int VisibleElementCount,
     int TextNoteCount,
     DocumentViewBoundsMm? VisibleBoundsMm = null,
-    IReadOnlyList<ReopenedTextNoteInfo>? TextNotes = null);
+    IReadOnlyList<ReopenedTextNoteInfo>? TextNotes = null,
+    int VisibleDoorCount = 0,
+    int VisibleWindowCount = 0);
 public sealed record OpenRevitDocumentResponse(
     bool Opened,
     string? Message = null,
@@ -83,7 +98,10 @@ public sealed record OpenRevitDocumentResponse(
     Point3? ProjectBasePointMm = null,
     Point3? SurveyPointMm = null,
     IReadOnlyList<ControlPointVerificationResult>? ControlPointResults = null,
-    IReadOnlyList<ReopenedFloorPlanInfo>? FloorPlans = null);
+    IReadOnlyList<ReopenedFloorPlanInfo>? FloorPlans = null,
+    int? TotalDoorCount = null,
+    int? TotalWindowCount = null,
+    IReadOnlyList<ReopenedOpeningInfo>? Openings = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);

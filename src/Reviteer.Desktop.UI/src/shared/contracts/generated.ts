@@ -508,6 +508,9 @@ export interface OpenRevitDocumentResponse {
   readonly surveyPointMm?: Point3 | null;
   readonly controlPointResults?: ReadonlyArray<ControlPointVerificationResult> | null;
   readonly floorPlans?: ReadonlyArray<ReopenedFloorPlanInfo> | null;
+  readonly totalDoorCount?: number | null;
+  readonly totalWindowCount?: number | null;
+  readonly openings?: ReadonlyArray<ReopenedOpeningInfo> | null;
 }
 
 export interface OpeningElement {
@@ -521,6 +524,12 @@ export interface OpeningElement {
   readonly usage: OpeningUsage;
   readonly familyName?: string | null;
   readonly heightSource: HeightSourceTier;
+  readonly levelId?: string | null;
+  readonly sourceEntityId?: string | null;
+  readonly sourceEntityIds?: ReadonlyArray<string> | null;
+  readonly orientationDeg?: number | null;
+  readonly flipHand?: boolean | null;
+  readonly flipFacing?: boolean | null;
 }
 
 export type OpeningKind = 'Door' | 'Window';
@@ -597,6 +606,23 @@ export interface ReopenedFloorPlanInfo {
   readonly textNoteCount: number;
   readonly visibleBoundsMm?: DocumentViewBoundsMm | null;
   readonly textNotes?: ReadonlyArray<ReopenedTextNoteInfo> | null;
+  readonly visibleDoorCount: number;
+  readonly visibleWindowCount: number;
+}
+
+export interface ReopenedOpeningInfo {
+  readonly kind: string;
+  readonly familyName: string;
+  readonly typeName: string;
+  readonly levelName: string;
+  readonly hostWallId: number;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly sillHeightMm: number;
+  readonly positionXMm: number;
+  readonly positionYMm: number;
+  readonly handFlipped: boolean;
+  readonly facingFlipped: boolean;
 }
 
 export interface ReopenedTextNoteInfo {
