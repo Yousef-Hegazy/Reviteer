@@ -352,6 +352,100 @@ public sealed class MultiStoryLivePathTests
         Assert.InRange(viewport.RawCadGraph.TextLabels!.Single(l => l.Text == "ANNEX NOTE").Position.Y, 1400, 1600);
     }
 
+    [Fact]
+    public async Task SectionGeometryDatumAndStairCoreStackingPreserveTextNotesAndFlagDefaultedGround()
+    {
+        using var fixture = new MultiStoryFixture();
+        var sheetPath = Path.Combine(fixture.Root, "multi-story-geom-sheet.dxf");
+        await File.WriteAllTextAsync(sheetPath, "0\nEOF\n", TestContext.Current.CancellationToken);
+
+        static CadEntity[] MakeBox(string prefix, double ox, double oy, double w, double h) =>
+        [
+            new CadEntity($"{prefix}-w1a", "WALLG", "LINE", [new(ox, oy, 0), new(ox + w, oy, 0)]),
+            new CadEntity($"{prefix}-w1b", "WALLG", "LINE", [new(ox, oy + 200, 0), new(ox + w, oy + 200, 0)]),
+            new CadEntity($"{prefix}-w2a", "WALLG", "LINE", [new(ox + w, oy, 0), new(ox + w, oy + h, 0)]),
+            new CadEntity($"{prefix}-w2b", "WALLG", "LINE", [new(ox + w - 200, oy, 0), new(ox + w - 200, oy + h, 0)]),
+            new CadEntity($"{prefix}-w3a", "WALLG", "LINE", [new(ox + w, oy + h, 0), new(ox, oy + h, 0)]),
+            new CadEntity($"{prefix}-w3b", "WALLG", "LINE", [new(ox + w, oy + h - 200, 0), new(ox, oy + h - 200, 0)]),
+            new CadEntity($"{prefix}-w4a", "WALLG", "LINE", [new(ox, oy + h, 0), new(ox, oy, 0)]),
+            new CadEntity($"{prefix}-w4b", "WALLG", "LINE", [new(ox + 200, oy + h, 0), new(ox + 200, oy, 0)])
+        ];
+
+        var entities = new List<CadEntity>();
+        // Region 1: Ground Floor (wider bounds X: 0..12000, Y: 40000..44000)
+        entities.AddRange(MakeBox("gf", 0, 40000, 12000, 4000));
+        entities.Add(new CadEntity("gf-c1", "A-COLS", "LWPOLYLINE", [new(2000, 40000, 0), new(2400, 40000, 0), new(2400, 40400, 0), new(2000, 40400, 0)]) { IsClosed = true });
+        entities.Add(new CadEntity("gf-title", "TEXT", "TEXT", [new(6000, 41000, 0)], "الدور الأرضي"));
+        entities.Add(new CadEntity("gf-core", "TEXT", "TEXT", [new(3000, 42000, 0)], "مصعد"));
+        entities.Add(new CadEntity("gf-note", "TEXT", "TEXT", [new(3500, 42200, 0)], "GF CORE NOTE"));
+
+        // Region 2: First Floor (narrower bounds X: 2000..8000, shifted -20000 in Y)
+        entities.AddRange(MakeBox("ff", 2000, 20000, 6000, 4000));
+        entities.Add(new CadEntity("ff-c1", "A-COLS", "LWPOLYLINE", [new(2000, 20000, 0), new(2400, 20000, 0), new(2400, 20400, 0), new(2000, 20400, 0)]) { IsClosed = true });
+        entities.Add(new CadEntity("ff-title", "TEXT", "TEXT", [new(5000, 21000, 0)], "الدور الأول"));
+        entities.Add(new CadEntity("ff-core", "TEXT", "TEXT", [new(3000, 22000, 0)], "مصعد"));
+        entities.Add(new CadEntity("ff-note", "TEXT", "TEXT", [new(3500, 22200, 0)], "FF CORE NOTE"));
+
+        // Region 3: Section/Elevation without text datums, only horizontal slab pairs (+0, +4300, +8000)
+        entities.Add(new CadEntity("sec-title", "TEXT", "TEXT", [new(31000, 6500, 0)], "الأرتفعات"));
+        entities.Add(new CadEntity("sec-v1", "HH", "LINE", [new(30000, 5000, 0), new(30000, 14300, 0)]));
+        entities.Add(new CadEntity("sec-l0a", "HH", "LINE", [new(30000, 6000, 0), new(42000, 6000, 0)]));
+        entities.Add(new CadEntity("sec-l0b", "HH", "LINE", [new(30000, 6300, 0), new(42000, 6300, 0)]));
+        entities.Add(new CadEntity("sec-l1a", "HH", "LINE", [new(30000, 10300, 0), new(42000, 10300, 0)]));
+        entities.Add(new CadEntity("sec-l1b", "HH", "LINE", [new(30000, 10600, 0), new(42000, 10600, 0)]));
+        entities.Add(new CadEntity("sec-l2a", "HH", "LINE", [new(30000, 14000, 0), new(42000, 14000, 0)]));
+        entities.Add(new CadEntity("sec-l2b", "HH", "LINE", [new(30000, 14300, 0), new(42000, 14300, 0)]));
+
+        var sheetGraph = new RawCadGraph
+        {
+            Units = "mm",
+            Layers = [new CadLayer("WALLG", 7), new CadLayer("TEXT", 1), new CadLayer("HH", 2), new CadLayer("A-COLS", 3)],
+            Entities = entities
+        };
+
+        var ingestion = new MapIngestion(new Dictionary<string, RawCadGraph>(StringComparer.OrdinalIgnoreCase) { [sheetPath] = sheetGraph });
+        var coordService = new CadCoordinationService(ingestion, fixture.Guard);
+        var stages = new ConversionStages(
+            ingestion, new InlineProfileLoader(), new DeterministicRuleMapper(),
+            new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(),
+            new StubBridge(), coordService, new MultiStoryStackingSolver());
+
+        var (_, decision) = await stages.IngestCoordinatedAsync(new ConversionRequest([sheetPath], fixture.ProfilePath, null, fixture.OutputPath), TestContext.Current.CancellationToken);
+        var overrides = ConversionOverrides.Empty with
+        {
+            Tier1 =
+            [
+                new Tier1Override("gf-w1a", "WALLG", true, "WallsExterior", "Basic Wall", "Ground Floor", 0, 0),
+                new Tier1Override("gf-c1", "A-COLS", true, "Columns", "Column", "Ground Floor", 0, 0),
+                new Tier1Override("gf-note", "TEXT", true, "TextNotes", "TextNotes", "Ground Floor", 0, 0)
+            ]
+        };
+
+        var preview = await stages.BuildPreviewModelWithCoordinationAsync([sheetGraph], fixture.ProfilePath, overrides, decision, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, preview.LevelAssignments.Count);
+        Assert.Equal(HeightSourceTier.ProfileDefault, preview.LevelAssignments[0].DatumSource);
+        Assert.True(preview.LevelAssignments[0].UsesProfileDefault);
+        Assert.Equal(HeightSourceTier.Extracted, preview.LevelAssignments[1].DatumSource);
+        Assert.False(preview.LevelAssignments[1].UsesProfileDefault);
+        Assert.Equal(450, preview.Model.Levels[0].ElevationMm);
+        Assert.Equal(4750, preview.Model.Levels[1].ElevationMm);
+        Assert.All(preview.Model.Walls.Where(w => w.LevelId == preview.Model.Levels[0].Id), w => Assert.Equal(4300, w.HeightMm));
+        Assert.All(preview.Model.Walls.Where(w => w.LevelId == preview.Model.Levels[1].Id), w => Assert.Equal(3700, w.HeightMm));
+
+        Assert.Equal("StairCore", preview.LevelAssignments[1].AlignmentMethod);
+        Assert.False(preview.LevelAssignments[1].IsAmbiguousAlignment);
+        Assert.Equal(0, preview.LevelAssignments[1].AlignmentResidualMm);
+
+        // TextNotes stay on their owning levels and align to the exact same X=3500, Y=42200 core coordinate
+        var gfNote = Assert.Single(preview.Model.TextNotes, n => n.Text == "GF CORE NOTE");
+        var ffNote = Assert.Single(preview.Model.TextNotes, n => n.Text == "FF CORE NOTE");
+        Assert.Equal(preview.Model.Levels[0].Id, gfNote.LevelId);
+        Assert.Equal(preview.Model.Levels[1].Id, ffNote.LevelId);
+        Assert.Equal(3500, ffNote.Position.X, 1);
+        Assert.Equal(42200, ffNote.Position.Y, 1);
+    }
+
     private sealed class MapIngestion(IReadOnlyDictionary<string, RawCadGraph> map) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string filePath, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>

@@ -359,4 +359,105 @@ public sealed class MultiStoryStackingTests
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => solver.StackAsync([gf], opts, cts.Token));
     }
+
+    [Fact]
+    public async Task AlignsShiftedFloorByStairCoreAnchorWhenBoundsDifferAndGridsAreAbsent()
+    {
+        var solver = new MultiStoryStackingSolver();
+        var ground = new FloorStackInput
+        {
+            LevelId = "gf",
+            LevelName = "Ground Floor",
+            ElevationMm = 450,
+            Role = FloorRole.Ground,
+            BasePoint = new Point2(16000, 57000),
+            Columns =
+            [
+                new("c1", "gf", new(4000, 50000), ColumnShape.Rectangular, 400, 400, 3600),
+                new("c2", "gf", new(24000, 50000), ColumnShape.Rectangular, 400, 400, 3600),
+                new("c3", "gf", new(9000, 62000), ColumnShape.Rectangular, 400, 400, 3600)
+            ],
+            CadGraph = new RawCadGraph
+            {
+                Entities = [new CadEntity("gf-core", "TEXT", "TEXT", [new(9346, 62147, 0)], "مصعد")]
+            }
+        };
+
+        // First floor has a narrower bounding box (BasePoint X=14000 instead of 16000) shifted -24000 in Y.
+        var first = new FloorStackInput
+        {
+            LevelId = "1f",
+            LevelName = "First Floor",
+            ElevationMm = 4750,
+            Role = FloorRole.Typical,
+            BasePoint = new Point2(14000, 34000),
+            Columns =
+            [
+                new("c1", "1f", new(4000, 26000), ColumnShape.Rectangular, 400, 400, 3400),
+                new("c2", "1f", new(24000, 26000), ColumnShape.Rectangular, 400, 400, 3400),
+                new("c3", "1f", new(9000, 38000), ColumnShape.Rectangular, 400, 400, 3400)
+            ],
+            CadGraph = new RawCadGraph
+            {
+                Entities = [new CadEntity("1f-core", "TEXT", "TEXT", [new(9346, 38147, 0)], "مصعد")]
+            }
+        };
+
+        var result = await solver.StackAsync(
+            [ground, first],
+            new MultiStoryStackingOptions { TargetBasePoint = ground.BasePoint, AutoGenerateRoofs = false, Parapets = new NajdiParapetOptions { Enabled = false } },
+            TestContext.Current.CancellationToken);
+
+        var report = result.AlignmentReports.Single(r => r.LevelId == "1f");
+        Assert.Equal(AlignmentMethod.StairCore, report.Method);
+        Assert.False(report.IsAmbiguous);
+        Assert.Equal(0, report.ResidualErrorMm);
+        Assert.Equal(4, report.MatchedControlPointCount);
+        Assert.Empty(result.Warnings);
+
+        var gfCols = result.Model.Columns.Where(c => c.LevelId == "gf").Select(c => c.Position).ToHashSet();
+        var ffCols = result.Model.Columns.Where(c => c.LevelId == "1f").Select(c => c.Position).ToArray();
+        Assert.All(ffCols, p => Assert.Contains(p, gfCols));
+    }
+
+    [Fact]
+    public async Task FlagsAmbiguousAlignmentWhenFallbackBasePointHasNoStructuralOverlap()
+    {
+        var solver = new MultiStoryStackingSolver();
+        var ground = new FloorStackInput
+        {
+            LevelId = "gf",
+            LevelName = "Ground",
+            ElevationMm = 0,
+            BasePoint = new Point2(0, 0),
+            Columns =
+            [
+                new("c1", "gf", new(0, 0), ColumnShape.Rectangular, 400, 400, 3600),
+                new("c2", "gf", new(5000, 0), ColumnShape.Rectangular, 400, 400, 3600)
+            ]
+        };
+        var first = new FloorStackInput
+        {
+            LevelId = "1f",
+            LevelName = "First",
+            ElevationMm = 3600,
+            BasePoint = new Point2(0, 0),
+            Columns =
+            [
+                new("c1", "1f", new(1500, 1500), ColumnShape.Rectangular, 400, 400, 3400),
+                new("c2", "1f", new(6500, 1500), ColumnShape.Rectangular, 400, 400, 3400)
+            ]
+        };
+
+        var result = await solver.StackAsync(
+            [ground, first],
+            new MultiStoryStackingOptions { AutoGenerateRoofs = false, Parapets = new NajdiParapetOptions { Enabled = false } },
+            TestContext.Current.CancellationToken);
+
+        var report = result.AlignmentReports.Single(r => r.LevelId == "1f");
+        Assert.Equal(AlignmentMethod.ExplicitBasePoint, report.Method);
+        Assert.True(report.IsAmbiguous);
+        Assert.True(report.ResidualErrorMm > 100);
+        Assert.NotEmpty(result.Warnings);
+    }
 }

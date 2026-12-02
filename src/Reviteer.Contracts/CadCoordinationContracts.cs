@@ -151,7 +151,10 @@ public sealed record LevelStackPreviewItem(
     HeightSourceTier DatumSource,
     string DatumEvidence,
     string AlignmentMethod,
-    bool UsesProfileDefault);
+    bool UsesProfileDefault,
+    double AlignmentResidualMm = 0,
+    bool IsAmbiguousAlignment = false,
+    string? AlignmentEvidence = null);
 
 public sealed record CadCoordinationDecision(
     bool CanBuild,

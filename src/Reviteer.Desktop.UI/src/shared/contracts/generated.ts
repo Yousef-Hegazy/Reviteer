@@ -481,6 +481,9 @@ export interface LevelStackPreviewItem {
   readonly datumEvidence: string;
   readonly alignmentMethod: string;
   readonly usesProfileDefault: boolean;
+  readonly alignmentResidualMm: number;
+  readonly isAmbiguousAlignment: boolean;
+  readonly alignmentEvidence?: string | null;
 }
 
 export type NajdiStyleTier = 'Traditional' | 'Transitional' | 'Contemporary';

@@ -172,8 +172,14 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var sliceEntities = slice.Graph.Entities;
             var levelElev = slice.ElevationMm ?? profile.Defaults.GroundFloorElevationAboveStreetMm;
             var nextSliceElev = sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].ElevationMm : null;
-            var nextDatumElev = planResolution.PlanSlices.Count == 1
-                ? planResolution.DatumEvidence.Where(d => d.ElevationMm > levelElev).Select(d => (double?)d.ElevationMm).FirstOrDefault()
+            var groundBaseElev = planResolution.PlanSlices.FirstOrDefault(s => s.FloorRole == FloorRole.Ground)?.ElevationMm ?? levelElev;
+            var nextDatumElev = nextSliceElev is null
+                ? planResolution.DatumEvidence
+                    .Select(d => d.IsGeometricRelative ? groundBaseElev + d.ElevationMm : d.ElevationMm)
+                    .Where(e => e > levelElev + 1000)
+                    .OrderBy(e => e)
+                    .Cast<double?>()
+                    .FirstOrDefault()
                 : null;
             var nextElev = nextSliceElev is { } ne && ne > levelElev
                 ? ne
@@ -182,9 +188,10 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                     : levelElev + (slice.FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm);
             var level = new BuildingLevel(slice.LevelId, slice.LevelName, levelElev);
             var top = new BuildingLevel($"{slice.LevelId}-top", $"{slice.LevelName} Top", nextElev);
-            var hasDatumTop = (nextSliceElev is { } nse && nse > levelElev) || (nextDatumElev is { } nde && nde > levelElev);
+            var hasDatumTop = (nextSliceElev is { } nse && nse > levelElev && planResolution.PlanSlices[sliceIndex + 1].DatumSource == HeightSourceTier.Extracted)
+                || (nextDatumElev is { } nde && nde > levelElev);
             var storyHeight = cascade.Resolve(new(
-                slice.DatumSource == HeightSourceTier.Extracted && hasDatumTop ? nextElev - levelElev : null,
+                hasDatumTop ? nextElev - levelElev : null,
                 slice.FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm,
                 new(level, top)));
 
@@ -206,12 +213,13 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 var remap = source.Entity is null ? null : Remap(source.Entity);
                 var family = remap?.Family ?? (source.Entity is null ? null : mappings.First(m => m.Layer.Equals(source.Entity.Layer, StringComparison.OrdinalIgnoreCase)).Family);
                 var rule = settings.Tier3.FirstOrDefault(x => string.Equals(x.SourceWallType, family, StringComparison.OrdinalIgnoreCase));
-                return new WallElement(w.Id, level.Id, w.Start, w.End, rule?.ThicknessMm ?? w.ThicknessMm, remap?.HeightMm ?? storyHeight.HeightMm)
+                var hasExplicitHeight = remap is { HeightMm: > 0 };
+                return new WallElement(w.Id, level.Id, w.Start, w.End, rule?.ThicknessMm ?? w.ThicknessMm, hasExplicitHeight ? remap!.HeightMm : storyHeight.HeightMm)
                 {
-                    TopLevelId = remap is null && (sliceIndex + 1 < planResolution.PlanSlices.Count || planResolution.PlanSlices.Count == 1)
+                    TopLevelId = !hasExplicitHeight && (sliceIndex + 1 < planResolution.PlanSlices.Count || planResolution.PlanSlices.Count == 1)
                         ? (sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].LevelId : "level-2")
                         : null,
-                    HeightSource = remap is not null ? HeightSourceTier.Extracted : storyHeight.SourceTier,
+                    HeightSource = hasExplicitHeight ? HeightSourceTier.Extracted : storyHeight.SourceTier,
                     TypeName = rule?.NewWallTypeName ?? remap?.Family,
                     SourceTypeName = rule?.SourceWallType,
                     SourceLayer = source.Entity?.Layer
@@ -257,13 +265,14 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var columns = floorModel.Columns.Select(column =>
             {
                 var remap = NearestOverride(column.Position, "Columns", Math.Sqrt(column.WidthMm * column.WidthMm + column.DepthMm * column.DepthMm));
+                var hasExplicitHeight = remap is { HeightMm: > 0 };
                 return column with
                 {
-                    TopLevelId = remap is null && (sliceIndex + 1 < planResolution.PlanSlices.Count || planResolution.PlanSlices.Count == 1)
+                    TopLevelId = !hasExplicitHeight && (sliceIndex + 1 < planResolution.PlanSlices.Count || planResolution.PlanSlices.Count == 1)
                         ? (sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].LevelId : "level-2")
                         : null,
-                    HeightSource = remap is not null ? HeightSourceTier.Extracted : storyHeight.SourceTier,
-                    HeightMm = remap?.HeightMm ?? column.HeightMm,
+                    HeightSource = hasExplicitHeight ? HeightSourceTier.Extracted : storyHeight.SourceTier,
+                    HeightMm = hasExplicitHeight ? remap!.HeightMm : column.HeightMm,
                     FamilyName = remap?.Family
                 };
             }).ToArray();
@@ -285,7 +294,8 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 Openings = floorModel.Openings,
                 FloorSlabs = slabs,
                 Rooms = floorModel.Rooms,
-                Columns = columns
+                Columns = columns,
+                CadGraph = slice.Graph
             });
         }
 
@@ -329,7 +339,13 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             {
                 if (alignmentReportsByLevel.TryGetValue(levelAssignments[i].LevelId, out var alignReport))
                 {
-                    levelAssignments[i] = levelAssignments[i] with { AlignmentMethod = alignReport.Method.ToString() };
+                    levelAssignments[i] = levelAssignments[i] with
+                    {
+                        AlignmentMethod = alignReport.Method.ToString(),
+                        AlignmentResidualMm = alignReport.ResidualErrorMm,
+                        IsAmbiguousAlignment = alignReport.IsAmbiguous,
+                        AlignmentEvidence = alignReport.AlignmentEvidence
+                    };
                 }
             }
         }

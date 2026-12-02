@@ -8,7 +8,8 @@ internal sealed record ExtractedDatumEvidence(
     double ElevationMm,
     string RawText,
     string SourceLabel,
-    FloorRole? HintRole);
+    FloorRole? HintRole,
+    bool IsGeometricRelative = false);
 
 internal sealed record ResolvedPlanSlice(
     string LevelId,
@@ -270,7 +271,7 @@ internal static class MultiStoryPlanResolver
             }
 
             var datumMatch = FindBestDatum(slice.InferredRole ?? FloorRole.Ground, sortedDatums, usedDatumIndices, preferZeroOrLowestNonNegative: true);
-            if (datumMatch is { } match)
+            if (datumMatch is { } match && !match.Datum.IsGeometricRelative)
             {
                 usedDatumIndices.Add(match.Index);
                 elevations[idx] = Math.Round(match.Datum.ElevationMm, 3);
@@ -278,6 +279,11 @@ internal static class MultiStoryPlanResolver
                 datumReasons[idx] = $"{match.Datum.SourceLabel}: {match.Datum.RawText}";
                 usesDefaults[idx] = false;
                 return;
+            }
+
+            if (datumMatch is { } relMatch && relMatch.Datum.IsGeometricRelative)
+            {
+                usedDatumIndices.Add(relMatch.Index);
             }
 
             elevations[idx] = Math.Round(defaults.GroundFloorElevationAboveStreetMm, 3);
@@ -302,7 +308,8 @@ internal static class MultiStoryPlanResolver
             if (datumMatch is { } match)
             {
                 usedDatumIndices.Add(match.Index);
-                elevations[idx] = Math.Round(match.Datum.ElevationMm, 3);
+                var groundBase = groundPos >= 0 ? elevations[orderedIndices[groundPos]] : 0;
+                elevations[idx] = Math.Round(match.Datum.IsGeometricRelative ? groundBase + match.Datum.ElevationMm : match.Datum.ElevationMm, 3);
                 datumSources[idx] = HeightSourceTier.Extracted;
                 datumReasons[idx] = $"{match.Datum.SourceLabel}: {match.Datum.RawText}";
                 usesDefaults[idx] = false;
@@ -337,7 +344,16 @@ internal static class MultiStoryPlanResolver
             }
             else
             {
-                floorHeight = floorRole == FloorRole.Ground ? defaults.FloorToFloorGroundMm : defaults.FloorToFloorTypicalMm;
+                var groundBase = groundPos >= 0 ? elevations[orderedIndices[groundPos]] : 0;
+                var nextTopDatum = sortedDatums
+                    .Select(d => d.IsGeometricRelative ? groundBase + d.ElevationMm : d.ElevationMm)
+                    .Where(e => e > elevations[idx] + 1000)
+                    .OrderBy(e => e)
+                    .Cast<double?>()
+                    .FirstOrDefault();
+                floorHeight = nextTopDatum is { } topE
+                    ? Math.Round(topE - elevations[idx], 3)
+                    : (floorRole == FloorRole.Ground ? defaults.FloorToFloorGroundMm : defaults.FloorToFloorTypicalMm);
             }
 
             resolvedSlices[idx] = new ResolvedPlanSlice(
@@ -441,7 +457,9 @@ internal static class MultiStoryPlanResolver
         string sourceLabel,
         List<ExtractedDatumEvidence> output)
     {
-        foreach (var entity in entities)
+        var entityArray = entities as CadEntity[] ?? entities.ToArray();
+        var initialCount = output.Count;
+        foreach (var entity in entityArray)
         {
             var texts = new List<string>();
             if (!string.IsNullOrWhiteSpace(entity.Text)) texts.Add(entity.Text);
@@ -460,6 +478,101 @@ internal static class MultiStoryPlanResolver
                 var hint = InferFloorRole(raw, elev);
                 output.Add(new ExtractedDatumEvidence(elev.Value, raw.Trim(), sourceLabel, hint));
             }
+        }
+
+        if (output.Count == initialCount)
+        {
+            ExtractGeometricDatumBandsFromSection(entityArray, sourceLabel, output);
+        }
+    }
+
+    private static void ExtractGeometricDatumBandsFromSection(
+        CadEntity[] entities,
+        string sourceLabel,
+        List<ExtractedDatumEvidence> output)
+    {
+        var horizontals = new List<(double Y, double Length)>();
+        double minX = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity;
+
+        foreach (var entity in entities)
+        {
+            if (entity.Type is not ("LINE" or "LWPOLYLINE" or "POLYLINE2D" or "POLYLINE3D") || entity.Points.Count < 2)
+                continue;
+            for (var i = 1; i < entity.Points.Count; i++)
+            {
+                var a = entity.Points[i - 1];
+                var b = entity.Points[i];
+                if (Math.Abs(a.Y - b.Y) <= 5.0)
+                {
+                    var len = Math.Abs(b.X - a.X);
+                    if (len >= 1000.0)
+                    {
+                        horizontals.Add(((a.Y + b.Y) / 2.0, len));
+                        minX = Math.Min(minX, Math.Min(a.X, b.X));
+                        maxX = Math.Max(maxX, Math.Max(a.X, b.X));
+                    }
+                }
+            }
+        }
+
+        var spanX = maxX - minX;
+        if (horizontals.Count < 2 || spanX <= 1000.0)
+            return;
+
+        var wideYs = horizontals
+            .Where(h => h.Length >= spanX * 0.35)
+            .Select(h => h.Y)
+            .OrderBy(y => y)
+            .ToArray();
+        if (wideYs.Length < 2)
+            return;
+
+        // Cluster slab pairs (within 450 mm) and keep top-of-slab datum per band.
+        var clusters = new List<double>();
+        var currentMax = wideYs[0];
+        for (var i = 1; i < wideYs.Length; i++)
+        {
+            if (wideYs[i] - currentMax <= 450.0)
+            {
+                currentMax = wideYs[i];
+            }
+            else
+            {
+                clusters.Add(currentMax);
+                currentMax = wideYs[i];
+            }
+        }
+        clusters.Add(currentMax);
+
+        // Filter out intermediate parapet/lintel lines (< 2200 mm above previous storey band).
+        var storeyBands = new List<double> { clusters[0] };
+        for (var i = 1; i < clusters.Count; i++)
+        {
+            if (clusters[i] - storeyBands[^1] >= 2200.0)
+            {
+                storeyBands.Add(clusters[i]);
+            }
+        }
+
+        if (storeyBands.Count < 2)
+            return;
+
+        var baseY = storeyBands[0];
+        for (var i = 0; i < storeyBands.Count; i++)
+        {
+            var relMm = Math.Round(storeyBands[i] - baseY, 1);
+            var hint = i == 0
+                ? FloorRole.Ground
+                : i == storeyBands.Count - 1 && storeyBands.Count >= 4
+                    ? FloorRole.Roof
+                    : FloorRole.Typical;
+            output.Add(new ExtractedDatumEvidence(
+                relMm,
+                $"Section band {i + 1} (+{relMm:0} mm)",
+                sourceLabel,
+                hint,
+                IsGeometricRelative: true));
         }
     }
 

@@ -101,11 +101,15 @@ internal static class FloorAlignmentSolver
             }
             else
             {
-                (transform, report) = ResolveTransform(rf, floorGrids, refIntersections, targetRefBase, options);
-                if (report.ResidualErrorMm > options.GridAlignmentToleranceMm)
+                (transform, report) = ResolveTransform(rf, refFloor, refTransform, floorGrids, refIntersections, targetRefBase, options, out var alignWarning);
+                if (!string.IsNullOrWhiteSpace(alignWarning))
+                {
+                    warnings.Add(alignWarning);
+                }
+                if (report.ResidualErrorMm > options.GridAlignmentToleranceMm && !report.IsAmbiguous)
                 {
                     warnings.Add(
-                        $"Level '{rf.Level.Id}' grid alignment residual ({report.ResidualErrorMm:F2} mm) exceeds tolerance ({options.GridAlignmentToleranceMm:F2} mm).");
+                        $"Level '{rf.Level.Id}' alignment residual ({report.ResidualErrorMm:F2} mm) exceeds tolerance ({options.GridAlignmentToleranceMm:F2} mm).");
                 }
             }
 
@@ -142,11 +146,15 @@ internal static class FloorAlignmentSolver
 
     private static (AlignmentTransform Transform, FloorAlignmentReport Report) ResolveTransform(
         ResolvedFloor floor,
+        ResolvedFloor refFloor,
+        AlignmentTransform refTransform,
         IReadOnlyList<GridLine> floorGrids,
         IReadOnlyDictionary<(string A, string B), Point2> refIntersections,
         Point2? targetRefBase,
-        MultiStoryStackingOptions options)
+        MultiStoryStackingOptions options,
+        out string? warning)
     {
+        warning = null;
         var floorIntersections = ComputeGridIntersections(floorGrids);
         var matchedPairs = new List<(Point2 Source, Point2 Target)>();
         foreach (var (key, targetPt) in refIntersections)
@@ -166,8 +174,23 @@ internal static class FloorAlignmentSolver
                 Round(transform.Ty),
                 Round(transform.RotationDeg),
                 Round(residual),
-                matchedNames);
+                matchedNames,
+                matchedPairs.Count,
+                AlignmentEvidence: $"Matched {matchedPairs.Count} grid intersections across {matchedNames} grids.");
             return (transform, report);
+        }
+
+        if (ControlPointAlignmentHelper.TryResolveControlPointTransform(
+                floor,
+                refFloor,
+                refTransform,
+                options.AllowGridRotation,
+                options.GridAlignmentToleranceMm,
+                out var cpTransform,
+                out var cpReport,
+                out warning))
+        {
+            return (cpTransform, cpReport);
         }
 
         if (floor.Input.BasePoint is { } basePt)
@@ -182,6 +205,7 @@ internal static class FloorAlignmentSolver
                 Round(transform.RotationDeg),
                 0,
                 0);
+            (report, warning) = ControlPointAlignmentHelper.ValidateFallbackReport(floor, refFloor, refTransform, transform, report);
             return (transform, report);
         }
 
@@ -189,15 +213,18 @@ internal static class FloorAlignmentSolver
         {
             var origin = targetRefBase ?? new Point2(0, 0);
             var transform = CreateFromBasePoints(new Point2(0, 0), floor.Input.RotationDeg, origin);
-            return (transform, new FloorAlignmentReport(floor.Level.Id, AlignmentMethod.ExplicitBasePoint,
-                Round(transform.Tx), Round(transform.Ty), Round(transform.RotationDeg), 0, 0));
+            var report = new FloorAlignmentReport(floor.Level.Id, AlignmentMethod.ExplicitBasePoint,
+                Round(transform.Tx), Round(transform.Ty), Round(transform.RotationDeg), 0, 0);
+            (report, warning) = ControlPointAlignmentHelper.ValidateFallbackReport(floor, refFloor, refTransform, transform, report);
+            return (transform, report);
         }
 
-        return (AlignmentTransform.Identity,
-            new FloorAlignmentReport(floor.Level.Id, AlignmentMethod.Identity, 0, 0, 0, 0, 0));
+        var idReport = new FloorAlignmentReport(floor.Level.Id, AlignmentMethod.Identity, 0, 0, 0, 0, 0);
+        (idReport, warning) = ControlPointAlignmentHelper.ValidateFallbackReport(floor, refFloor, refTransform, AlignmentTransform.Identity, idReport);
+        return (AlignmentTransform.Identity, idReport);
     }
 
-    private static AlignmentTransform CreateFromBasePoints(Point2 sourceBase, double sourceRotationDeg, Point2 targetBase)
+    internal static AlignmentTransform CreateFromBasePoints(Point2 sourceBase, double sourceRotationDeg, Point2 targetBase)
     {
         PolygonGeometryHelper.ValidatePoint(sourceBase);
         PolygonGeometryHelper.ValidatePoint(targetBase);
@@ -209,7 +236,7 @@ internal static class FloorAlignmentSolver
         return new AlignmentTransform(cos, sin, tx, ty, NormalizeAngleDeg(-sourceRotationDeg));
     }
 
-    private static (AlignmentTransform Transform, double ResidualMm) SolveRigidFromPairs(
+    internal static (AlignmentTransform Transform, double ResidualMm) SolveRigidFromPairs(
         IReadOnlyList<(Point2 Source, Point2 Target)> pairs, double explicitRotationDeg, bool allowGridRotation)
     {
         var meanSx = pairs.Average(p => p.Source.X);

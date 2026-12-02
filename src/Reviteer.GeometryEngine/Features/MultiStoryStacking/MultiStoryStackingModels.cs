@@ -16,7 +16,8 @@ public enum AlignmentMethod
 {
     Identity,
     ExplicitBasePoint,
-    GridIntersection
+    GridIntersection,
+    StairCore
 }
 
 public enum NajdiParapetStyle
@@ -126,7 +127,10 @@ public sealed record FloorAlignmentReport(
     double OffsetYMm,
     double RotationDeg,
     double ResidualErrorMm,
-    int MatchedGridCount);
+    int MatchedGridCount,
+    int MatchedControlPointCount = 0,
+    bool IsAmbiguous = false,
+    string? AlignmentEvidence = null);
 
 public sealed record NajdiParapetSummary(
     string LevelId,

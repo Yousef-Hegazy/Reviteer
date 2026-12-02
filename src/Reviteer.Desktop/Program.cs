@@ -27,7 +27,7 @@ public static partial class Program
         var window = new PhotinoWindow()
             .SetTitle("Reviteer")
             .SetUseOsDefaultSize(false)
-            .SetSize(1280, 800)
+            .SetSize(1366, 768)
             .Center();
 
 #if DEBUG
