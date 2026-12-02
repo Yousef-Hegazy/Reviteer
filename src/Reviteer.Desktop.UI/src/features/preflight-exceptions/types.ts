@@ -110,6 +110,9 @@ export interface BuildCategorySummary {
   windows: number;
   columns: number;
   floors: number;
+  roofs?: number;
+  shafts?: number;
+  stairs?: number;
   rooms: number;
   textNotes?: number;
   totalElements: number;

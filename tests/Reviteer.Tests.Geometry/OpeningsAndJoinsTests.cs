@@ -138,5 +138,26 @@ public sealed class OpeningsAndJoinsTests
         Assert.Contains(bulgeSegs, s => s.End.Y < -400);
     }
 
+    [Fact]
+    public async Task HostSelectionConsidersOpeningWidthAndCutViability()
+    {
+        var solver = new OpeningsAndJoinsSolver();
+        // Short 300mm stub closer to opening (dist 2mm) vs viable 2500mm wall (dist 8mm)
+        var shortStub = new WallCenterline(new(1000, 0), new(1300, 0), 200, 0);
+        var viableWall = new WallCenterline(new(0, 15), new(2500, 15), 200, 0);
+        var door = new OpeningInsert("door-wide", OpeningKind.Door, new(1150, 2)) { OrientationDeg = 0, WidthMm = 900 };
+
+        var res = await solver.SolveAsync([shortStub, viableWall], [door], 14, TestContext.Current.CancellationToken);
+        var hosted = Assert.Single(res.Openings);
+        Assert.Equal(2500, res.Walls.Single(w => w.Id == hosted.WallId).End.X - res.Walls.Single(w => w.Id == hosted.WallId).Start.X);
+        Assert.False(hosted.IsAmbiguousHost);
+
+        // Opening wider than any nearby wall becomes unhosted instead of doomed
+        var tooWide = new OpeningInsert("door-too-wide", OpeningKind.Door, new(1150, 0)) { OrientationDeg = 0, WidthMm = 900 };
+        var noFit = await solver.SolveAsync([shortStub], [tooWide], 50, TestContext.Current.CancellationToken);
+        Assert.Empty(noFit.Openings);
+        Assert.Single(noFit.UnhostedOpenings);
+    }
+
     private static WallCenterline Wall(double x1, double y1, double x2, double y2) => new(new(x1, y1), new(x2, y2), 200, 0);
 }

@@ -582,6 +582,16 @@ internal sealed partial class LiveModelBuildDocument
             ? _doc.Create.NewFamilyInstance(point, symbol, host, openingLevel, StructuralType.NonStructural)
             : _doc.Create.NewFamilyInstance(point, symbol, host, StructuralType.NonStructural);
 
+        if (!opening.IsValidObject || opening.Host?.Id != host.Id)
+        {
+            _warnings.Add($"[{openingTag}] Skipped {x.Id}: Opening failed to host/cut into wall '{x.WallId}'.");
+            if (opening.IsValidObject)
+            {
+                _doc.Delete(opening.Id);
+            }
+            return null;
+        }
+
         if (x.FlipHand == true && opening.CanFlipHand && !opening.HandFlipped)
         {
             opening.flipHand();

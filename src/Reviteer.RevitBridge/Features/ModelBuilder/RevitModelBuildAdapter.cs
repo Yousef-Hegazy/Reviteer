@@ -33,6 +33,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     private readonly List<Wall> _createdWalls = [];
     private readonly List<WallSegmentRecord> _acceptedWalls = [];
     private readonly Dictionary<string, long> _createdElementIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<(string Key, long ElementId, object Item)>> _passCreatedElements = new(StringComparer.Ordinal);
     private bool _finished;
     private readonly List<string> _warnings = [];
     private readonly RevitTypeLookupHelper _typeLookup;
@@ -87,7 +88,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         {
             _typeLookup.PreActivateSymbolsForPass(pass.Pass, pass.Elements);
 
-            var createdCount = 0;
+            var passCreated = new List<(string Key, long ElementId, object Item)>();
             foreach (var item in pass.Elements)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -107,7 +108,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
                         {
                             ids.Add(created.Key, created.Element.Id.Value);
                             _createdElementIds[created.Key] = created.Element.Id.Value;
-                            createdCount++;
+                            passCreated.Add((created.Key, created.Element.Id.Value, item));
                         }
                         else
                         {
@@ -133,6 +134,8 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
 
             var status = tx.Commit();
             if (status != TransactionStatus.Committed) throw new InvalidOperationException($"{pass.Pass} transaction rolled back ({status}).");
+            var createdCount = ReconcilePassElements(pass.Pass, passCreated, ids, _warnings);
+            _passCreatedElements[pass.Pass.ToString()] = passCreated;
             var records = _failures.GetRecords().Skip(before).ToArray();
             var passErrors = BuildWarningAggregator.AggregateErrors(
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description));
@@ -158,7 +161,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     private RevitBuildPassSummary ExecuteStairsPass(PlannedModelPass pass, IDictionary<string, long> ids, int before, Stopwatch watch, CancellationToken cancellationToken)
     {
         _processor.ResetPassCount();
-        var createdCount = 0;
+        var passCreated = new List<(string Key, long ElementId, object Item)>();
         foreach (var item in pass.Elements)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -168,7 +171,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
                 {
                     ids.Add(created.Key, created.Element.Id.Value);
                     _createdElementIds[created.Key] = created.Element.Id.Value;
-                    createdCount++;
+                    passCreated.Add((created.Key, created.Element.Id.Value, item));
                 }
             }
             catch (OperationCanceledException)
@@ -181,12 +184,61 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
             }
         }
 
+        var createdCount = ReconcilePassElements(pass.Pass, passCreated, ids, _warnings);
+        _passCreatedElements[pass.Pass.ToString()] = passCreated;
         var records = _failures.GetRecords().Skip(before).ToArray();
         var passErrors = BuildWarningAggregator.AggregateErrors(
             records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description));
         var plannedCount = pass.Elements.Count;
         var skippedCount = Math.Max(0, plannedCount - createdCount);
         return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors, plannedCount, skippedCount);
+    }
+
+    private int ReconcilePassElements(
+        ModelBuildPass pass,
+        List<(string Key, long ElementId, object Item)> passCreated,
+        IDictionary<string, long> ids,
+        IList<string> warnings)
+    {
+        for (var i = passCreated.Count - 1; i >= 0; i--)
+        {
+            var (key, elementId, item) = passCreated[i];
+            var element = _doc.GetElement(new ElementId(elementId));
+            if (element is { IsValidObject: true })
+            {
+                continue;
+            }
+
+            passCreated.RemoveAt(i);
+            ids.Remove(key);
+            _createdElementIds.Remove(key);
+            if (pass == ModelBuildPass.Walls)
+            {
+                _createdWalls.RemoveAll(w => !w.IsValidObject || w.Id.Value == elementId);
+            }
+            warnings.Add(ElementNameResolver.FormatPassSkip(pass, item, "Element did not survive Revit commit."));
+        }
+        return passCreated.Count;
+    }
+
+    public void ReconcileCommittedPasses(IList<RevitBuildPassSummary> passes, IDictionary<string, long> ids, IList<string> warnings)
+    {
+        for (var i = 0; i < passes.Count; i++)
+        {
+            var pass = passes[i];
+            if (!_passCreatedElements.TryGetValue(pass.PassName, out var passCreated)
+                || !Enum.TryParse<ModelBuildPass>(pass.PassName, out var passEnum))
+            {
+                continue;
+            }
+
+            var surviving = ReconcilePassElements(passEnum, passCreated, ids, warnings);
+            if (surviving != pass.CreatedCount)
+            {
+                var skipped = Math.Max(0, pass.PlannedCount - surviving);
+                passes[i] = pass with { CreatedCount = surviving, SkippedCount = skipped };
+            }
+        }
     }
 
     public IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model)

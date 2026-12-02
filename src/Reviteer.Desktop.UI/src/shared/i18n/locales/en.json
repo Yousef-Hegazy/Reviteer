@@ -92,6 +92,9 @@
       "Walls": "Walls",
       "Columns": "Columns",
       "Floors": "Floors",
+      "Roofs": "Roofs",
+      "Shafts": "Shafts",
+      "Stairs": "Stairs",
       "Openings": "Openings",
       "Rooms": "Rooms"
     },
@@ -385,6 +388,9 @@
         "Windows": "Windows",
         "Columns": "Columns",
         "Floors": "Floors",
+        "Roofs": "Roofs",
+        "Shafts": "Shafts",
+        "Stairs": "Stairs",
         "Rooms": "Rooms",
         "TextNotes": "Text Notes"
       }

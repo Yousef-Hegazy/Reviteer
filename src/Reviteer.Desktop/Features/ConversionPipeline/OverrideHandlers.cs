@@ -29,6 +29,9 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                     windows = 0,
                     columns = 0,
                     floors = 0,
+                    roofs = 0,
+                    shafts = 0,
+                    stairs = 0,
                     rooms = 0,
                     textNotes = 0,
                     totalElements = 0,
@@ -75,9 +78,12 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
         var windowsCount = model.Openings.Count(o => o.Kind == OpeningKind.Window);
         var columnsCount = model.Columns.Count;
         var floorsCount = model.FloorSlabs.Count;
+        var roofsCount = model.Roofs.Count;
+        var shaftsCount = model.ShaftOpenings.Count;
+        var stairsCount = model.Stairs.Count;
         var roomsCount = model.Rooms.Count;
         var textNotesCount = model.TextNotes.Count;
-        var buildableGeometryCount = wallsCount + doorsCount + windowsCount + columnsCount + floorsCount;
+        var buildableGeometryCount = wallsCount + doorsCount + windowsCount + columnsCount + floorsCount + roofsCount + shaftsCount + stairsCount;
         var totalElements = buildableGeometryCount + roomsCount + textNotesCount;
 
         var textDiagnostics = preview.TextDiagnostics
@@ -122,6 +128,9 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
             ["Windows"] = windowsCount,
             ["Columns"] = columnsCount,
             ["Floors"] = floorsCount,
+            ["Roofs"] = roofsCount,
+            ["Shafts"] = shaftsCount,
+            ["Stairs"] = stairsCount,
             ["Rooms"] = roomsCount
         };
         var missingCategories = LayerSuggestions.SupportedRevitCategories
@@ -213,6 +222,9 @@ public sealed class PreflightDiagnosticsHandler(PreviewSession session) : IIpcRe
                 windows = windowsCount,
                 columns = columnsCount,
                 floors = floorsCount,
+                roofs = roofsCount,
+                shafts = shaftsCount,
+                stairs = stairsCount,
                 rooms = roomsCount,
                 textNotes = textNotesCount,
                 totalElements,

@@ -81,35 +81,73 @@ public sealed class OpeningsAndJoinsSolver
         wallIndex.Build();
         var hosted = new List<HostedOpening>();
         var unhosted = new List<OpeningInsert>();
+        var hostedIntervalsByWall = new Dictionary<string, List<(double Start, double End)>>(StringComparer.Ordinal);
         foreach (var insert in inserts.OrderBy(x => x.Id, StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
             ArgumentNullException.ThrowIfNull(insert);
             Validate(insert.Position);
             if (string.IsNullOrWhiteSpace(insert.Id)) throw new ArgumentException("Opening IDs are required.", nameof(inserts));
+            var openingWidth = insert.WidthMm is > 0 ? insert.WidthMm.Value : 0.0;
+            var hasWidth = openingWidth > 0.0;
             var candidates = wallIndex.Query(Bounds(insert.Position, insert.Position, tolerance))
                 .Select(i => walls[i]).Select(w => (Wall: w, Point: Project(insert.Position, w.Start, w.End)))
                 .Select(x =>
                 {
+                    var wallLen = Distance(x.Wall.Start, x.Wall.End);
                     var dist = Distance(insert.Position, x.Point);
+                    var offset = Distance(x.Wall.Start, x.Point);
                     var wallAngle = Math.Atan2(x.Wall.End.Y - x.Wall.Start.Y, x.Wall.End.X - x.Wall.Start.X) * 180.0 / Math.PI;
                     var angleDiff = insert.OrientationDeg.HasValue ? AxialAngleDiffDeg(wallAngle, insert.OrientationDeg.Value) : 0.0;
-                    return (x.Wall, x.Point, Distance: dist, WallAngleDeg: wallAngle, AngleDiffDeg: angleDiff);
+                    var canHostWidth = !hasWidth || wallLen >= openingWidth + 1.0;
+                    var halfW = openingWidth * 0.5;
+                    var overhangMm = hasWidth
+                        ? Math.Max(0.0, halfW - offset) + Math.Max(0.0, offset + halfW - wallLen)
+                        : 0.0;
+                    var overlapsExisting = false;
+                    if (hasWidth && canHostWidth && hostedIntervalsByWall.TryGetValue(x.Wall.Id, out var existingIntervals))
+                    {
+                        var minMargin = Math.Min(30.48, Math.Max(0.0, (wallLen - openingWidth) * 0.49));
+                        var minCenter = halfW + minMargin;
+                        var maxCenter = wallLen - minCenter;
+                        var clampedCenter = Math.Clamp(offset, minCenter, maxCenter);
+                        var spanStart = clampedCenter - halfW;
+                        var spanEnd = clampedCenter + halfW;
+                        overlapsExisting = existingIntervals.Any(iv => Math.Min(spanEnd, iv.End) - Math.Max(spanStart, iv.Start) > 10.0);
+                    }
+                    return (x.Wall, x.Point, WallLength: wallLen, Offset: offset, Distance: dist, WallAngleDeg: wallAngle, AngleDiffDeg: angleDiff, CanHostWidth: canHostWidth, OverhangMm: overhangMm, OverlapsExisting: overlapsExisting);
                 })
-                .Where(x => x.Distance <= tolerance)
-                .OrderBy(x => x.AngleDiffDeg > 25.0 ? 1 : 0)
+                .Where(x => x.Distance <= tolerance && x.CanHostWidth)
+                .OrderBy(x => x.OverlapsExisting ? 1 : 0)
+                .ThenBy(x => x.AngleDiffDeg > 25.0 ? 1 : 0)
+                .ThenBy(x => x.OverhangMm > 10.0 ? 1 : 0)
                 .ThenBy(x => x.Distance)
+                .ThenBy(x => x.OverhangMm)
                 .ThenBy(x => x.AngleDiffDeg)
                 .ThenBy(x => x.Wall.Id, StringComparer.Ordinal)
                 .ToArray();
             if (candidates.Length == 0) { unhosted.Add(insert); continue; }
             var best = candidates[0];
+            if (hasWidth)
+            {
+                var halfW = openingWidth * 0.5;
+                var minMargin = Math.Min(30.48, Math.Max(0.0, (best.WallLength - openingWidth) * 0.49));
+                var minCenter = halfW + minMargin;
+                var maxCenter = best.WallLength - minCenter;
+                var clampedCenter = Math.Clamp(best.Offset, minCenter, maxCenter);
+                if (!hostedIntervalsByWall.TryGetValue(best.Wall.Id, out var intervals))
+                {
+                    intervals = [];
+                    hostedIntervalsByWall[best.Wall.Id] = intervals;
+                }
+                intervals.Add((clampedCenter - halfW, clampedCenter + halfW));
+            }
             var closeTies = candidates
-                .Where(c => c.Wall.Id != best.Wall.Id && Math.Abs(c.Distance - best.Distance) <= 10.0 && Math.Abs(c.AngleDiffDeg - best.AngleDiffDeg) <= 10.0)
+                .Where(c => c.Wall.Id != best.Wall.Id && Math.Abs(c.Distance - best.Distance) <= 10.0 && Math.Abs(c.AngleDiffDeg - best.AngleDiffDeg) <= 10.0 && c.OverlapsExisting == best.OverlapsExisting)
                 .Select(c => c.Wall.Id)
                 .ToArray();
             var isAmbiguous = closeTies.Length > 0;
-            hosted.Add(new HostedOpening(insert.Id, insert.Kind, best.Wall.Id, best.Point, Distance(best.Wall.Start, best.Point))
+            hosted.Add(new HostedOpening(insert.Id, insert.Kind, best.Wall.Id, best.Point, best.Offset)
             {
                 WallAngleDeg = best.WallAngleDeg,
                 IsAmbiguousHost = isAmbiguous,
@@ -187,7 +225,9 @@ public sealed class OpeningsAndJoinsSolver
         foreach (var insert in inserts.OrderBy(x => x.Id, StringComparer.Ordinal))
         {
             if (insert.WidthMm is not (> 0 and var width) || !insert.OrientationDeg.HasValue) continue;
-            var alreadyHosted = walls.Any(w => Distance(insert.Position, Project(insert.Position, w.Start, w.End)) <= tolerance);
+            var alreadyHosted = walls.Any(w =>
+                Distance(w.Start, w.End) >= width + 1.0 &&
+                Distance(insert.Position, Project(insert.Position, w.Start, w.End)) <= tolerance);
             if (alreadyHosted) continue;
 
             var rad = insert.OrientationDeg.Value * Math.PI / 180.0;

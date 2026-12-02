@@ -12,6 +12,7 @@ public interface IModelBuildDocument : IDisposable
 {
     IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model) => [];
     RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken);
+    void ReconcileCommittedPasses(IList<RevitBuildPassSummary> passes, IDictionary<string, long> elementIds, IList<string> warnings) { }
     void Save(string outputPath) => Save(outputPath, overwriteExisting: false);
     void Save(string outputPath, bool overwriteExisting) => Save(outputPath);
 }
@@ -79,6 +80,17 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
                 return new(false, null, passes, finalWarnings, [zeroGeometryError], watch.ElapsedMilliseconds, BuildOutcome.Failed);
             }
             document.Save(request.OutputRvtPath, request.OverwriteExisting);
+            var postCommitWarnings = new List<string>(finalWarnings);
+            document.ReconcileCommittedPasses(passes, ids, postCommitWarnings);
+            finalWarnings = BuildWarningAggregator.Aggregate(postCommitWarnings);
+            meaningfulCreated = passes
+                .Where(p => p.PassName is nameof(ModelBuildPass.Walls) or nameof(ModelBuildPass.Columns) or nameof(ModelBuildPass.Floors) or nameof(ModelBuildPass.Roofs) or nameof(ModelBuildPass.Shafts) or nameof(ModelBuildPass.Stairs) or nameof(ModelBuildPass.Openings))
+                .Sum(p => p.CreatedCount);
+            if (meaningfulCreated == 0)
+            {
+                var zeroGeometryError = "No meaningful building geometry survived Revit commit (all planned geometry elements were deleted or skipped).";
+                return new(false, null, passes, finalWarnings, [zeroGeometryError], watch.ElapsedMilliseconds, BuildOutcome.Failed);
+            }
             var totalSkipped = passes.Sum(p => p.SkippedCount);
             var outcome = totalSkipped > 0 ? BuildOutcome.Partial : BuildOutcome.Usable;
             return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds, outcome);

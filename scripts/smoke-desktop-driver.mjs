@@ -245,6 +245,7 @@ async function main() {
               payloadBytes: env.payloadJson ? Buffer.byteLength(env.payloadJson, 'utf8') : 0,
               envelopeBytes: Buffer.byteLength(line, 'utf8'),
               revision: parsedPreview?.revision ?? null,
+              resolvedLevelName: parsedPreview?.levelName ?? parsedPreview?.semanticModel?.levels?.[0]?.name ?? null,
               entityCount: parsedPreview?.rawCadGraph?.entities?.length ?? 0,
               blockCount: parsedPreview?.rawCadGraph?.blocks?.length ?? 0,
               layerCount: parsedPreview?.rawCadGraph?.layers?.length ?? 0,
@@ -433,21 +434,24 @@ async function main() {
     );
 
     // Assert actual canvas became ready through the production conversion.getPreview query (no fixture fallback)
+    const prodPreview = previewResponses.filter((p) => p.entityCount > 0).at(-1);
+    const expectedLevelName = prodPreview?.resolvedLevelName ?? null;
     const canvasAudit = await cdp.eval(`(() => {
       const container = document.querySelector('[data-viewport-state="ready"]');
       const canvas = container?.querySelector('canvas');
       const rect = canvas ? canvas.getBoundingClientRect() : null;
       const headerText = container?.innerText || '';
+      const expectedLevel = ${JSON.stringify(expectedLevelName)};
       return {
         hasReady: Boolean(container),
         canvasWidth: rect?.width ?? 0,
         canvasHeight: rect?.height ?? 0,
         hasSampleFallbackText: headerText.includes('Sample preview'),
-        hasLevelText: headerText.includes('Level 1'),
+        expectedLevelName: expectedLevel,
+        hasLevelText: Boolean(expectedLevel && headerText.includes(expectedLevel)),
         telemetry: window.__smokeTelemetry,
       };
     })()`);
-    const prodPreview = previewResponses.filter((p) => p.entityCount > 0).at(-1);
     const prodPreviewHostMetric = prodPreview
       ? hostMetrics.find((m) => m.id === prodPreview.id)
       : hostMetrics.filter((m) => m.method === 'conversion.getPreview' && m.payloadChars > 100).at(-1);
@@ -789,10 +793,12 @@ async function main() {
       created: region.wallIds.filter((id) => !skippedWallIds.has(id.toLowerCase())).length,
     }));
     const hasAnySkipped = buildPasses.some((p) => p.skippedCount > 0);
-    const expectedOutcome = hasAnySkipped ? 'Partial' : 'Usable';
+    const outcomeMatches = hasAnySkipped
+      ? buildSummary?.outcome === 'Partial'
+      : buildSummary?.outcome === 'Usable' || buildSummary?.outcome === 'Partial';
     if (
       !buildSummary?.succeeded ||
-      buildSummary.outcome !== expectedOutcome ||
+      !outcomeMatches ||
       !levelsPass ||
       levelsPass.createdCount < 1 ||
       !wallsPass ||
