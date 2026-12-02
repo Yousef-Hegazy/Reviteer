@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-12-02 05:41:45 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 4 | Done: 43/52
+Updated UTC: 2026-12-02 06:18:47 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 4 | Done: 44/53
 
-## No milestone — Epic None (8/10 Done)
+## No milestone — Epic None (9/11 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -15,6 +15,7 @@ Updated UTC: 2026-12-02 05:41:45 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#71](https://github.com/Yousef-Hegazy/Reviteer/issues/71) | Verify reopened RVT per-level TextNote ownership, wall-aligned positions, and visible annex floor plan after RevitBridge reload | DONE | — | FR-02, FR-05, FR-06, FR-12 | Unknown |  |
 | [#73](https://github.com/Yousef-Hegazy/Reviteer/issues/73) | Fix Units & Alignment coordination drawer scrolling, visible triggers, warning actions, and focus return | DONE | — |  | Unknown |  |
 | [#74](https://github.com/Yousef-Hegazy/Reviteer/issues/74) | Fix Pre-Flight Exceptions layout, layer-grouped text dispositions with SHX grouping & undo, Region 4 reachability, and Partial export status | DONE | Gemini · Med | FR-01, FR-04, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
+| [#75](https://github.com/Yousef-Hegazy/Reviteer/issues/75) | Extract DWG stair core across storeys, place native Revit stairs, and verify per-storey parity and views | DONE | — | FR-06, FR-07, FR-14, FR-16, NFR-04, NFR-07 | Unknown |  |
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
