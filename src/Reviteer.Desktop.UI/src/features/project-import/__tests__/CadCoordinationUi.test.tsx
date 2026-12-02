@@ -242,6 +242,8 @@ describe('CAD coordination pre-build UI', () => {
               datumEvidence: 'Section/Elevation: +0.00',
               alignmentMethod: 'RegionBounds',
               usesProfileDefault: false,
+              alignmentResidualMm: 0,
+              isAmbiguousAlignment: false,
             },
             {
               levelId: 'level-2',
@@ -255,6 +257,8 @@ describe('CAD coordination pre-build UI', () => {
               datumEvidence: 'Profile default (+3600 mm floor-to-floor)',
               alignmentMethod: 'RegionBounds',
               usesProfileDefault: true,
+              alignmentResidualMm: 0,
+              isAmbiguousAlignment: false,
             },
           ],
         });

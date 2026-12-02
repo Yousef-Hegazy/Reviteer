@@ -126,6 +126,8 @@ export async function loadViewportModel(
           floorSlabs: [],
           rooms: [],
           columns: [],
+          roofs: [],
+          shaftOpenings: [],
         },
         rawJsonChunks: chunks,
         layers,

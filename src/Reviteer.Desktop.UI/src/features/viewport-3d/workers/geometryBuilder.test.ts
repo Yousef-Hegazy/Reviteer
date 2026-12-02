@@ -122,7 +122,7 @@ describe('geometry builder', () => {
       const payload: ViewportPreviewResponse = {
         revision: 3,
         rawCadGraph: { layers: [], entities, blocks: [], textLabels: [] },
-        semanticModel: { levels: [], walls: [], openings: [], floorSlabs: [], rooms: [], columns: [] },
+        semanticModel: { levels: [], walls: [], openings: [], floorSlabs: [], rooms: [], columns: [], roofs: [], shaftOpenings: [] },
       };
       const json = JSON.stringify(payload);
       const mid = Math.floor(json.length / 2);

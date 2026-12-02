@@ -157,4 +157,41 @@ describe('viewport preview', () => {
     expect(output.cad['A-OPENING'].ranges.some(r => r.id === 'door-1')).toBe(true);
     expect(output.cad['XREF::xref'].positions.buffer).toBeInstanceOf(ArrayBuffer);
   });
+  it('renders slab inner loops, roofs, and shaft openings on distinct batches', () => {
+    const {rawCadGraph: graph, semanticModel: model} = previewFixture;
+    const output = buildGeometry({
+      id: 'villa-roof-shaft',
+      entities: graph.entities,
+      walls: model.walls,
+      openings: model.openings,
+      levels: model.levels,
+      slabs: [{
+        id: 'slab-1',
+        levelId: 'level-1',
+        boundary: [{x: 0, y: 0}, {x: 8000, y: 0}, {x: 8000, y: 8000}, {x: 0, y: 8000}],
+        thicknessMm: 200,
+        heightOffsetMm: 0,
+        innerBoundaries: [[{x: 2000, y: 2000}, {x: 3500, y: 2000}, {x: 3500, y: 3500}, {x: 2000, y: 3500}]],
+      }],
+      roofs: [{
+        id: 'roof-1',
+        levelId: 'level-1',
+        boundary: [{x: 0, y: 0}, {x: 8000, y: 0}, {x: 8000, y: 8000}, {x: 0, y: 8000}],
+        thicknessMm: 250,
+        slopePercent: 2,
+        heightOffsetMm: 3500,
+        innerBoundaries: [],
+        hasConfirmedSlope: true,
+      }],
+      shaftOpenings: [{
+        id: 'shaft-1',
+        levelId: 'level-1',
+        boundary: [{x: 2000, y: 2000}, {x: 3500, y: 2000}, {x: 3500, y: 3500}, {x: 2000, y: 3500}],
+        heightMm: 7000,
+      }],
+    });
+    expect(output.cad['A-SLAB'].ranges.some(r => r.id === 'slab-1-hole')).toBe(true);
+    expect(output.cad['A-ROOF'].ranges.some(r => r.id === 'roof-1')).toBe(true);
+    expect(output.cad['A-SHFT'].ranges.some(r => r.id === 'shaft-1')).toBe(true);
+  });
 });

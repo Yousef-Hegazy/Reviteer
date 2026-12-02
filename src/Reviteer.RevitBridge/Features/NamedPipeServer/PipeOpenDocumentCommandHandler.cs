@@ -65,6 +65,10 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             var openings = InspectOpenings(doc);
             var totalDoors = openings.Count(o => o.Kind == "Door");
             var totalWindows = openings.Count(o => o.Kind == "Window");
+            var levels = InspectLevels(doc);
+            var floors = InspectFloors(doc);
+            var roofs = InspectRoofs(doc);
+            var shafts = InspectShaftOpenings(doc);
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
@@ -81,7 +85,14 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 FloorPlans: floorPlans,
                 TotalDoorCount: totalDoors,
                 TotalWindowCount: totalWindows,
-                Openings: openings);
+                Openings: openings,
+                TotalFloorCount: floors.Length,
+                TotalRoofCount: roofs.Length,
+                TotalShaftOpeningCount: shafts.Length,
+                Levels: levels,
+                Floors: floors,
+                Roofs: roofs,
+                ShaftOpenings: shafts);
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else
@@ -104,6 +115,8 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
         {
             BuiltInCategory.OST_Walls,
             BuiltInCategory.OST_Floors,
+            BuiltInCategory.OST_Roofs,
+            BuiltInCategory.OST_ShaftOpening,
             BuiltInCategory.OST_Columns,
             BuiltInCategory.OST_StructuralColumns,
             BuiltInCategory.OST_Doors,
@@ -195,6 +208,116 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 PositionYMm: loc is null ? 0 : Math.Round(UnitUtils.ConvertFromInternalUnits(loc.Y, UnitTypeId.Millimeters), 1),
                 HandFlipped: fi.HandFlipped,
                 FacingFlipped: fi.FacingFlipped));
+        }
+
+        return results.ToArray();
+    }
+
+    private static ReopenedLevelInfo[] InspectLevels(Document doc)
+        => new FilteredElementCollector(doc)
+            .OfClass(typeof(Level))
+            .Cast<Level>()
+            .OrderBy(l => l.Elevation)
+            .ThenBy(l => l.Id.Value)
+            .Select(l => new ReopenedLevelInfo(
+                l.Id.Value,
+                l.Name,
+                UnitUtils.ConvertFromInternalUnits(l.Elevation, UnitTypeId.Millimeters)))
+            .ToArray();
+
+    private static ReopenedFloorInfo[] InspectFloors(Document doc)
+    {
+        var floors = new FilteredElementCollector(doc)
+            .OfClass(typeof(Floor))
+            .WhereElementIsNotElementType()
+            .Cast<Floor>()
+            .OrderBy(f => f.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedFloorInfo>(floors.Length);
+        foreach (var floor in floors)
+        {
+            var level = doc.GetElement(floor.LevelId) as Level;
+            var levelName = level?.Name ?? string.Empty;
+            var elevMm = level is null ? 0.0 : UnitUtils.ConvertFromInternalUnits(level.Elevation, UnitTypeId.Millimeters);
+            var offsetFeet = floor.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM)?.AsDouble() ?? 0.0;
+            var offsetMm = UnitUtils.ConvertFromInternalUnits(offsetFeet, UnitTypeId.Millimeters);
+            var thicknessFeet = floor.FloorType?.GetCompoundStructure()?.GetWidth() ?? 0.0;
+            var thicknessMm = UnitUtils.ConvertFromInternalUnits(thicknessFeet, UnitTypeId.Millimeters);
+            var sketch = doc.GetElement(floor.SketchId) as Sketch;
+            var loopCount = sketch?.Profile.Size ?? 1;
+            results.Add(new ReopenedFloorInfo(
+                floor.Id.Value,
+                levelName,
+                elevMm,
+                offsetMm,
+                thicknessMm,
+                loopCount,
+                loopCount > 1));
+        }
+
+        return results.ToArray();
+    }
+
+    private static ReopenedRoofInfo[] InspectRoofs(Document doc)
+    {
+        var roofs = new FilteredElementCollector(doc)
+            .OfClass(typeof(RoofBase))
+            .WhereElementIsNotElementType()
+            .Cast<RoofBase>()
+            .OrderBy(r => r.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedRoofInfo>(roofs.Length);
+        foreach (var roof in roofs)
+        {
+            var level = doc.GetElement(roof.LevelId) as Level;
+            var levelName = level?.Name ?? string.Empty;
+            var elevMm = level is null ? 0.0 : UnitUtils.ConvertFromInternalUnits(level.Elevation, UnitTypeId.Millimeters);
+            var offsetFeet = roof.get_Parameter(BuiltInParameter.ROOF_LEVEL_OFFSET_PARAM)?.AsDouble() ?? 0.0;
+            var offsetMm = UnitUtils.ConvertFromInternalUnits(offsetFeet, UnitTypeId.Millimeters);
+            var thicknessFeet = roof.RoofType?.GetCompoundStructure()?.GetWidth() ?? 0.0;
+            var thicknessMm = UnitUtils.ConvertFromInternalUnits(thicknessFeet, UnitTypeId.Millimeters);
+            var slopeParam = roof.get_Parameter(BuiltInParameter.ROOF_SLOPE)?.AsDouble() ?? 0.0;
+            results.Add(new ReopenedRoofInfo(
+                roof.Id.Value,
+                levelName,
+                elevMm,
+                offsetMm,
+                thicknessMm,
+                Math.Round(slopeParam * 100.0, 2)));
+        }
+
+        return results.ToArray();
+    }
+
+    private static ReopenedShaftOpeningInfo[] InspectShaftOpenings(Document doc)
+    {
+        var openings = new FilteredElementCollector(doc)
+            .OfCategory(BuiltInCategory.OST_ShaftOpening)
+            .WhereElementIsNotElementType()
+            .OrderBy(e => e.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedShaftOpeningInfo>(openings.Length);
+        foreach (var opening in openings)
+        {
+            var baseLevelId = opening.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT)?.AsElementId() ?? ElementId.InvalidElementId;
+            var topLevelId = opening.get_Parameter(BuiltInParameter.WALL_HEIGHT_TYPE)?.AsElementId() ?? ElementId.InvalidElementId;
+            var baseLevel = doc.GetElement(baseLevelId) as Level;
+            var topLevel = doc.GetElement(topLevelId) as Level;
+            var baseOffsetMm = UnitUtils.ConvertFromInternalUnits(
+                opening.get_Parameter(BuiltInParameter.WALL_BASE_OFFSET)?.AsDouble() ?? 0.0,
+                UnitTypeId.Millimeters);
+            var topOffsetMm = UnitUtils.ConvertFromInternalUnits(
+                opening.get_Parameter(BuiltInParameter.WALL_TOP_OFFSET)?.AsDouble() ?? 0.0,
+                UnitTypeId.Millimeters);
+            results.Add(new ReopenedShaftOpeningInfo(
+                opening.Id.Value,
+                baseLevel?.Name ?? string.Empty,
+                topLevel?.Name,
+                baseOffsetMm,
+                topOffsetMm));
         }
 
         return results.ToArray();

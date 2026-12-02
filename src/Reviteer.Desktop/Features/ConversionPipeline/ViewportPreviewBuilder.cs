@@ -36,7 +36,13 @@ public static class ViewportPreviewBuilder
                 SourceLayer = w.SourceLayer
             }).ToArray(),
             Openings = model.Openings.Select(o => new ViewportOpeningElement(o.Id, o.WallId, o.Position, o.WidthMm, o.HeightMm, o.SillHeightMm)).ToArray(),
-            FloorSlabs = model.FloorSlabs.Select(s => new ViewportFloorSlab(s.Id, s.Boundary)).ToArray(),
+            FloorSlabs = model.FloorSlabs.Select(s => new ViewportFloorSlab(s.Id, s.Boundary)
+            {
+                LevelId = s.LevelId,
+                ThicknessMm = s.ThicknessMm,
+                HeightOffsetMm = s.HeightOffsetMm,
+                InnerBoundaries = s.InnerBoundaries
+            }).ToArray(),
             Rooms = model.Rooms.Select(r => new ViewportRoomElement(r.Id, r.Boundary)
             {
                 Name = string.IsNullOrWhiteSpace(r.Name) ? null : r.Name,
@@ -45,6 +51,15 @@ public static class ViewportPreviewBuilder
             Columns = model.Columns.Select(c => new ViewportColumnElement(c.Id, c.LevelId, c.Position, c.WidthMm, c.DepthMm, c.HeightMm, c.RotationDeg)
             {
                 SourceLayer = c.SourceLayer
+            }).ToArray(),
+            Roofs = model.Roofs.Select(r => new ViewportRoofElement(r.Id, r.LevelId, r.Boundary, r.ThicknessMm, r.SlopePercent, r.HeightOffsetMm)
+            {
+                InnerBoundaries = r.InnerBoundaries,
+                HasConfirmedSlope = r.HasConfirmedSlope
+            }).ToArray(),
+            ShaftOpenings = model.ShaftOpenings.Select(s => new ViewportShaftOpeningElement(s.Id, s.LevelId, s.Boundary, s.HeightMm)
+            {
+                TopLevelId = s.TopLevelId
             }).ToArray()
         };
 

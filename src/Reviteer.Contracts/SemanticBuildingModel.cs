@@ -54,6 +54,7 @@ public sealed record OpeningElement(string Id, string WallId, OpeningKind Kind, 
 public sealed record FloorSlab(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double HeightOffsetMm = 0, bool IsWetArea = false)
 {
     public string? FamilyName { get; init; }
+    public IReadOnlyList<IReadOnlyList<Point2>> InnerBoundaries { get; init; } = [];
 }
 public sealed record RoomElement(string Id, string LevelId, string Name, IReadOnlyList<Point2> Boundary)
 {
@@ -87,8 +88,19 @@ public sealed record BeamElement(string Id, string LevelId, Point3 Start, Point3
 public sealed record StairElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double WidthMm, double RiserHeightMm, double TreadDepthMm, int RiserCount);
 public sealed record RampElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double RiseMm, double ThicknessMm);
 public sealed record CeilingElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double HeightMm, double ThicknessMm);
-public sealed record RoofElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double SlopePercent);
-public sealed record ShaftOpeningElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double HeightMm);
+public sealed record RoofElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double SlopePercent)
+{
+    public double HeightOffsetMm { get; init; }
+    public string? FamilyName { get; init; }
+    public IReadOnlyList<IReadOnlyList<Point2>> InnerBoundaries { get; init; } = [];
+    public bool HasConfirmedSlope { get; init; }
+}
+public sealed record ShaftOpeningElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double HeightMm)
+{
+    public string? TopLevelId { get; init; }
+    public double BaseOffsetMm { get; init; }
+    public double TopOffsetMm { get; init; }
+}
 
 public sealed record SemanticBuildingModel
 {

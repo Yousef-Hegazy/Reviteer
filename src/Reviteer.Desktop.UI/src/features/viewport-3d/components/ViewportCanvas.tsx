@@ -178,6 +178,8 @@ export function ViewportCanvas() {
           rooms: preview.semanticModel.rooms,
           columns: preview.semanticModel.columns,
           slabs: preview.semanticModel.floorSlabs,
+          roofs: preview.semanticModel.roofs,
+          shaftOpenings: preview.semanticModel.shaftOpenings,
         });
       }
     } catch (error) {

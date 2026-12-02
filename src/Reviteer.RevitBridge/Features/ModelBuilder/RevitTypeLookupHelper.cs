@@ -21,6 +21,8 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
 
     private Dictionary<long, FloorType>? _floorTypesById;
     private List<FloorTypeSnapshot>? _floorTypeSnapshots;
+    private Dictionary<long, RoofType>? _roofTypesById;
+    private List<FloorTypeSnapshot>? _roofTypeSnapshots;
 
     private readonly Dictionary<RevitElementCategoryKind, Dictionary<long, FamilySymbol>> _symbolsByCategory = [];
     private readonly Dictionary<RevitElementCategoryKind, List<FamilySymbolSnapshot>> _symbolSnapshotsByCategory = [];
@@ -34,6 +36,8 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         _usedWallTypeNames = null;
         _floorTypesById = null;
         _floorTypeSnapshots = null;
+        _roofTypesById = null;
+        _roofTypeSnapshots = null;
         _textNoteTypes = null;
         _symbolsByCategory.Clear();
         _symbolSnapshotsByCategory.Clear();
@@ -54,6 +58,12 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
             EnsureFloorTypeCache();
             if (_floorTypeSnapshots!.Count == 0)
                 preflightWarnings.Add($"[Preflight] Missing required family category 'Floors': 0 floor types loaded in template; {model.FloorSlabs.Count} planned floor(s) will be skipped.");
+        }
+        if (model.Roofs.Count > 0)
+        {
+            EnsureRoofTypeCache();
+            if (_roofTypeSnapshots!.Count == 0)
+                preflightWarnings.Add($"[Preflight] Missing required family category 'Roofs': 0 roof types loaded in template; {model.Roofs.Count} planned roof(s) will be skipped.");
         }
         if (model.Columns.Count > 0)
         {
@@ -231,6 +241,29 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         return _floorTypesById![resolution.MatchedType.ElementId];
     }
 
+    public RoofType? ResolveRoofType(RoofElement roof)
+    {
+        EnsureRoofTypeCache();
+
+        var resolution = ElementTypeResolver.ResolveRoofType(
+            roof.FamilyName,
+            roof.ThicknessMm,
+            _roofTypeSnapshots!,
+            roof.Id);
+
+        if (resolution.Warning is not null)
+        {
+            _warnings.Add(resolution.Warning);
+        }
+
+        if (resolution.Kind == TypeResolutionKind.SkippedNoCategory || resolution.MatchedType is null)
+        {
+            return null;
+        }
+
+        return _roofTypesById![resolution.MatchedType.ElementId];
+    }
+
     public FamilySymbol? ResolvePreActivatedSymbol(
         RevitElementCategoryKind categoryKind,
         string? requestedFamilyName,
@@ -322,6 +355,41 @@ internal sealed class RevitTypeLookupHelper(Document doc, List<string> warnings)
         _floorTypeSnapshots = floorTypes
             .Select(t => new FloorTypeSnapshot(t.Id.Value, t.FamilyName, t.Name, GetFloorThicknessFeet(t), t.IsFoundationSlab))
             .ToList();
+    }
+
+    private void EnsureRoofTypeCache()
+    {
+        if (_roofTypesById is not null)
+        {
+            return;
+        }
+
+        var roofTypes = new FilteredElementCollector(_doc)
+            .OfClass(typeof(RoofType))
+            .Cast<RoofType>()
+            .OrderBy(t => t.FamilyName, StringComparer.Ordinal)
+            .ThenBy(t => t.Name, StringComparer.Ordinal)
+            .ToArray();
+
+        _roofTypesById = roofTypes.ToDictionary(t => t.Id.Value);
+        _roofTypeSnapshots = roofTypes
+            .Select(t => new FloorTypeSnapshot(t.Id.Value, t.FamilyName, t.Name, GetCompoundThicknessFeet(t)))
+            .ToList();
+    }
+
+    private static double? GetCompoundThicknessFeet(HostObjAttributes hostType)
+    {
+        try
+        {
+            var structure = hostType.GetCompoundStructure();
+            if (structure is null) return null;
+            var width = structure.GetWidth();
+            return width > 0 ? width : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void EnsureSymbolCache(RevitElementCategoryKind categoryKind)

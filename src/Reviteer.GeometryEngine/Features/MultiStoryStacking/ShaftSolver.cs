@@ -29,13 +29,25 @@ internal static class ShaftSolver
             var floorSlabs = new List<FloorSlab>(floor.Slabs);
             var floorCandidates = new List<FloorShaftCandidate>();
 
+            if (options.DetectShaftsFromSlabHoles)
+            {
+                foreach (var slab in floor.Slabs)
+                {
+                    foreach (var hole in slab.InnerBoundaries)
+                        AddCandidateIfValid(floorCandidates, i, levelId, hole, null, options.MinShaftAreaMm2);
+                }
+            }
+
             // Polygonize raw slab edges; exterior loops become FloorSlabs and interior holes become shaft voids.
             if (floor.SlabEdges.Count > 0)
             {
                 var polygonized = PolygonGeometryHelper.PolygonizeWithHoles(floor.SlabEdges, token);
                 foreach (var poly in polygonized)
                 {
-                    floorSlabs.Add(new FloorSlab(string.Empty, levelId, poly.Exterior, options.Defaults.SlabThicknessMm));
+                    floorSlabs.Add(new FloorSlab(string.Empty, levelId, poly.Exterior, options.Defaults.SlabThicknessMm)
+                    {
+                        InnerBoundaries = poly.Holes
+                    });
                     if (options.DetectShaftsFromSlabHoles)
                     {
                         foreach (var hole in poly.Holes)
@@ -186,7 +198,12 @@ internal static class ShaftSolver
                     string.Empty,
                     root.LevelId,
                     root.Boundary,
-                    Round(Math.Max(1.0, finalEndElev - baseElev))));
+                    Round(Math.Max(1.0, finalEndElev - baseElev)))
+                {
+                    TopLevelId = endFloor > startFloor ? resolvedFloors[endFloor].Level.Id : null,
+                    BaseOffsetMm = 0,
+                    TopOffsetMm = endFloor > startFloor ? Round(topFloorHeight) : 0
+                });
             }
         }
 

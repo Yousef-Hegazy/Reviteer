@@ -142,7 +142,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
                 var (model, warnings, preflight, _) = await stages.BuildModelWithCoordinationAsync(graphs, profile, settings, coordination, request.CoordinationOverrides, cancellationToken).ConfigureAwait(false);
                 model = ApplyCoordinationToModel(model, coordination);
-                if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0)
+                if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0 && model.Roofs.Count == 0)
                     throw new InvalidOperationException("NO_MAPPED_ELEMENTS");
                 await channel.Writer.WriteAsync(new("Enrichment", 50), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();

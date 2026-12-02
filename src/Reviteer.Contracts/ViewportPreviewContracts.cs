@@ -78,7 +78,34 @@ public sealed record ViewportOpeningElement(
     double HeightMm,
     double SillHeightMm = 0);
 
-public sealed record ViewportFloorSlab(string Id, IReadOnlyList<Point2> Boundary);
+public sealed record ViewportFloorSlab(string Id, IReadOnlyList<Point2> Boundary)
+{
+    public string? LevelId { get; init; }
+    public double ThicknessMm { get; init; } = 200;
+    public double HeightOffsetMm { get; init; }
+    public IReadOnlyList<IReadOnlyList<Point2>> InnerBoundaries { get; init; } = [];
+}
+
+public sealed record ViewportRoofElement(
+    string Id,
+    string LevelId,
+    IReadOnlyList<Point2> Boundary,
+    double ThicknessMm,
+    double SlopePercent,
+    double HeightOffsetMm = 0)
+{
+    public IReadOnlyList<IReadOnlyList<Point2>> InnerBoundaries { get; init; } = [];
+    public bool HasConfirmedSlope { get; init; }
+}
+
+public sealed record ViewportShaftOpeningElement(
+    string Id,
+    string LevelId,
+    IReadOnlyList<Point2> Boundary,
+    double HeightMm)
+{
+    public string? TopLevelId { get; init; }
+}
 
 public sealed record ViewportRoomElement(string Id, IReadOnlyList<Point2> Boundary)
 {
@@ -106,6 +133,8 @@ public sealed record ViewportSemanticModel
     public IReadOnlyList<ViewportFloorSlab> FloorSlabs { get; init; } = [];
     public IReadOnlyList<ViewportRoomElement> Rooms { get; init; } = [];
     public IReadOnlyList<ViewportColumnElement> Columns { get; init; } = [];
+    public IReadOnlyList<ViewportRoofElement> Roofs { get; init; } = [];
+    public IReadOnlyList<ViewportShaftOpeningElement> ShaftOpenings { get; init; } = [];
 }
 
 public sealed record ViewportPreviewResponse(

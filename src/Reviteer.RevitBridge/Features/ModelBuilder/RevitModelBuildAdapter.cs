@@ -236,6 +236,8 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         GridLine grid => CreateGridItem(grid),
         WallElement wall => CreateWallItem(wall, ids),
         FloorSlab floor => CreateFloorItem(floor, ids),
+        RoofElement roof => CreateRoofItem(roof, ids),
+        ShaftOpeningElement shaft => CreateShaftItem(shaft, ids),
         ColumnElement column => CreateColumnItem(column, ids),
         OpeningElement opening => CreateOpeningItem(opening, ids),
         RoomElement room => CreateRoomItem(room, ids),
@@ -279,6 +281,20 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         }
 
         return loop;
+    }
+
+    private static CurveArray BuildCurveArray(IEnumerable<IReadOnlyList<SanitizedPoint3Feet>> loops)
+    {
+        var array = new CurveArray();
+        foreach (var vertices in loops)
+        {
+            for (var i = 0; i < vertices.Count; i++)
+            {
+                array.Append(Line.CreateBound(ToXyz(vertices[i]), ToXyz(vertices[(i + 1) % vertices.Count])));
+            }
+        }
+
+        return array;
     }
 
     private static SanitizedPoint3Feet InteriorPointFeet(IReadOnlyList<SanitizedPoint3Feet> polygon)

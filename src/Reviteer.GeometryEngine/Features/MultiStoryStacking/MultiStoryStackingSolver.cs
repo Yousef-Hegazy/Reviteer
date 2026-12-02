@@ -77,7 +77,12 @@ public sealed class MultiStoryStackingSolver
             .ThenBy(s => s.Boundary[0].X)
             .ThenBy(s => s.Boundary[0].Y)
             .ThenBy(s => s.Boundary.Count)
-            .Select((s, i) => s with { Id = $"slab-{i + 1:D6}", Boundary = Freeze(s.Boundary) })
+            .Select((s, i) => s with
+            {
+                Id = $"slab-{i + 1:D6}",
+                Boundary = Freeze(s.Boundary),
+                InnerBoundaries = Freeze(s.InnerBoundaries.Select(Freeze).ToArray())
+            })
             .ToArray();
 
         var rooms = alignedFloors
@@ -134,7 +139,12 @@ public sealed class MultiStoryStackingSolver
             .ThenBy(r => r.LevelId, StringComparer.Ordinal)
             .ThenBy(r => r.Boundary[0].X)
             .ThenBy(r => r.Boundary[0].Y)
-            .Select((r, i) => r with { Id = $"roof-{i + 1:D6}", Boundary = Freeze(r.Boundary) })
+            .Select((r, i) => r with
+            {
+                Id = $"roof-{i + 1:D6}",
+                Boundary = Freeze(r.Boundary),
+                InnerBoundaries = Freeze(r.InnerBoundaries.Select(Freeze).ToArray())
+            })
             .ToArray();
 
         var shafts = allShafts

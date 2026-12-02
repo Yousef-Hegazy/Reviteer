@@ -241,4 +241,24 @@ public sealed class ElementTypeResolverTests
         Assert.Equal(31L, resolvedColumn.MatchedSymbol?.ElementId);
         Assert.Null(resolvedColumn.Warning);
     }
+
+    [Fact]
+    public void ResolveRoofTypeMatchesThicknessAndHandlesEmptyCatalog()
+    {
+        var roofTypes = new[]
+        {
+            new FloorTypeSnapshot(100, "Basic Roof", "Generic - 250mm", Ft(250)),
+            new FloorTypeSnapshot(101, "Basic Roof", "Generic - 400mm", Ft(400))
+        };
+
+        var matched = ElementTypeResolver.ResolveRoofType(null, 250, roofTypes, "roof-1");
+        Assert.Equal(TypeResolutionKind.ThicknessOrDimensionMatch, matched.Kind);
+        Assert.Equal(100L, matched.MatchedType?.ElementId);
+        Assert.Null(matched.Warning);
+
+        var empty = ElementTypeResolver.ResolveRoofType(null, 250, [], "roof-2");
+        Assert.Equal(TypeResolutionKind.SkippedNoCategory, empty.Kind);
+        Assert.Null(empty.MatchedType);
+        Assert.Contains("[Roofs]", empty.Warning);
+    }
 }

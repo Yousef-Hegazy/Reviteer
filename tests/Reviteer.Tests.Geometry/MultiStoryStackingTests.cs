@@ -460,4 +460,46 @@ public sealed class MultiStoryStackingTests
         Assert.True(report.ResidualErrorMm > 100);
         Assert.NotEmpty(result.Warnings);
     }
+
+    [Fact]
+    public async Task PreservesSlabInnerBoundariesAndShaftTopLevelAcrossStoreys()
+    {
+        var solver = new MultiStoryStackingSolver();
+        var outer = RectangleRing(0, 0, 12000, 10000);
+        var hole = RectangleRing(4000, 4000, 2000, 2000);
+
+        var ground = new FloorStackInput
+        {
+            LevelId = "gf",
+            LevelName = "Ground",
+            ElevationMm = 0,
+            Role = FloorRole.Ground,
+            SlabEdges = [.. RingEdges(outer), .. RingEdges(hole)]
+        };
+
+        var first = new FloorStackInput
+        {
+            LevelId = "1f",
+            LevelName = "First",
+            ElevationMm = 3600,
+            Role = FloorRole.Typical,
+            SlabEdges = [.. RingEdges(outer), .. RingEdges(hole)]
+        };
+
+        var result = await solver.StackAsync(
+            [ground, first],
+            new MultiStoryStackingOptions { AutoGenerateRoofs = false, Parapets = new NajdiParapetOptions { Enabled = false } },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, result.Model.FloorSlabs.Count);
+        Assert.All(result.Model.FloorSlabs, s => Assert.Single(s.InnerBoundaries));
+        var shaft = Assert.Single(result.Model.ShaftOpenings);
+        Assert.Equal("gf", shaft.LevelId);
+        Assert.Equal("1f", shaft.TopLevelId);
+    }
+
+    private static BoundarySegment[] RingEdges(IReadOnlyList<Point2> ring) =>
+        Enumerable.Range(0, ring.Count)
+            .Select(i => new BoundarySegment(ring[i], ring[(i + 1) % ring.Count]))
+            .ToArray();
 }

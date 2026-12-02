@@ -146,4 +146,31 @@ public sealed class RevitGeometrySanitizerTests
         Assert.True(clamped.SillHeightFeet < 10.0);
         Assert.True(clamped.SillHeightFeet >= 0.0);
     }
+
+    [Fact]
+    public void SanitizeFloorLoopsNormalizesOuterCcwAndInnerCwWinding()
+    {
+        // Clockwise outer + counter-clockwise inner hole
+        var cwOuter = new Point2[] { new(0, 0), new(0, 8000), new(10000, 8000), new(10000, 0) };
+        var ccwHole = new Point2[] { new(2000, 2000), new(4000, 2000), new(4000, 4000), new(2000, 4000) };
+
+        var result = _sanitizer.SanitizeFloorLoops(cwOuter, [ccwHole], "floor-winding");
+        Assert.True(result.IsValid);
+        Assert.Single(result.InnerOpenings);
+
+        static double SignedArea(IReadOnlyList<SanitizedPoint3Feet> pts)
+        {
+            var sum = 0.0;
+            for (var i = 0; i < pts.Count; i++)
+            {
+                var a = pts[i];
+                var b = pts[(i + 1) % pts.Count];
+                sum += (a.X * b.Y) - (b.X * a.Y);
+            }
+            return 0.5 * sum;
+        }
+
+        Assert.True(SignedArea(result.OuterLoop.Vertices) > 0);
+        Assert.True(SignedArea(result.InnerOpenings[0].Vertices) < 0);
+    }
 }

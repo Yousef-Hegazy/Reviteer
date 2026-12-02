@@ -292,7 +292,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                     "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" when !Segments(entity).Any() => $"Unsupported or degenerate {cat} geometry ({entity.Type}).",
                     "Doors" or "Windows" when !consumedOpeningIds.Contains(entity.Id) => $"Entity ({entity.Type}) on {cat} layer did not form a recognized block or linework opening.",
                     "Columns" when !entity.Type.Equals("INSERT", StringComparison.OrdinalIgnoreCase) && !entity.Type.Equals("CIRCLE", StringComparison.OrdinalIgnoreCase) && !((entity.Type.Equals("LWPOLYLINE", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE2D", StringComparison.OrdinalIgnoreCase) || entity.Type.Equals("POLYLINE", StringComparison.OrdinalIgnoreCase)) && entity.IsClosed == true && entity.Points.Count >= 3) => $"Unsupported or unclosed column geometry ({entity.Type}).",
-                    "Slabs" or "Rooms" when !Segments(entity).Any() => $"Unsupported or degenerate {cat} boundary ({entity.Type}).",
+                    "Rooms" when !Segments(entity).Any() => $"Unsupported or degenerate {cat} boundary ({entity.Type}).",
                     _ => null
                 };
                 if (dropReason is not null)
@@ -302,13 +302,28 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 }
             }
 
+            var slabShaftRoof = SlabShaftRoofExtractor.Extract(
+                sliceEntities,
+                Category,
+                Remap,
+                level.Id,
+                level.Name,
+                slice.FloorRole,
+                profile.Defaults,
+                token);
+            droppedEntityWarnings.AddRange(slabShaftRoof.Warnings);
+            foreach (var devId in slabShaftRoof.DeviationEntityIds)
+            {
+                deviationEntityIds.Add(devId);
+            }
+
             var columnGraph = new RawCadGraph { Entities = sliceEntities.Where(e => Category(e) == "Columns").ToArray(), Blocks = combinedBlocks };
             var floorModel = await modelBuilder.BuildAsync(new SingleFloorInput
             {
                 Level = level,
                 CadGraph = columnGraph,
                 ColumnLayers = sliceEntities.Where(e => Category(e) == "Columns").Select(e => e.Layer).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                SlabEdges = sliceEntities.Where(e => Category(e) == "Slabs").SelectMany(Segments).ToArray(),
+                SlabEdges = slabShaftRoof.SlabEdges,
                 RoomEdges = sliceEntities.Where(e => Category(e) == "Rooms").SelectMany(Segments).ToArray(),
                 Walls = wallElements,
                 Openings = openingElements,
@@ -338,7 +353,12 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var slabs = floorModel.FloorSlabs.Select(slab =>
             {
                 var remap = slab.Boundary.Count == 0 ? null : NearestOverride(slab.Boundary[0], "Slabs", 1);
-                return slab with { FamilyName = remap?.Family };
+                return slab with
+                {
+                    FamilyName = remap?.Family,
+                    ThicknessMm = remap is { HeightMm: > 0 } ? remap.HeightMm : slab.ThicknessMm,
+                    HeightOffsetMm = remap is not null && double.IsFinite(remap.SillMm) ? remap.SillMm : slab.HeightOffsetMm
+                };
             }).ToArray();
 
             floorInputs.Add(new FloorStackInput
@@ -354,6 +374,8 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 FloorSlabs = slabs,
                 Rooms = floorModel.Rooms,
                 Columns = columns,
+                ShaftFootprints = slabShaftRoof.ShaftFootprints,
+                Roofs = slabShaftRoof.ExplicitRoofs,
                 CadGraph = slice.Graph
             });
         }
@@ -456,14 +478,14 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var remap = Remap(entity);
             if (remap is not null) mapping = mapping with { Category = Category(entity), Family = remap.Family, IsUnmapped = false, UsesFallbackFamily = false };
             var activeCategory = Category(entity);
-            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Rooms" or "TextNotes" or "Ignore";
+            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Roofs" or "Shafts" or "Rooms" or "TextNotes" or "Ignore";
             var suggestedCategory = mapping.IsUnmapped
                 ? LayerSuggestions.Classify(mapping.Layer)
                 : activeCategory switch
                 {
                     "WallsInterior" or "WallsExterior" or "WallsBoundary" or "CurtainWalls" => "Walls",
                     "Slabs" => "Floors",
-                    "Doors" or "Windows" or "Columns" or "Rooms" or "TextNotes" or "Ignore" => activeCategory,
+                    "Doors" or "Windows" or "Columns" or "Roofs" or "Shafts" or "Rooms" or "TextNotes" or "Ignore" => activeCategory,
                     _ => "Review"
                 };
             return new PreflightElement(

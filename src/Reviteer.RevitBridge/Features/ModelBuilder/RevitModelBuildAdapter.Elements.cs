@@ -158,7 +158,7 @@ internal sealed partial class LiveModelBuildDocument
             return null;
         }
 
-        var loops = _sanitizer.SanitizeFloorLoops(x.Boundary, innerOpeningsMm: null, $"floor {x.Id}");
+        var loops = _sanitizer.SanitizeFloorLoops(x.Boundary, x.InnerBoundaries, $"floor {x.Id}");
         foreach (var w in loops.Warnings)
         {
             _warnings.Add($"[Floors] {w}");
@@ -175,8 +175,16 @@ internal sealed partial class LiveModelBuildDocument
             return null;
         }
 
-        var curveLoop = BuildCurveLoop(loops.OuterLoop.Vertices);
-        var floor = Floor.Create(_doc, [curveLoop], floorType.Id, baseLevel.Id);
+        var curveLoops = new List<CurveLoop>(1 + loops.InnerOpenings.Count)
+        {
+            BuildCurveLoop(loops.OuterLoop.Vertices)
+        };
+        foreach (var inner in loops.InnerOpenings)
+        {
+            curveLoops.Add(BuildCurveLoop(inner.Vertices));
+        }
+
+        var floor = Floor.Create(_doc, curveLoops, floorType.Id, baseLevel.Id);
         if (double.IsFinite(x.HeightOffsetMm))
         {
             RevitParameterHelper.TrySetDouble(
@@ -189,6 +197,117 @@ internal sealed partial class LiveModelBuildDocument
         }
 
         return (x.Id, floor);
+    }
+
+    private (string Key, Element Element)? CreateRoofItem(RoofElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Roofs, x.Id, out var baseLevel))
+        {
+            return null;
+        }
+
+        var loops = _sanitizer.SanitizeFloorLoops(x.Boundary, x.InnerBoundaries, $"roof {x.Id}");
+        foreach (var w in loops.Warnings)
+        {
+            _warnings.Add($"[Roofs] {w}");
+        }
+
+        if (!loops.IsValid)
+        {
+            return null;
+        }
+
+        var roofType = _typeLookup.ResolveRoofType(x);
+        if (roofType is null)
+        {
+            return null;
+        }
+
+        var curveArray = BuildCurveArray(loops.InnerOpenings.Select(i => i.Vertices).Prepend(loops.OuterLoop.Vertices));
+        var footprintMapping = new ModelCurveArray();
+        var roof = _doc.Create.NewFootPrintRoof(curveArray, baseLevel, roofType, out footprintMapping);
+
+        if (double.IsFinite(x.HeightOffsetMm))
+        {
+            RevitParameterHelper.TrySetDouble(
+                roof,
+                BuiltInParameter.ROOF_LEVEL_OFFSET_PARAM,
+                RevitGeometrySanitizer.MillimetresToFeet(x.HeightOffsetMm),
+                $"Roof {x.Id}",
+                _warnings,
+                "Base Offset From Level");
+        }
+
+        if (footprintMapping is not null)
+        {
+            var applySlope = x.HasConfirmedSlope && double.IsFinite(x.SlopePercent) && x.SlopePercent > 0;
+            var slopeRatio = applySlope ? x.SlopePercent / 100.0 : 0.0;
+            foreach (ModelCurve mc in footprintMapping)
+            {
+                roof.set_DefinesSlope(mc, applySlope);
+                if (applySlope)
+                {
+                    roof.set_SlopeAngle(mc, slopeRatio);
+                }
+            }
+        }
+
+        return (x.Id, roof);
+    }
+
+    private (string Key, Element Element)? CreateShaftItem(ShaftOpeningElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Shafts, x.Id, out var baseLevel))
+        {
+            return null;
+        }
+
+        var loop = _sanitizer.SanitizePolygonLoop(x.Boundary, targetElevationFeet: 0.0, $"shaft {x.Id}");
+        if (!loop.IsValid)
+        {
+            if (loop.Warning is not null)
+            {
+                _warnings.Add($"[Shafts] {loop.Warning}");
+            }
+
+            return null;
+        }
+
+        Level? explicitTop = null;
+        var hasExplicitTop = x.TopLevelId is not null
+            && TryGetLevelElement(ids, x.TopLevelId, out explicitTop)
+            && explicitTop.Elevation > baseLevel.Elevation + _sanitizer.MinCurveLengthFeet;
+        var topLevel = hasExplicitTop ? explicitTop! : baseLevel;
+
+        var curveArray = BuildCurveArray([loop.Vertices]);
+        var opening = _doc.Create.NewOpening(baseLevel, topLevel, curveArray);
+
+        if (double.IsFinite(x.BaseOffsetMm))
+        {
+            RevitParameterHelper.TrySetDouble(
+                opening,
+                BuiltInParameter.WALL_BASE_OFFSET,
+                RevitGeometrySanitizer.MillimetresToFeet(x.BaseOffsetMm),
+                $"Shaft {x.Id}",
+                _warnings,
+                "Base Offset");
+        }
+
+        var topOffsetMm = hasExplicitTop
+            ? x.TopOffsetMm
+            : (double.IsFinite(x.BaseOffsetMm) ? x.BaseOffsetMm : 0.0) + (double.IsFinite(x.HeightMm) && x.HeightMm > 0 ? x.HeightMm : 3000.0);
+        if (double.IsFinite(topOffsetMm))
+        {
+            RevitParameterHelper.TrySetDouble(
+                opening,
+                BuiltInParameter.WALL_TOP_OFFSET,
+                RevitGeometrySanitizer.MillimetresToFeet(topOffsetMm),
+                $"Shaft {x.Id}",
+                _warnings,
+                "Top Offset");
+        }
+
+        return (x.Id, opening);
     }
 
     private (string Key, Element Element)? CreateColumnItem(ColumnElement x, IDictionary<string, long> ids)

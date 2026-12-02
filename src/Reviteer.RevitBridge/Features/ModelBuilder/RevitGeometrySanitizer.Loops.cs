@@ -71,6 +71,11 @@ public sealed partial class RevitGeometrySanitizer
             return new(false, outer, [], warnings);
         }
 
+        if (ComputeSignedArea2D(outer.Vertices.ToList()) < 0)
+        {
+            outer = outer with { Vertices = outer.Vertices.Reverse().ToArray() };
+        }
+
         if (innerOpeningsMm is null || innerOpeningsMm.Count == 0)
         {
             return new(true, outer, [], warnings);
@@ -95,6 +100,11 @@ public sealed partial class RevitGeometrySanitizer
             {
                 warnings.Add($"Skipped {openingLabel}: Inner opening area exceeds outer boundary area.");
                 continue;
+            }
+
+            if (ComputeSignedArea2D(opening.Vertices.ToList()) > 0)
+            {
+                opening = opening with { Vertices = opening.Vertices.Reverse().ToArray() };
             }
 
             validOpenings.Add(opening);

@@ -184,18 +184,50 @@ public static class ElementTypeResolver
         double requestedThicknessMm,
         IReadOnlyList<FloorTypeSnapshot> availableFloorTypes,
         string? elementId = null,
-        double thicknessToleranceFeet = DefaultThicknessToleranceFeet)
-    {
-        ArgumentNullException.ThrowIfNull(availableFloorTypes);
+        double thicknessToleranceFeet = DefaultThicknessToleranceFeet) =>
+        ResolveSlabOrRoofType(
+            requestedFamilyName,
+            requestedThicknessMm,
+            availableFloorTypes,
+            elementId,
+            "Floors",
+            "floor",
+            thicknessToleranceFeet);
 
-        var idLabel = string.IsNullOrWhiteSpace(elementId) ? "floor" : elementId;
-        if (availableFloorTypes.Count == 0)
+    public static FloorTypeResolution ResolveRoofType(
+        string? requestedFamilyName,
+        double requestedThicknessMm,
+        IReadOnlyList<FloorTypeSnapshot> availableRoofTypes,
+        string? elementId = null,
+        double thicknessToleranceFeet = DefaultThicknessToleranceFeet) =>
+        ResolveSlabOrRoofType(
+            requestedFamilyName,
+            requestedThicknessMm,
+            availableRoofTypes,
+            elementId,
+            "Roofs",
+            "roof",
+            thicknessToleranceFeet);
+
+    private static FloorTypeResolution ResolveSlabOrRoofType(
+        string? requestedFamilyName,
+        double requestedThicknessMm,
+        IReadOnlyList<FloorTypeSnapshot> availableTypes,
+        string? elementId,
+        string passTag,
+        string noun,
+        double thicknessToleranceFeet)
+    {
+        ArgumentNullException.ThrowIfNull(availableTypes);
+
+        var idLabel = string.IsNullOrWhiteSpace(elementId) ? noun : elementId;
+        if (availableTypes.Count == 0)
         {
             return new(TypeResolutionKind.SkippedNoCategory, null,
-                $"[Floors] Skipped {idLabel}: No floor types loaded in active Revit template.");
+                $"[{passTag}] Skipped {idLabel}: No {noun} types loaded in active Revit template.");
         }
 
-        var ordered = availableFloorTypes
+        var ordered = availableTypes
             .OrderBy(t => t.IsFoundationSlab)
             .ThenBy(t => t.FamilyName, StringComparer.Ordinal)
             .ThenBy(t => t.Name, StringComparer.Ordinal)
@@ -225,19 +257,21 @@ public static class ElementTypeResolver
                 .ThenBy(t => t.Name, StringComparer.Ordinal)
                 .First();
 
+            var title = char.ToUpperInvariant(noun[0]) + noun[1..];
             var warning = !string.IsNullOrEmpty(trimmedRequest)
-                ? $"Floor type '{trimmedRequest}' not found; using '{closest.Name}'."
+                ? $"{title} type '{trimmedRequest}' not found; using '{closest.Name}'."
                 : Math.Abs(closest.ThicknessFeet!.Value - targetThicknessFeet) <= thicknessToleranceFeet
                     ? null
-                    : $"Floor {idLabel}: using fallback type '{closest.Name}'; thickness may differ.";
+                    : $"{title} {idLabel}: using fallback type '{closest.Name}'; thickness may differ.";
 
             return new(TypeResolutionKind.ThicknessOrDimensionMatch, closest, warning);
         }
 
         var firstAvailable = fallbackPool[0];
+        var titleFallback = char.ToUpperInvariant(noun[0]) + noun[1..];
         var fallbackWarning = !string.IsNullOrEmpty(trimmedRequest)
-            ? $"Floor type '{trimmedRequest}' not found; using '{firstAvailable.Name}'."
-            : $"Floor {idLabel}: using fallback type '{firstAvailable.Name}'; thickness may differ.";
+            ? $"{titleFallback} type '{trimmedRequest}' not found; using '{firstAvailable.Name}'."
+            : $"{titleFallback} {idLabel}: using fallback type '{firstAvailable.Name}'; thickness may differ.";
 
         return new(TypeResolutionKind.FallbackFirstAvailable, firstAvailable, fallbackWarning);
     }

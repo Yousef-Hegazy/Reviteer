@@ -4,10 +4,10 @@ namespace Reviteer.Enrichment.Features.DeterministicMapping;
 public static class LayerSuggestions
 {
     public static IReadOnlyList<string> SupportedRevitCategories { get; } =
-        ["Walls", "Doors", "Windows", "Columns", "Floors", "Rooms"];
+        ["Walls", "Doors", "Windows", "Columns", "Floors", "Roofs", "Shafts", "Rooms"];
 
     public static bool IsSupportedCategory(string? category) =>
-        category is "Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Rooms";
+        category is "Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Roofs" or "Shafts" or "Rooms";
 
     public static string Classify(string layer)
     {
@@ -19,6 +19,8 @@ public static class LayerSuggestions
         if (name.Contains("DOOR") && !name.Contains("3D")) return "Doors";
         if (Has(name, "WIND", "GLAZ", "SILL", "MULL")) return "Windows";
         if (Has(name, "COLM", "COL", "STRU")) return "Columns";
+        if (Has(name, "ROOF", "TERRACE", "سطح")) return "Roofs";
+        if (Has(name, "SHAFT", "VOID", "STAIRWELL", "منور")) return "Shafts";
         if (Has(name, "SLAB", "FLOOR", "DECK")) return "Floors";
         if (Has(name, "ROOM", "AREA")) return "Rooms";
         return "Review";

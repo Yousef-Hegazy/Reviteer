@@ -84,6 +84,31 @@ public sealed record ReopenedFloorPlanInfo(
     IReadOnlyList<ReopenedTextNoteInfo>? TextNotes = null,
     int VisibleDoorCount = 0,
     int VisibleWindowCount = 0);
+public sealed record ReopenedLevelInfo(
+    long ElementId,
+    string Name,
+    double ElevationMm);
+public sealed record ReopenedFloorInfo(
+    long ElementId,
+    string LevelName,
+    double ElevationMm,
+    double HeightOffsetMm,
+    double ThicknessMm,
+    int BoundaryLoopCount,
+    bool HasInnerLoops);
+public sealed record ReopenedRoofInfo(
+    long ElementId,
+    string LevelName,
+    double ElevationMm,
+    double HeightOffsetMm,
+    double ThicknessMm,
+    double SlopePercent);
+public sealed record ReopenedShaftOpeningInfo(
+    long ElementId,
+    string BaseLevelName,
+    string? TopLevelName,
+    double BaseOffsetMm,
+    double TopOffsetMm);
 public sealed record OpenRevitDocumentResponse(
     bool Opened,
     string? Message = null,
@@ -101,7 +126,14 @@ public sealed record OpenRevitDocumentResponse(
     IReadOnlyList<ReopenedFloorPlanInfo>? FloorPlans = null,
     int? TotalDoorCount = null,
     int? TotalWindowCount = null,
-    IReadOnlyList<ReopenedOpeningInfo>? Openings = null);
+    IReadOnlyList<ReopenedOpeningInfo>? Openings = null,
+    int? TotalFloorCount = null,
+    int? TotalRoofCount = null,
+    int? TotalShaftOpeningCount = null,
+    IReadOnlyList<ReopenedLevelInfo>? Levels = null,
+    IReadOnlyList<ReopenedFloorInfo>? Floors = null,
+    IReadOnlyList<ReopenedRoofInfo>? Roofs = null,
+    IReadOnlyList<ReopenedShaftOpeningInfo>? ShaftOpenings = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
@@ -137,6 +169,12 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(ViewportWallElement))]
 [JsonSerializable(typeof(ViewportOpeningElement))]
 [JsonSerializable(typeof(ViewportFloorSlab))]
+[JsonSerializable(typeof(ViewportRoofElement))]
+[JsonSerializable(typeof(ViewportShaftOpeningElement))]
+[JsonSerializable(typeof(ReopenedLevelInfo))]
+[JsonSerializable(typeof(ReopenedFloorInfo))]
+[JsonSerializable(typeof(ReopenedRoofInfo))]
+[JsonSerializable(typeof(ReopenedShaftOpeningInfo))]
 [JsonSerializable(typeof(ViewportRoomElement))]
 [JsonSerializable(typeof(ViewportTextLabel))]
 [JsonSerializable(typeof(TextNoteElement))]

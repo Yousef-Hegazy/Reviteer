@@ -42,7 +42,7 @@ export const previewFixture: FixtureViewportPreview = {
       {id: 'door-1', wallId: 'w1', kind: 'Door', position: {x: 7000, y: 0}, widthMm: 1200, heightMm: 2400, sillHeightMm: 0, heightSource: 'ProfileDefault', usage: 'MainEntrance'},
       {id: 'window-1', wallId: 'w3', kind: 'Window', position: {x: 10000, y: 10000}, widthMm: 1800, heightMm: 1400, sillHeightMm: 900, heightSource: 'ProfileDefault', usage: 'Standard'},
     ],
-    floorSlabs: [{id: 'slab-1', levelId, boundary: perimeter, thicknessMm: 200, heightOffsetMm: -200, isWetArea: false}],
+    floorSlabs: [{id: 'slab-1', levelId, boundary: perimeter, thicknessMm: 200, heightOffsetMm: -200, isWetArea: false, innerBoundaries: []}],
     rooms: [{id: 'room-1', levelId, name: 'Majlis', boundary: points([[0, 0], [5000, 0], [5000, 7000], [0, 7000]])}, {id: 'room-2', levelId, name: 'Family living', boundary: points([[5000, 0], [14000, 0], [14000, 7000], [5000, 7000]])}],
     columns: [{id: 'column-1', levelId, position: {x: 5000, y: 7000}, shape: 'Rectangular', widthMm: 400, depthMm: 400, heightMm: 3200, rotationDeg: 0, heightSource: 'ProfileDefault', sourceLayer: 'S-COLUMN'}],
     beams: [], stairs: [], ramps: [], ceilings: [], roofs: [], shaftOpenings: [], textNotes: [],

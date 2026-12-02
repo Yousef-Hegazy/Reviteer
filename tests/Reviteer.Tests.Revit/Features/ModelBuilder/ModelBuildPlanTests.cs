@@ -13,6 +13,9 @@ public sealed class ModelBuildPlanTests
         {
             Levels = [new("b", "B", 100), new("a", "A", 0)],
             Walls = [new("w", "a", new(0, 0), new(1000, 0), 100, 3000)],
+            FloorSlabs = [new("s", "a", [new(0, 0), new(2000, 0), new(2000, 2000), new(0, 2000)], 200)],
+            Roofs = [new("rf", "b", [new(0, 0), new(2000, 0), new(2000, 2000), new(0, 2000)], 250, 2.0) { HasConfirmedSlope = true }],
+            ShaftOpenings = [new("sh", "a", [new(500, 500), new(1000, 500), new(1000, 1000), new(500, 1000)], 3600) { TopLevelId = "b" }],
             Rooms = [new("r", "a", "Majlis", [new(0, 0), new(1000, 0), new(1000, 1000)]) { Number = "101" }],
             TextNotes =
             [
@@ -23,6 +26,8 @@ public sealed class ModelBuildPlanTests
         var plan = ModelBuildPlan.Create(model);
         Assert.Equal(Enum.GetValues<ModelBuildPass>(), plan.Select(x => x.Pass));
         Assert.Equal(["a", "b"], plan[0].Elements.Cast<BuildingLevel>().Select(x => x.Id));
+        Assert.Equal(["rf"], plan.Single(p => p.Pass == ModelBuildPass.Roofs).Elements.Cast<RoofElement>().Select(x => x.Id));
+        Assert.Equal(["sh"], plan.Single(p => p.Pass == ModelBuildPass.Shafts).Elements.Cast<ShaftOpeningElement>().Select(x => x.Id));
         Assert.Equal(["tn-1", "tn-2"], plan[^1].Elements.Cast<TextNoteElement>().Select(x => x.Id));
     }
 

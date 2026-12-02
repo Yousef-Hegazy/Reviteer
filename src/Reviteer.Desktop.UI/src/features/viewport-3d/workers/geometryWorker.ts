@@ -24,6 +24,8 @@ function toGeometryRequest(input: GeometryWorkerInput): GeometryRequest {
       rooms: parsed.semanticModel.rooms,
       columns: parsed.semanticModel.columns,
       slabs: parsed.semanticModel.floorSlabs,
+      roofs: parsed.semanticModel.roofs,
+      shaftOpenings: parsed.semanticModel.shaftOpenings,
     };
   }
   return input as GeometryRequest;

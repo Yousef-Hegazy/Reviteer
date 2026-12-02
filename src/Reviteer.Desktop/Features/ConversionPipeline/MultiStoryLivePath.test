@@ -469,6 +469,86 @@ public sealed class MultiStoryLivePathTests
             });
     }
 
+    [Fact]
+    public async Task ConversionStagesAndPreviewWireSlabsWithInnerLoopsShaftsRoofsAndFlagUnconfirmedOrOpenGeometry()
+    {
+        using var fixture = new MultiStoryFixture();
+        var profileJson = """
+        {
+          "name": "SlabShaftRoof",
+          "layerMappings": {
+            "wallsExterior": ["A-WALL"],
+            "slabs": ["A-SLAB"],
+            "shafts": ["A-SHFT"],
+            "roofs": ["A-ROOF"]
+          }
+        }
+        """;
+        await File.WriteAllTextAsync(fixture.ProfilePath, profileJson, TestContext.Current.CancellationToken);
+
+        var graph = new RawCadGraph
+        {
+            Layers = [new("A-WALL", 7), new("A-SLAB", 3), new("A-SHFT", 1), new("A-ROOF", 5), new("TEXT", 2)],
+            Entities =
+            [
+                // Outer slab 0..10000 x 0..8000 with inner hole 2000..4000 x 2000..4000
+                new("slab-outer", "A-SLAB", "LWPOLYLINE", [new(0, 0, 0), new(10000, 0, 0), new(10000, 8000, 0), new(0, 8000, 0)]) { IsClosed = true },
+                new("slab-hole", "A-SLAB", "LWPOLYLINE", [new(2000, 2000, 0), new(4000, 2000, 0), new(4000, 4000, 0), new(2000, 4000, 0)]) { IsClosed = true },
+                // Explicit closed shaft
+                new("shaft-closed", "A-SHFT", "LWPOLYLINE", [new(6000, 2000, 0), new(8000, 2000, 0), new(8000, 4000, 0), new(6000, 4000, 0)]) { IsClosed = true },
+                // Open 3-line canopy on A-SHFT (must be flagged, not converted)
+                new("shaft-open-1", "A-SHFT", "LINE", [new(12000, 0, 0), new(12000, 2000, 0)]),
+                new("shaft-open-2", "A-SHFT", "LINE", [new(12000, 2000, 0), new(14000, 2000, 0)]),
+                new("shaft-open-3", "A-SHFT", "LINE", [new(14000, 2000, 0), new(14000, 0, 0)]),
+                // Roof with evidenced 2% slope
+                new("roof-sloped", "A-ROOF", "LWPOLYLINE", [new(0, 12000, 0), new(8000, 12000, 0), new(8000, 18000, 0), new(0, 18000, 0)]) { IsClosed = true },
+                new("roof-slope-txt", "TEXT", "TEXT", [new(4000, 15000, 0)]) { Text = "SLOPE 2%" },
+                // Roof without evidenced slope (must stay flat 0% and be flagged for review)
+                new("roof-flat", "A-ROOF", "LWPOLYLINE", [new(10000, 12000, 0), new(16000, 12000, 0), new(16000, 18000, 0), new(10000, 18000, 0)]) { IsClosed = true }
+            ]
+        };
+
+        var stages = new ConversionStages(
+            new FixedGraphIngestion(graph),
+            new FirmProfileLoader(),
+            new DeterministicRuleMapper(),
+            new WallCenterlineSolver(),
+            new OpeningsAndJoinsSolver(),
+            new SingleFloorModelBuilder(),
+            new StubBridge());
+
+        var preview = await stages.BuildPreviewModelWithCoordinationAsync(
+            [graph], fixture.ProfilePath, ConversionOverrides.Empty, null, null, TestContext.Current.CancellationToken);
+
+        var slab = Assert.Single(preview.Model.FloorSlabs);
+        Assert.Single(slab.InnerBoundaries);
+        Assert.Equal(2, preview.Model.ShaftOpenings.Count); // 1 from slab hole + 1 from closed A-SHFT
+        Assert.Equal(2, preview.Model.Roofs.Count);
+        var slopedRoof = preview.Model.Roofs.Single(r => r.HasConfirmedSlope);
+        Assert.Equal(2.0, slopedRoof.SlopePercent);
+        var unconfirmedRoof = preview.Model.Roofs.Single(r => !r.HasConfirmedSlope);
+        Assert.Equal(0.0, unconfirmedRoof.SlopePercent);
+
+        Assert.Contains(preview.Warnings, w => w.Contains("shaft-open-1", StringComparison.Ordinal));
+        Assert.Contains(preview.Warnings, w => w.Contains("no evidenced slope annotation", StringComparison.Ordinal));
+        Assert.Contains(preview.Preflight, p => p.ElementId == "shaft-open-1" && p.Severity == Reviteer.Enrichment.Features.PreflightDiagnostics.PreflightSeverity.Amber);
+        Assert.Contains(preview.Preflight, p => p.ElementId == "roof-flat" && p.Severity == Reviteer.Enrichment.Features.PreflightDiagnostics.PreflightSeverity.Amber);
+
+        var viewport = ViewportPreviewBuilder.Build(1, new ConversionPreview(graph, preview.Model, preview.Preflight, preview.Warnings, preview.TextDiagnostics), TestContext.Current.CancellationToken);
+        Assert.Single(Assert.Single(viewport.SemanticModel.FloorSlabs).InnerBoundaries);
+        Assert.Equal(2, viewport.SemanticModel.Roofs.Count);
+        Assert.Equal(2, viewport.SemanticModel.ShaftOpenings.Count);
+    }
+
+    private sealed class FixedGraphIngestion(RawCadGraph graph) : ICadIngestionProvider
+    {
+        public Task<RawCadGraph> ImportAsync(string cadPath, double? unitlessMillimetersPerUnit, CancellationToken cancellationToken) =>
+            Task.FromResult(graph);
+
+        public Task<RawCadGraph> ImportAsync(string cadPath, double? unitlessMillimetersPerUnit = null, bool normalizeArabic = true, CancellationToken cancellationToken = default) =>
+            Task.FromResult(graph);
+    }
+
     private sealed class StubBridge : IRevitIpcClient
     {
         public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) =>

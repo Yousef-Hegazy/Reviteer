@@ -6,9 +6,9 @@ using Reviteer.Contracts;
 
 namespace Reviteer.GeometryEngine.Features.MultiStoryStacking;
 
-internal sealed record PolygonWithHoles(IReadOnlyList<Point2> Exterior, IReadOnlyList<IReadOnlyList<Point2>> Holes);
+public sealed record PolygonWithHoles(IReadOnlyList<Point2> Exterior, IReadOnlyList<IReadOnlyList<Point2>> Holes);
 
-internal static class PolygonGeometryHelper
+public static class PolygonGeometryHelper
 {
     private const double ClipperScale = 1000.0; // 0.001 mm precision
 

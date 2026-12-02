@@ -52,7 +52,10 @@ internal static class RoofAndNajdiParapetSolver
                 foreach (var poly in PolygonGeometryHelper.PolygonizeWithHoles(floor.RoofEdges, token))
                 {
                     roofs.Add(new RoofElement(string.Empty, levelId, poly.Exterior,
-                        options.Defaults.RoofSlabThicknessMm, options.Defaults.RoofSlopePercent));
+                        options.Defaults.RoofSlabThicknessMm, options.Defaults.RoofSlopePercent)
+                    {
+                        InnerBoundaries = poly.Holes
+                    });
                     addedForLevel++;
                 }
             }

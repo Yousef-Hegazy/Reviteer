@@ -41,8 +41,15 @@ public sealed class SingleFloorModelBuilder
             !double.IsFinite(input.SlabThicknessMm) || input.SlabThicknessMm <= 0 ||
             !double.IsFinite(input.ColumnHeightMm) || input.ColumnHeightMm <= 0)
             throw new ArgumentException("A valid level and positive finite dimensions are required.", nameof(input));
-        var slabs = BoundaryPolygonizer.Polygonize(input.SlabEdges, token)
-            .Select((p, i) => new FloorSlab($"slab-{i + 1:D6}", input.Level.Id, Freeze(p), input.SlabThicknessMm)).ToArray();
+        var slabPolys = MultiStoryStacking.PolygonGeometryHelper.PolygonizeWithHoles(
+            input.SlabEdges.Select(s => new MultiStoryStacking.BoundarySegment(s.Start, s.End)).ToArray(),
+            token);
+        var slabs = slabPolys
+            .Select((p, i) => new FloorSlab($"slab-{i + 1:D6}", input.Level.Id, Freeze(p.Exterior), input.SlabThicknessMm)
+            {
+                InnerBoundaries = Freeze(p.Holes.Select(Freeze).ToArray())
+            })
+            .ToArray();
         var rawRooms = BoundaryPolygonizer.Polygonize(input.RoomEdges, token)
             .Select((p, i) => new RoomElement($"room-{i + 1:D6}", input.Level.Id, string.Empty, Freeze(p))).ToArray();
         var rooms = input.RoomLabels.Count == 0

@@ -418,6 +418,7 @@ export interface FloorSlab {
   readonly heightOffsetMm: number;
   readonly isWetArea: boolean;
   readonly familyName?: string | null;
+  readonly innerBoundaries: ReadonlyArray<ReadonlyArray<Point2>>;
 }
 
 export interface GetConversionPreviewChunkRequest {
@@ -511,6 +512,13 @@ export interface OpenRevitDocumentResponse {
   readonly totalDoorCount?: number | null;
   readonly totalWindowCount?: number | null;
   readonly openings?: ReadonlyArray<ReopenedOpeningInfo> | null;
+  readonly totalFloorCount?: number | null;
+  readonly totalRoofCount?: number | null;
+  readonly totalShaftOpeningCount?: number | null;
+  readonly levels?: ReadonlyArray<ReopenedLevelInfo> | null;
+  readonly floors?: ReadonlyArray<ReopenedFloorInfo> | null;
+  readonly roofs?: ReadonlyArray<ReopenedRoofInfo> | null;
+  readonly shaftOpenings?: ReadonlyArray<ReopenedShaftOpeningInfo> | null;
 }
 
 export interface OpeningElement {
@@ -597,6 +605,16 @@ export interface RawCadGraph {
   readonly blocks: ReadonlyArray<CadBlock>;
 }
 
+export interface ReopenedFloorInfo {
+  readonly elementId: number;
+  readonly levelName: string;
+  readonly elevationMm: number;
+  readonly heightOffsetMm: number;
+  readonly thicknessMm: number;
+  readonly boundaryLoopCount: number;
+  readonly hasInnerLoops: boolean;
+}
+
 export interface ReopenedFloorPlanInfo {
   readonly viewName: string;
   readonly levelName: string;
@@ -608,6 +626,12 @@ export interface ReopenedFloorPlanInfo {
   readonly textNotes?: ReadonlyArray<ReopenedTextNoteInfo> | null;
   readonly visibleDoorCount: number;
   readonly visibleWindowCount: number;
+}
+
+export interface ReopenedLevelInfo {
+  readonly elementId: number;
+  readonly name: string;
+  readonly elevationMm: number;
 }
 
 export interface ReopenedOpeningInfo {
@@ -623,6 +647,23 @@ export interface ReopenedOpeningInfo {
   readonly positionYMm: number;
   readonly handFlipped: boolean;
   readonly facingFlipped: boolean;
+}
+
+export interface ReopenedRoofInfo {
+  readonly elementId: number;
+  readonly levelName: string;
+  readonly elevationMm: number;
+  readonly heightOffsetMm: number;
+  readonly thicknessMm: number;
+  readonly slopePercent: number;
+}
+
+export interface ReopenedShaftOpeningInfo {
+  readonly elementId: number;
+  readonly baseLevelName: string;
+  readonly topLevelName?: string | null;
+  readonly baseOffsetMm: number;
+  readonly topOffsetMm: number;
 }
 
 export interface ReopenedTextNoteInfo {
@@ -657,6 +698,10 @@ export interface RoofElement {
   readonly boundary: ReadonlyArray<Point2>;
   readonly thicknessMm: number;
   readonly slopePercent: number;
+  readonly heightOffsetMm: number;
+  readonly familyName?: string | null;
+  readonly innerBoundaries: ReadonlyArray<ReadonlyArray<Point2>>;
+  readonly hasConfirmedSlope: boolean;
 }
 
 export interface RoomElement {
@@ -691,6 +736,9 @@ export interface ShaftOpeningElement {
   readonly levelId: string;
   readonly boundary: ReadonlyArray<Point2>;
   readonly heightMm: number;
+  readonly topLevelId?: string | null;
+  readonly baseOffsetMm: number;
+  readonly topOffsetMm: number;
 }
 
 export interface StairElement {
@@ -777,6 +825,10 @@ export interface ViewportColumnElement {
 export interface ViewportFloorSlab {
   readonly id: string;
   readonly boundary: ReadonlyArray<Point2>;
+  readonly levelId?: string | null;
+  readonly thicknessMm: number;
+  readonly heightOffsetMm: number;
+  readonly innerBoundaries: ReadonlyArray<ReadonlyArray<Point2>>;
 }
 
 export interface ViewportOpeningElement {
@@ -804,6 +856,17 @@ export interface ViewportPreviewResponse {
   readonly semanticModel: ViewportSemanticModel;
 }
 
+export interface ViewportRoofElement {
+  readonly id: string;
+  readonly levelId: string;
+  readonly boundary: ReadonlyArray<Point2>;
+  readonly thicknessMm: number;
+  readonly slopePercent: number;
+  readonly heightOffsetMm: number;
+  readonly innerBoundaries: ReadonlyArray<ReadonlyArray<Point2>>;
+  readonly hasConfirmedSlope: boolean;
+}
+
 export interface ViewportRoomElement {
   readonly id: string;
   readonly boundary: ReadonlyArray<Point2>;
@@ -818,6 +881,16 @@ export interface ViewportSemanticModel {
   readonly floorSlabs: ReadonlyArray<ViewportFloorSlab>;
   readonly rooms: ReadonlyArray<ViewportRoomElement>;
   readonly columns: ReadonlyArray<ViewportColumnElement>;
+  readonly roofs: ReadonlyArray<ViewportRoofElement>;
+  readonly shaftOpenings: ReadonlyArray<ViewportShaftOpeningElement>;
+}
+
+export interface ViewportShaftOpeningElement {
+  readonly id: string;
+  readonly levelId: string;
+  readonly boundary: ReadonlyArray<Point2>;
+  readonly heightMm: number;
+  readonly topLevelId?: string | null;
 }
 
 export interface ViewportTextLabel {

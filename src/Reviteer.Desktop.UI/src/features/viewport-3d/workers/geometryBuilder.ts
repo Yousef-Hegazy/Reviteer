@@ -5,7 +5,9 @@ import type {
   ViewportColumnElement,
   ViewportFloorSlab,
   ViewportOpeningElement,
+  ViewportRoofElement,
   ViewportRoomElement,
+  ViewportShaftOpeningElement,
   ViewportTextLabel,
   ViewportWallElement,
 } from '@/shared/contracts/generated';
@@ -22,6 +24,8 @@ export interface GeometryRequest {
   rooms?: readonly ViewportRoomElement[];
   columns?: readonly ViewportColumnElement[];
   slabs?: readonly ViewportFloorSlab[];
+  roofs?: readonly ViewportRoofElement[];
+  shaftOpenings?: readonly ViewportShaftOpeningElement[];
 }
 
 export interface GeometryBatch {
@@ -182,17 +186,32 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     cadEntity(layer, entity, blocks);
     layer.ranges.push({ id: entity.id, start, count: layer.indices.length - start });
   }
-  const addOutline = (layerName: string, id: string, pts: readonly {x: number; y: number}[]) => {
+  const elevations = new Map(request.levels.map(level => [level.id, level.elevationMm]));
+  const addOutline = (layerName: string, id: string, pts: readonly {x: number; y: number}[], yElev = 10) => {
     let target = layers.get(layerName);
     if (!target) { target = batch(); layers.set(layerName, target); }
     const start = target.indices.length;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
-      line(target, a.x, 10, a.y, b.x, 10, b.y);
+      line(target, a.x, yElev, a.y, b.x, yElev, b.y);
     }
     target.ranges.push({id, start, count: target.indices.length - start});
   };
-  for (const slab of request.slabs ?? []) addOutline('A-SLAB', slab.id, slab.boundary);
+  for (const slab of request.slabs ?? []) {
+    const y = (slab.levelId ? (elevations.get(slab.levelId) ?? 0) : 0) + (slab.heightOffsetMm ?? 0) + 10;
+    addOutline('A-SLAB', slab.id, slab.boundary, y);
+    for (const inner of slab.innerBoundaries ?? []) addOutline('A-SLAB', `${slab.id}-hole`, inner, y);
+  }
+  for (const roof of request.roofs ?? []) {
+    const y = (elevations.get(roof.levelId) ?? 0) + (roof.heightOffsetMm ?? 0) + 10;
+    addOutline('A-ROOF', roof.id, roof.boundary, y);
+    for (const inner of roof.innerBoundaries ?? []) addOutline('A-ROOF', `${roof.id}-hole`, inner, y);
+  }
+  for (const shaft of request.shaftOpenings ?? []) {
+    const y0 = elevations.get(shaft.levelId) ?? 0;
+    addOutline('A-SHFT', shaft.id, shaft.boundary, y0 + 10);
+    addOutline('A-SHFT', `${shaft.id}-top`, shaft.boundary, y0 + shaft.heightMm);
+  }
   for (const room of request.rooms ?? []) addOutline('A-ROOM', room.id, room.boundary);
   for (const column of request.columns ?? []) {
     const {x, y} = column.position, w = column.widthMm / 2, d = column.depthMm / 2;
@@ -219,7 +238,6 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     list.push(opening);
   }
   const walls = new Map<string, MutableBatch>();
-  const elevations = new Map(request.levels.map(level => [level.id, level.elevationMm]));
   for (const wall of request.walls) {
     const target = getOrCreate(walls, wall.sourceLayer || 'A-WALL');
     const start = target.indices.length;
