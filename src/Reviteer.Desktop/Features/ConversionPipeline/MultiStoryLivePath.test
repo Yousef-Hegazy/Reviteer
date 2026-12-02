@@ -540,6 +540,99 @@ public sealed class MultiStoryLivePathTests
         Assert.Equal(2, viewport.SemanticModel.ShaftOpenings.Count);
     }
 
+    [Fact]
+    public async Task MultiStoryStairCoreExtractionTracesAllStoreysMirrorsCutFlightsAndFlagsMissingInputs()
+    {
+        var profilePath = Path.GetTempFileName();
+        try
+        {
+            var entities = new List<CadEntity>();
+            var nextId = 1;
+            string NextId() => $"st-{nextId++:D4}";
+
+            void AddPlan(double baseY, string title, bool cutLeftFlight)
+            {
+                // Outer room walls so region is recognized as a floor plan
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(0, baseY, 0), new(20000, baseY, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(0, baseY + 200, 0), new(20000, baseY + 200, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(0, baseY, 0), new(0, baseY + 12000, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(200, baseY, 0), new(200, baseY + 12000, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(20000, baseY, 0), new(20000, baseY + 12000, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(19800, baseY, 0), new(19800, baseY + 12000, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(0, baseY + 12000, 0), new(20000, baseY + 12000, 0)]));
+                entities.Add(new CadEntity(NextId(), "A-WALL", "LINE", [new(0, baseY + 11800, 0), new(20000, baseY + 11800, 0)]));
+                entities.Add(new CadEntity(NextId(), "TEXT", "TEXT", [new(2000, baseY + 1000, 0)]) { Text = title });
+
+                // Paired stair flights on unmapped layer TX (300mm treads, 1150mm width, 100mm gap)
+                var leftCount = cutLeftFlight ? 4 : 13;
+                for (var i = 0; i < leftCount; i++)
+                {
+                    var y = baseY + 4000 + i * 300;
+                    entities.Add(new CadEntity(NextId(), "TX", "LINE", [new(10290, y, 0), new(11440, y, 0)]));
+                }
+                for (var i = 0; i < 13; i++)
+                {
+                    var y = baseY + 4000 + i * 300;
+                    entities.Add(new CadEntity(NextId(), "TX", "LINE", [new(11540, y, 0), new(12689, y, 0)]));
+                }
+            }
+
+            AddPlan(40000, "الدور الأرضي", cutLeftFlight: true);
+            AddPlan(20000, "الدور الأول", cutLeftFlight: false);
+            AddPlan(0, "الملحق العلوي", cutLeftFlight: false);
+
+            // Section datum region with 4 floor elevations (0, 4300, 8000, 11300)
+            entities.Add(new CadEntity(NextId(), "TEXT", "TEXT", [new(32000, 500, 0)]) { Text = "الأرتفعات" });
+            entities.Add(new CadEntity(NextId(), "HH", "LINE", [new(30000, 1000, 0), new(40000, 1000, 0)]));
+            entities.Add(new CadEntity(NextId(), "HH", "LINE", [new(30000, 5300, 0), new(40000, 5300, 0)]));
+            entities.Add(new CadEntity(NextId(), "HH", "LINE", [new(30000, 9000, 0), new(40000, 9000, 0)]));
+            entities.Add(new CadEntity(NextId(), "HH", "LINE", [new(30000, 12300, 0), new(40000, 12300, 0)]));
+
+            var graph = new RawCadGraph
+            {
+                SourceFileName = "stairs-3story.dwg",
+                Units = "mm",
+                Layers =
+                [
+                    new CadLayer("A-WALL", 7, true),
+                    new CadLayer("TX", 7, true),
+                    new CadLayer("HH", 7, true),
+                    new CadLayer("TEXT", 7, true)
+                ],
+                Entities = entities
+            };
+
+            var stages = new ConversionStages(
+                new FixedGraphIngestion(graph),
+                new InlineProfileLoader(),
+                new DeterministicRuleMapper(),
+                new WallCenterlineSolver(),
+                new OpeningsAndJoinsSolver(),
+                new SingleFloorModelBuilder(),
+                new StubBridge());
+
+            var preview = await stages.BuildPreviewModelWithCoordinationAsync(
+                [graph], profilePath, ConversionOverrides.Empty, null, null, TestContext.Current.CancellationToken);
+
+            Assert.Equal(3, preview.Model.Stairs.Count);
+            Assert.All(preview.Model.Stairs, s =>
+            {
+                Assert.Equal(2, s.Runs.Count);
+                Assert.Single(s.Landings);
+                Assert.Equal(26, s.RiserCount);
+                Assert.False(string.IsNullOrWhiteSpace(s.TopLevelId));
+                Assert.NotEmpty(s.MissingInputs);
+            });
+            Assert.All(preview.Model.Stairs, s => Assert.Contains(preview.Model.Levels, l => l.Id == s.TopLevelId));
+            Assert.Contains(preview.Warnings, w => w.Contains("truncated by plan cut line", StringComparison.Ordinal));
+            Assert.Contains(preview.Warnings, w => w.Contains("unmapped layer 'TX'", StringComparison.Ordinal));
+        }
+        finally
+        {
+            if (File.Exists(profilePath)) File.Delete(profilePath);
+        }
+    }
+
     private sealed class FixedGraphIngestion(RawCadGraph graph) : ICadIngestionProvider
     {
         public Task<RawCadGraph> ImportAsync(string cadPath, double? unitlessMillimetersPerUnit, CancellationToken cancellationToken) =>

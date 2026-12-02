@@ -47,7 +47,13 @@ internal static class FloorElementTransformer
                 RotationDeg = Round(((c.RotationDeg + t.RotationDeg) % 180 + 180) % 180)
             }).ToArray(),
             input.Beams.Select(b => b with { LevelId = levelId, Start = t.Apply(b.Start), End = t.Apply(b.End) }).ToArray(),
-            input.Stairs.Select(s => s with { LevelId = levelId, Boundary = t.ApplyRing(s.Boundary) }).ToArray(),
+            input.Stairs.Select(s => s with
+            {
+                LevelId = levelId,
+                Boundary = t.ApplyRing(s.Boundary),
+                Runs = s.Runs.Select(r => r with { Start = t.Apply(r.Start), End = t.Apply(r.End) }).ToArray(),
+                Landings = s.Landings.Select(l => l with { Boundary = t.ApplyRing(l.Boundary) }).ToArray()
+            }).ToArray(),
             input.Ramps.Select(r => r with { LevelId = levelId, Boundary = t.ApplyRing(r.Boundary) }).ToArray(),
             input.Ceilings.Select(c => c with { LevelId = levelId, Boundary = t.ApplyRing(c.Boundary) }).ToArray(),
             input.Roofs.Select(r => r with { LevelId = levelId, Boundary = t.ApplyRing(r.Boundary) }).ToArray(),

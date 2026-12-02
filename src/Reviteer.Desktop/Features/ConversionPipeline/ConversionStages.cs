@@ -317,6 +317,36 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 deviationEntityIds.Add(devId);
             }
 
+            var nextSlice = sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1] : null;
+            var higherDatum = nextSlice is null
+                ? planResolution.DatumEvidence
+                    .Where(d => d.ElevationMm > level.ElevationMm + 1500.0)
+                    .OrderBy(d => d.ElevationMm)
+                    .FirstOrDefault()
+                : null;
+            var stairTopLevelId = nextSlice?.LevelId ?? (higherDatum is not null ? "level-roof-datum" : null);
+            var stairHeightMm = nextSlice is not null
+                ? nextSlice.ElevationMm - level.ElevationMm
+                : higherDatum is not null
+                    ? higherDatum.ElevationMm - level.ElevationMm
+                    : (double?)null;
+
+            var stairResult = StairExtractor.Extract(
+                sliceEntities,
+                Category,
+                Remap,
+                level.Id,
+                level.Name,
+                stairTopLevelId,
+                stairHeightMm,
+                profile.Defaults,
+                token);
+            droppedEntityWarnings.AddRange(stairResult.Warnings);
+            foreach (var devId in stairResult.DeviationEntityIds)
+            {
+                deviationEntityIds.Add(devId);
+            }
+
             var columnGraph = new RawCadGraph { Entities = sliceEntities.Where(e => Category(e) == "Columns").ToArray(), Blocks = combinedBlocks };
             var floorModel = await modelBuilder.BuildAsync(new SingleFloorInput
             {
@@ -327,6 +357,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 RoomEdges = sliceEntities.Where(e => Category(e) == "Rooms").SelectMany(Segments).ToArray(),
                 Walls = wallElements,
                 Openings = openingElements,
+                Stairs = stairResult.Stairs,
                 SlabThicknessMm = profile.Defaults.SlabThicknessMm,
                 ColumnHeightMm = storyHeight.HeightMm
             }, token).ConfigureAwait(false);
@@ -374,6 +405,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 FloorSlabs = slabs,
                 Rooms = floorModel.Rooms,
                 Columns = columns,
+                Stairs = floorModel.Stairs,
                 ShaftFootprints = slabShaftRoof.ShaftFootprints,
                 Roofs = slabShaftRoof.ExplicitRoofs,
                 CadGraph = slice.Graph
@@ -408,6 +440,18 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                     .Select(d => (double?)d.ElevationMm)
                     .FirstOrDefault() ?? (baseLvl.ElevationMm + (planResolution.PlanSlices[0].FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm));
                 model = model with { Levels = [baseLvl, new BuildingLevel("level-2", "Level 2", topElev)] };
+            }
+            if (model.Stairs.Any(s => s.TopLevelId == "level-roof-datum") && model.Levels.All(l => l.Id != "level-roof-datum"))
+            {
+                var topSliceElev = model.Levels.Max(l => l.ElevationMm);
+                var roofDatum = planResolution.DatumEvidence
+                    .Where(d => d.ElevationMm > topSliceElev + 1500.0)
+                    .OrderBy(d => d.ElevationMm)
+                    .FirstOrDefault();
+                if (roofDatum is not null)
+                {
+                    model = model with { Levels = [.. model.Levels, new BuildingLevel("level-roof-datum", "Roof", roofDatum.ElevationMm)] };
+                }
             }
             stackingWarnings.AddRange(stacked.Warnings);
 
@@ -478,14 +522,14 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var remap = Remap(entity);
             if (remap is not null) mapping = mapping with { Category = Category(entity), Family = remap.Family, IsUnmapped = false, UsesFallbackFamily = false };
             var activeCategory = Category(entity);
-            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Roofs" or "Shafts" or "Rooms" or "TextNotes" or "Ignore";
+            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Roofs" or "Shafts" or "Stairs" or "Rooms" or "TextNotes" or "Ignore";
             var suggestedCategory = mapping.IsUnmapped
                 ? LayerSuggestions.Classify(mapping.Layer)
                 : activeCategory switch
                 {
                     "WallsInterior" or "WallsExterior" or "WallsBoundary" or "CurtainWalls" => "Walls",
                     "Slabs" => "Floors",
-                    "Doors" or "Windows" or "Columns" or "Roofs" or "Shafts" or "Rooms" or "TextNotes" or "Ignore" => activeCategory,
+                    "Doors" or "Windows" or "Columns" or "Roofs" or "Shafts" or "Stairs" or "Rooms" or "TextNotes" or "Ignore" => activeCategory,
                     _ => "Review"
                 };
             return new PreflightElement(
@@ -506,7 +550,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         BuildRevitAsync(model, templatePath, output, settings, overwriteExisting: false, token);
 
     public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
-        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
+        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: model.Stairs.Count > 0 ? 1 : 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 

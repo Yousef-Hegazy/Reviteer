@@ -4,6 +4,7 @@ using Reviteer.RevitBridge.Features.ExecutionHost;
 using Reviteer.RevitBridge.Features.ModelBuilder;
 #if REVIT_API_AVAILABLE
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Architecture;
 using Autodesk.Revit.UI;
 #endif
 
@@ -51,9 +52,13 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             }
 
             var activeView = uiDoc.ActiveView;
-            var (visibleWalls, visibleElements, visibleBounds, _, _) = InspectActiveView(doc, activeView);
+            var (visibleWalls, visibleElements, visibleBounds, _, _, visibleStairs, _) = InspectActiveView(doc, activeView);
             var textNoteCount = new FilteredElementCollector(doc)
                 .OfClass(typeof(TextNote))
+                .WhereElementIsNotElementType()
+                .GetElementCount();
+            var cadUnderlayCount = new FilteredElementCollector(doc)
+                .OfClass(typeof(ImportInstance))
                 .WhereElementIsNotElementType()
                 .GetElementCount();
             var (sharedOriginMm, trueNorthAngleDeg, projectBasePointMm, surveyPointMm) =
@@ -69,6 +74,8 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             var floors = InspectFloors(doc);
             var roofs = InspectRoofs(doc);
             var shafts = InspectShaftOpenings(doc);
+            var stairs = InspectStairs(doc);
+            var sections = InspectSections(doc);
             return new OpenRevitDocumentResponse(
                 Opened: true,
                 ActiveViewName: activeView?.Name,
@@ -92,7 +99,14 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 Levels: levels,
                 Floors: floors,
                 Roofs: roofs,
-                ShaftOpenings: shafts);
+                ShaftOpenings: shafts,
+                TotalStairCount: stairs.Length,
+                CadUnderlayCount: cadUnderlayCount,
+                Stairs: stairs,
+                Sections: sections,
+                ActiveViewStairCount: visibleStairs,
+                ActiveViewDetailLevel: activeView?.DetailLevel.ToString(),
+                ActiveViewDisplayStyle: activeView?.DisplayStyle.ToString());
         }, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(opened, ReviteerJsonContext.Default.OpenRevitDocumentResponse));
 #else
@@ -104,11 +118,11 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
     }
 
 #if REVIT_API_AVAILABLE
-    private static (int WallCount, int ElementCount, DocumentViewBoundsMm? BoundsMm, int DoorCount, int WindowCount) InspectActiveView(Document doc, View? activeView)
+    private static (int WallCount, int ElementCount, DocumentViewBoundsMm? BoundsMm, int DoorCount, int WindowCount, int StairCount, int CadUnderlayCount) InspectActiveView(Document doc, View? activeView)
     {
         if (activeView is null)
         {
-            return (0, 0, null, 0, 0);
+            return (0, 0, null, 0, 0, 0, 0);
         }
 
         var filter = new ElementMulticategoryFilter(new[]
@@ -117,6 +131,7 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             BuiltInCategory.OST_Floors,
             BuiltInCategory.OST_Roofs,
             BuiltInCategory.OST_ShaftOpening,
+            BuiltInCategory.OST_Stairs,
             BuiltInCategory.OST_Columns,
             BuiltInCategory.OST_StructuralColumns,
             BuiltInCategory.OST_Doors,
@@ -127,9 +142,15 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             .WhereElementIsNotElementType()
             .ToElements();
 
+        var cadUnderlayCount = new FilteredElementCollector(doc, activeView.Id)
+            .OfClass(typeof(ImportInstance))
+            .WhereElementIsNotElementType()
+            .GetElementCount();
+
         var wallCount = 0;
         var doorCount = 0;
         var windowCount = 0;
+        var stairCount = 0;
         var hasBounds = false;
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
@@ -139,6 +160,10 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             if (element is Wall)
             {
                 wallCount++;
+            }
+            else if (element is Stairs || element.Category?.BuiltInCategory == BuiltInCategory.OST_Stairs)
+            {
+                stairCount++;
             }
             else if (element.Category?.BuiltInCategory == BuiltInCategory.OST_Doors)
             {
@@ -167,7 +192,9 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
             elements.Count,
             hasBounds ? new DocumentViewBoundsMm(minX, minY, maxX, maxY) : null,
             doorCount,
-            windowCount);
+            windowCount,
+            stairCount,
+            cadUnderlayCount);
     }
 
     private static ReopenedOpeningInfo[] InspectOpenings(Document doc)
@@ -337,7 +364,7 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
         foreach (var plan in plans)
         {
             var level = plan.GenLevel!;
-            var (wallCount, elementCount, boundsMm, doorCount, windowCount) = InspectActiveView(doc, plan);
+            var (wallCount, elementCount, boundsMm, doorCount, windowCount, stairCount, cadUnderlayCount) = InspectActiveView(doc, plan);
             var notes = new FilteredElementCollector(doc, plan.Id)
                 .OfClass(typeof(TextNote))
                 .WhereElementIsNotElementType()
@@ -368,7 +395,74 @@ public sealed class PipeOpenDocumentCommandHandler(IRevitCommandDispatcher dispa
                 VisibleBoundsMm: boundsMm,
                 TextNotes: notes,
                 VisibleDoorCount: doorCount,
-                VisibleWindowCount: windowCount));
+                VisibleWindowCount: windowCount,
+                VisibleStairCount: stairCount,
+                VisibleCadUnderlayCount: cadUnderlayCount,
+                DetailLevel: plan.DetailLevel.ToString(),
+                DisplayStyle: plan.DisplayStyle.ToString()));
+        }
+
+        return results.ToArray();
+    }
+
+    private static ReopenedStairInfo[] InspectStairs(Document doc)
+    {
+        var stairs = new FilteredElementCollector(doc)
+            .OfClass(typeof(Stairs))
+            .WhereElementIsNotElementType()
+            .Cast<Stairs>()
+            .OrderBy(s => s.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedStairInfo>(stairs.Length);
+        foreach (var stair in stairs)
+        {
+            var type = doc.GetElement(stair.GetTypeId()) as StairsType;
+            var baseLevelId = stair.get_Parameter(BuiltInParameter.STAIRS_BASE_LEVEL_PARAM)?.AsElementId() ?? stair.LevelId;
+            var topLevelId = stair.get_Parameter(BuiltInParameter.STAIRS_TOP_LEVEL_PARAM)?.AsElementId();
+            var baseLevel = baseLevelId != ElementId.InvalidElementId ? doc.GetElement(baseLevelId) as Level : null;
+            var topLevel = topLevelId is not null && topLevelId != ElementId.InvalidElementId ? doc.GetElement(topLevelId) as Level : null;
+            var matId = stair.GetMaterialIds(false).FirstOrDefault();
+            var matName = matId is not null && matId != ElementId.InvalidElementId
+                ? (doc.GetElement(matId) as Material)?.Name
+                : null;
+            results.Add(new ReopenedStairInfo(
+                ElementId: stair.Id.Value,
+                TypeName: type?.Name ?? string.Empty,
+                BaseLevelName: baseLevel?.Name ?? string.Empty,
+                TopLevelName: topLevel?.Name,
+                ActualRiserCount: stair.ActualRisersNumber,
+                ActualRiserHeightMm: Math.Round(UnitUtils.ConvertFromInternalUnits(stair.ActualRiserHeight, UnitTypeId.Millimeters), 2),
+                ActualTreadDepthMm: Math.Round(UnitUtils.ConvertFromInternalUnits(stair.ActualTreadDepth, UnitTypeId.Millimeters), 2),
+                RunCount: stair.GetStairsRuns().Count,
+                LandingCount: stair.GetStairsLandings().Count,
+                MaterialName: matName));
+        }
+
+        return results.ToArray();
+    }
+
+    private static ReopenedSectionInfo[] InspectSections(Document doc)
+    {
+        var sections = new FilteredElementCollector(doc)
+            .OfClass(typeof(ViewSection))
+            .Cast<ViewSection>()
+            .Where(v => !v.IsTemplate && v.ViewType == ViewType.Section)
+            .OrderBy(v => v.Id.Value)
+            .ToArray();
+
+        var results = new List<ReopenedSectionInfo>(sections.Length);
+        foreach (var sec in sections)
+        {
+            var (wallCount, elementCount, boundsMm, _, _, stairCount, _) = InspectActiveView(doc, sec);
+            results.Add(new ReopenedSectionInfo(
+                ViewName: sec.Name,
+                VisibleWallCount: wallCount,
+                VisibleStairCount: stairCount,
+                VisibleElementCount: elementCount,
+                VisibleBoundsMm: boundsMm,
+                DetailLevel: sec.DetailLevel.ToString(),
+                DisplayStyle: sec.DisplayStyle.ToString()));
         }
 
         return results.ToArray();

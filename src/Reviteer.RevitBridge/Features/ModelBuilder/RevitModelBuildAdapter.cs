@@ -73,6 +73,10 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         var before = _failures.GetRecords().Count;
         _warnings.Clear();
         ResetPassNamingCaches();
+        if (pass.Pass == ModelBuildPass.Stairs)
+        {
+            return ExecuteStairsPass(pass, ids, before, watch, cancellationToken);
+        }
         using var tx = new Transaction(_doc, "Reviteer " + pass.Pass);
         if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException($"Could not start {pass.Pass} transaction.");
         _processor.ResetPassCount();
@@ -149,6 +153,40 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
                 records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description).Append(ex.Message));
             return new(pass.Pass.ToString(), 0, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors, pass.Elements.Count, pass.Elements.Count);
         }
+    }
+
+    private RevitBuildPassSummary ExecuteStairsPass(PlannedModelPass pass, IDictionary<string, long> ids, int before, Stopwatch watch, CancellationToken cancellationToken)
+    {
+        _processor.ResetPassCount();
+        var createdCount = 0;
+        foreach (var item in pass.Elements)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (Create(item, ids) is { } created)
+                {
+                    ids.Add(created.Key, created.Element.Id.Value);
+                    _createdElementIds[created.Key] = created.Element.Id.Value;
+                    createdCount++;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _warnings.Add(ElementNameResolver.FormatPassSkip(pass.Pass, item, ex.Message));
+            }
+        }
+
+        var records = _failures.GetRecords().Skip(before).ToArray();
+        var passErrors = BuildWarningAggregator.AggregateErrors(
+            records.Where(x => x.Disposition == FailureDisposition.RolledBack).Select(x => x.Description));
+        var plannedCount = pass.Elements.Count;
+        var skippedCount = Math.Max(0, plannedCount - createdCount);
+        return new(pass.Pass.ToString(), createdCount, watch.ElapsedMilliseconds, CollectPassWarnings(records), passErrors, plannedCount, skippedCount);
     }
 
     public IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model)
@@ -238,6 +276,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         FloorSlab floor => CreateFloorItem(floor, ids),
         RoofElement roof => CreateRoofItem(roof, ids),
         ShaftOpeningElement shaft => CreateShaftItem(shaft, ids),
+        StairElement stair => CreateStairItem(stair, ids),
         ColumnElement column => CreateColumnItem(column, ids),
         OpeningElement opening => CreateOpeningItem(opening, ids),
         RoomElement room => CreateRoomItem(room, ids),

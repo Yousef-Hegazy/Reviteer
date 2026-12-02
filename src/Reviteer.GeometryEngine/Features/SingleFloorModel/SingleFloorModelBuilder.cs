@@ -16,6 +16,7 @@ public sealed record SingleFloorInput
     public IReadOnlyList<ColumnFootprint> ColumnFootprints { get; init; } = [];
     public IReadOnlyList<WallElement> Walls { get; init; } = [];
     public IReadOnlyList<OpeningElement> Openings { get; init; } = [];
+    public IReadOnlyList<StairElement> Stairs { get; init; } = [];
     public IReadOnlyList<RoomLabelCandidate> RoomLabels { get; init; } = [];
     public double SlabThicknessMm { get; init; } = 200;
     public double ColumnHeightMm { get; init; } = 3000;
@@ -74,7 +75,7 @@ public sealed class SingleFloorModelBuilder
             Rooms = Freeze(rooms),
             Columns = Freeze(columns),
             Beams = Freeze<BeamElement>([]),
-            Stairs = Freeze<StairElement>([]),
+            Stairs = Freeze(input.Stairs.Where(s => s.LevelId == input.Level.Id).OrderBy(s => s.Id, StringComparer.Ordinal)),
             Ramps = Freeze<RampElement>([]),
             Ceilings = Freeze<CeilingElement>([]),
             Roofs = Freeze<RoofElement>([]),

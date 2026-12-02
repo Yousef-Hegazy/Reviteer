@@ -1,7 +1,9 @@
 #if REVIT_API_AVAILABLE
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Architecture;
 using Autodesk.Revit.DB.Structure;
 using Reviteer.Contracts;
+using Reviteer.RevitBridge.Features.ExecutionHost;
 
 namespace Reviteer.RevitBridge.Features.ModelBuilder;
 
@@ -308,6 +310,142 @@ internal sealed partial class LiveModelBuildDocument
         }
 
         return (x.Id, opening);
+    }
+
+    private (string Key, Element Element)? CreateStairItem(StairElement x, IDictionary<string, long> ids)
+    {
+        if (!TryGetLevel(ids, x.LevelId, ModelBuildPass.Stairs, x.Id, out var baseLevel))
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(x.TopLevelId)
+            || !TryGetLevelElement(ids, x.TopLevelId, out var topLevel)
+            || topLevel.Elevation <= baseLevel.Elevation + _sanitizer.MinCurveLengthFeet)
+        {
+            _warnings.Add($"[Stairs] Skipped {x.Id}: Valid TopLevelId above base level '{x.LevelId}' is required.");
+            return null;
+        }
+
+        if (x.Runs.Count == 0)
+        {
+            _warnings.Add($"[Stairs] Skipped {x.Id}: No stair runs supported by CAD evidence.");
+            return null;
+        }
+
+        var stairsTypes = new FilteredElementCollector(_doc)
+            .OfClass(typeof(StairsType))
+            .Cast<StairsType>()
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var selectedType = !string.IsNullOrWhiteSpace(x.FamilyName)
+            ? stairsTypes.FirstOrDefault(t => string.Equals(t.Name, x.FamilyName, StringComparison.OrdinalIgnoreCase)) ?? stairsTypes.FirstOrDefault()
+            : stairsTypes.FirstOrDefault();
+
+        using var scope = new StairsEditScope(_doc, $"Reviteer Stair {x.Id}");
+        var stairId = scope.Start(baseLevel.Id, topLevel.Id);
+
+        using (var tx = new Transaction(_doc, $"Reviteer Stair Components {x.Id}"))
+        {
+            if (tx.Start() != TransactionStatus.Started)
+            {
+                scope.Cancel();
+                _warnings.Add($"[Stairs] Skipped {x.Id}: Could not start stair component transaction.");
+                return null;
+            }
+
+            try
+            {
+                if (_doc.GetElement(stairId) is Stairs stairsElem)
+                {
+                    if (selectedType is not null && stairsElem.GetTypeId() != selectedType.Id)
+                    {
+                        stairsElem.ChangeTypeId(selectedType.Id);
+                    }
+
+                    if (x.RiserCount > 0)
+                    {
+                        stairsElem.DesiredRisersNumber = x.RiserCount;
+                    }
+
+                    if (double.IsFinite(x.TreadDepthMm) && x.TreadDepthMm > 0)
+                    {
+                        RevitParameterHelper.TrySetDouble(
+                            stairsElem,
+                            BuiltInParameter.STAIRS_ACTUAL_TREAD_DEPTH,
+                            RevitGeometrySanitizer.MillimetresToFeet(x.TreadDepthMm),
+                            $"Stair {x.Id}",
+                            _warnings,
+                            "Tread Depth");
+                    }
+                }
+
+                var createdRuns = new List<StairsRun>();
+                foreach (var runSpec in x.Runs)
+                {
+                    var runElevFeet = RevitGeometrySanitizer.MillimetresToFeet(runSpec.BaseElevationOffsetMm);
+                    var runZ = baseLevel.Elevation + runElevFeet;
+                    var p0 = new XYZ(
+                        RevitGeometrySanitizer.MillimetresToFeet(runSpec.Start.X),
+                        RevitGeometrySanitizer.MillimetresToFeet(runSpec.Start.Y),
+                        runZ);
+                    var p1 = new XYZ(
+                        RevitGeometrySanitizer.MillimetresToFeet(runSpec.End.X),
+                        RevitGeometrySanitizer.MillimetresToFeet(runSpec.End.Y),
+                        runZ);
+                    if (p0.DistanceTo(p1) <= _sanitizer.MinCurveLengthFeet)
+                    {
+                        continue;
+                    }
+
+                    var runLine = Line.CreateBound(p0, p1);
+                    var run = StairsRun.CreateStraightRun(_doc, stairId, runLine, StairsRunJustification.Center);
+                    if (double.IsFinite(runSpec.WidthMm) && runSpec.WidthMm > 0)
+                    {
+                        run.ActualRunWidth = RevitGeometrySanitizer.MillimetresToFeet(runSpec.WidthMm);
+                    }
+
+                    createdRuns.Add(run);
+                }
+
+                if (createdRuns.Count == 0)
+                {
+                    tx.RollBack();
+                    scope.Cancel();
+                    _warnings.Add($"[Stairs] Skipped {x.Id}: No valid straight runs could be constructed.");
+                    return null;
+                }
+
+                if (createdRuns.Count >= 2)
+                {
+                    var autoLandings = StairsLanding.CreateAutomaticLanding(_doc, createdRuns[0].Id, createdRuns[1].Id);
+                    if (autoLandings.Count == 0 && x.Landings.Count > 0)
+                    {
+                        var landingSpec = x.Landings[0];
+                        var elevFeet = RevitGeometrySanitizer.MillimetresToFeet(landingSpec.ElevationOffsetMm);
+                        var loopCheck = _sanitizer.SanitizePolygonLoop(landingSpec.Boundary, targetElevationFeet: 0.0, $"stair landing {x.Id}");
+                        if (loopCheck.IsValid)
+                        {
+                            var loop = BuildCurveLoop(loopCheck.Vertices);
+                            StairsLanding.CreateSketchedLanding(_doc, stairId, loop, elevFeet);
+                        }
+                    }
+                }
+
+                tx.Commit();
+            }
+            catch (Exception ex)
+            {
+                if (tx.GetStatus() == TransactionStatus.Started) tx.RollBack();
+                scope.Cancel();
+                _warnings.Add($"[Stairs] Skipped {x.Id}: {ex.Message}");
+                return null;
+            }
+        }
+
+        scope.Commit(new RevitFailuresPreprocessor(_processor));
+        var committedStair = _doc.GetElement(stairId);
+        return committedStair is not null ? (x.Id, committedStair) : null;
     }
 
     private (string Key, Element Element)? CreateColumnItem(ColumnElement x, IDictionary<string, long> ids)

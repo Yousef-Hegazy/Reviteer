@@ -83,7 +83,11 @@ public sealed record ReopenedFloorPlanInfo(
     DocumentViewBoundsMm? VisibleBoundsMm = null,
     IReadOnlyList<ReopenedTextNoteInfo>? TextNotes = null,
     int VisibleDoorCount = 0,
-    int VisibleWindowCount = 0);
+    int VisibleWindowCount = 0,
+    int VisibleStairCount = 0,
+    int VisibleCadUnderlayCount = 0,
+    string? DetailLevel = null,
+    string? DisplayStyle = null);
 public sealed record ReopenedLevelInfo(
     long ElementId,
     string Name,
@@ -109,6 +113,25 @@ public sealed record ReopenedShaftOpeningInfo(
     string? TopLevelName,
     double BaseOffsetMm,
     double TopOffsetMm);
+public sealed record ReopenedStairInfo(
+    long ElementId,
+    string TypeName,
+    string BaseLevelName,
+    string? TopLevelName,
+    int ActualRiserCount,
+    double ActualRiserHeightMm,
+    double ActualTreadDepthMm,
+    int RunCount,
+    int LandingCount,
+    string? MaterialName = null);
+public sealed record ReopenedSectionInfo(
+    string ViewName,
+    int VisibleWallCount,
+    int VisibleStairCount,
+    int VisibleElementCount,
+    DocumentViewBoundsMm? VisibleBoundsMm = null,
+    string? DetailLevel = null,
+    string? DisplayStyle = null);
 public sealed record OpenRevitDocumentResponse(
     bool Opened,
     string? Message = null,
@@ -133,7 +156,14 @@ public sealed record OpenRevitDocumentResponse(
     IReadOnlyList<ReopenedLevelInfo>? Levels = null,
     IReadOnlyList<ReopenedFloorInfo>? Floors = null,
     IReadOnlyList<ReopenedRoofInfo>? Roofs = null,
-    IReadOnlyList<ReopenedShaftOpeningInfo>? ShaftOpenings = null);
+    IReadOnlyList<ReopenedShaftOpeningInfo>? ShaftOpenings = null,
+    int? TotalStairCount = null,
+    int? CadUnderlayCount = null,
+    IReadOnlyList<ReopenedStairInfo>? Stairs = null,
+    IReadOnlyList<ReopenedSectionInfo>? Sections = null,
+    int? ActiveViewStairCount = null,
+    string? ActiveViewDetailLevel = null,
+    string? ActiveViewDisplayStyle = null);
 
 public sealed record EnvironmentHealthStatus(bool AutoCad, bool Oda, bool Winget);
 public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<string> Progress, EnvironmentHealthStatus? Health);
@@ -175,6 +205,8 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(ReopenedFloorInfo))]
 [JsonSerializable(typeof(ReopenedRoofInfo))]
 [JsonSerializable(typeof(ReopenedShaftOpeningInfo))]
+[JsonSerializable(typeof(ReopenedStairInfo))]
+[JsonSerializable(typeof(ReopenedSectionInfo))]
 [JsonSerializable(typeof(ViewportRoomElement))]
 [JsonSerializable(typeof(ViewportTextLabel))]
 [JsonSerializable(typeof(TextNoteElement))]

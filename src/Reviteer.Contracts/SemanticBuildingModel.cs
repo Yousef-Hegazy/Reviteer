@@ -85,7 +85,20 @@ public sealed record ColumnElement(string Id, string LevelId, Point2 Position, C
     public string? SourceLayer { get; init; }
 }
 public sealed record BeamElement(string Id, string LevelId, Point3 Start, Point3 End, double WidthMm, double DepthMm);
-public sealed record StairElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double WidthMm, double RiserHeightMm, double TreadDepthMm, int RiserCount);
+public sealed record StairRunSpec(Point2 Start, Point2 End, double WidthMm, int RiserCount, double BaseElevationOffsetMm = 0);
+public sealed record StairLandingSpec(IReadOnlyList<Point2> Boundary, double ElevationOffsetMm = 0, double ThicknessMm = 200);
+public sealed record StairElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double WidthMm, double RiserHeightMm, double TreadDepthMm, int RiserCount)
+{
+    public string? TopLevelId { get; init; }
+    public double BaseOffsetMm { get; init; }
+    public double TopOffsetMm { get; init; }
+    public string? FamilyName { get; init; }
+    public string? SourceLayer { get; init; }
+    public IReadOnlyList<StairRunSpec> Runs { get; init; } = [];
+    public IReadOnlyList<StairLandingSpec> Landings { get; init; } = [];
+    public IReadOnlyList<string> SourceEntityIds { get; init; } = [];
+    public IReadOnlyList<string> MissingInputs { get; init; } = [];
+}
 public sealed record RampElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double RiseMm, double ThicknessMm);
 public sealed record CeilingElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double HeightMm, double ThicknessMm);
 public sealed record RoofElement(string Id, string LevelId, IReadOnlyList<Point2> Boundary, double ThicknessMm, double SlopePercent)

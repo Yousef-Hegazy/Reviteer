@@ -117,7 +117,15 @@ public sealed class MultiStoryStackingSolver
             .SelectMany(f => f.Stairs)
             .OrderBy(s => levelRank[s.LevelId])
             .ThenBy(s => s.Boundary.Count > 0 ? s.Boundary[0].X : 0)
-            .Select((s, i) => s with { Id = $"stair-{i + 1:D6}", Boundary = Freeze(s.Boundary) })
+            .Select((s, i) => s with
+            {
+                Id = $"stair-{i + 1:D6}",
+                Boundary = Freeze(s.Boundary),
+                Runs = Freeze(s.Runs),
+                Landings = Freeze(s.Landings.Select(l => l with { Boundary = Freeze(l.Boundary) }).ToArray()),
+                SourceEntityIds = Freeze(s.SourceEntityIds),
+                MissingInputs = Freeze(s.MissingInputs)
+            })
             .ToArray();
 
         var ramps = alignedFloors

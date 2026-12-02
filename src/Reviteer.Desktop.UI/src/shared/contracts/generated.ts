@@ -519,6 +519,13 @@ export interface OpenRevitDocumentResponse {
   readonly floors?: ReadonlyArray<ReopenedFloorInfo> | null;
   readonly roofs?: ReadonlyArray<ReopenedRoofInfo> | null;
   readonly shaftOpenings?: ReadonlyArray<ReopenedShaftOpeningInfo> | null;
+  readonly totalStairCount?: number | null;
+  readonly cadUnderlayCount?: number | null;
+  readonly stairs?: ReadonlyArray<ReopenedStairInfo> | null;
+  readonly sections?: ReadonlyArray<ReopenedSectionInfo> | null;
+  readonly activeViewStairCount?: number | null;
+  readonly activeViewDetailLevel?: string | null;
+  readonly activeViewDisplayStyle?: string | null;
 }
 
 export interface OpeningElement {
@@ -626,6 +633,10 @@ export interface ReopenedFloorPlanInfo {
   readonly textNotes?: ReadonlyArray<ReopenedTextNoteInfo> | null;
   readonly visibleDoorCount: number;
   readonly visibleWindowCount: number;
+  readonly visibleStairCount: number;
+  readonly visibleCadUnderlayCount: number;
+  readonly detailLevel?: string | null;
+  readonly displayStyle?: string | null;
 }
 
 export interface ReopenedLevelInfo {
@@ -658,12 +669,35 @@ export interface ReopenedRoofInfo {
   readonly slopePercent: number;
 }
 
+export interface ReopenedSectionInfo {
+  readonly viewName: string;
+  readonly visibleWallCount: number;
+  readonly visibleStairCount: number;
+  readonly visibleElementCount: number;
+  readonly visibleBoundsMm?: DocumentViewBoundsMm | null;
+  readonly detailLevel?: string | null;
+  readonly displayStyle?: string | null;
+}
+
 export interface ReopenedShaftOpeningInfo {
   readonly elementId: number;
   readonly baseLevelName: string;
   readonly topLevelName?: string | null;
   readonly baseOffsetMm: number;
   readonly topOffsetMm: number;
+}
+
+export interface ReopenedStairInfo {
+  readonly elementId: number;
+  readonly typeName: string;
+  readonly baseLevelName: string;
+  readonly topLevelName?: string | null;
+  readonly actualRiserCount: number;
+  readonly actualRiserHeightMm: number;
+  readonly actualTreadDepthMm: number;
+  readonly runCount: number;
+  readonly landingCount: number;
+  readonly materialName?: string | null;
 }
 
 export interface ReopenedTextNoteInfo {
@@ -749,6 +783,29 @@ export interface StairElement {
   readonly riserHeightMm: number;
   readonly treadDepthMm: number;
   readonly riserCount: number;
+  readonly topLevelId?: string | null;
+  readonly baseOffsetMm: number;
+  readonly topOffsetMm: number;
+  readonly familyName?: string | null;
+  readonly sourceLayer?: string | null;
+  readonly runs: ReadonlyArray<StairRunSpec>;
+  readonly landings: ReadonlyArray<StairLandingSpec>;
+  readonly sourceEntityIds: ReadonlyArray<string>;
+  readonly missingInputs: ReadonlyArray<string>;
+}
+
+export interface StairLandingSpec {
+  readonly boundary: ReadonlyArray<Point2>;
+  readonly elevationOffsetMm: number;
+  readonly thicknessMm: number;
+}
+
+export interface StairRunSpec {
+  readonly start: Point2;
+  readonly end: Point2;
+  readonly widthMm: number;
+  readonly riserCount: number;
+  readonly baseElevationOffsetMm: number;
 }
 
 export type TextHorizontalJustification = 'Left' | 'Center' | 'Right';

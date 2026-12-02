@@ -122,6 +122,12 @@ public sealed class ViewGenerationPlanner : IViewGenerationPlanner
             var maxZ = orderedLevels.Length > 0 ? orderedLevels[^1].ElevationMm + 4500.0 : 4500.0;
             var centerX = (bounds.MinX + bounds.MaxX) * 0.5;
             var centerY = (bounds.MinY + bounds.MaxY) * 0.5;
+            if (model.Stairs.Count > 0 && model.Stairs[0].Boundary.Count > 0)
+            {
+                var stairPts = model.Stairs[0].Boundary;
+                centerX = (stairPts.Min(p => p.X) + stairPts.Max(p => p.X)) * 0.5;
+                centerY = (stairPts.Min(p => p.Y) + stairPts.Max(p => p.Y)) * 0.5;
+            }
             var sectionTemplate = ResolveTemplateName(request.Profile, GeneratedViewKind.Section);
 
             for (var i = 0; i < sectionCount; i++)

@@ -4,7 +4,7 @@ using Reviteer.RevitBridge.Features.ExecutionHost;
 
 namespace Reviteer.RevitBridge.Features.ModelBuilder;
 
-public enum ModelBuildPass { Levels, Grids, Walls, Columns, Floors, Roofs, Shafts, Openings, Rooms, TextNotes }
+public enum ModelBuildPass { Levels, Grids, Walls, Columns, Floors, Roofs, Shafts, Stairs, Openings, Rooms, TextNotes }
 public sealed record PlannedModelPass(ModelBuildPass Pass, IReadOnlyList<object> Elements);
 
 /// <summary>Runs on Revit's UI thread. Each pass must commit or roll back atomically.</summary>
@@ -70,7 +70,7 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
             }
             token.ThrowIfCancellationRequested();
             var meaningfulCreated = passes
-                .Where(p => p.PassName is nameof(ModelBuildPass.Walls) or nameof(ModelBuildPass.Columns) or nameof(ModelBuildPass.Floors) or nameof(ModelBuildPass.Roofs) or nameof(ModelBuildPass.Shafts) or nameof(ModelBuildPass.Openings))
+                .Where(p => p.PassName is nameof(ModelBuildPass.Walls) or nameof(ModelBuildPass.Columns) or nameof(ModelBuildPass.Floors) or nameof(ModelBuildPass.Roofs) or nameof(ModelBuildPass.Shafts) or nameof(ModelBuildPass.Stairs) or nameof(ModelBuildPass.Openings))
                 .Sum(p => p.CreatedCount);
             var finalWarnings = BuildWarningAggregator.Aggregate(preflightWarnings.Concat(passes.SelectMany(p => p.Warnings)));
             if (meaningfulCreated == 0)
@@ -107,6 +107,7 @@ public static class ModelBuildPlan
         var floors = Validate(model.FloorSlabs, x => x.Id, allIds);
         var roofs = Validate(model.Roofs, x => x.Id, allIds);
         var shafts = Validate(model.ShaftOpenings, x => x.Id, allIds);
+        var stairs = Validate(model.Stairs, x => x.Id, allIds);
         var openings = Validate(model.Openings, x => x.Id, allIds);
         var rooms = Validate(model.Rooms, x => x.Id, allIds);
         var textNotes = Validate(model.TextNotes, x => x.Id, allIds);
@@ -128,16 +129,22 @@ public static class ModelBuildPlan
             if (shaft.TopLevelId is not null && !levelIds.Contains(shaft.TopLevelId))
                 throw new ArgumentException($"Unknown level '{shaft.TopLevelId}'.", nameof(model));
         }
+        foreach (var stair in stairs)
+        {
+            if (stair.TopLevelId is not null && !levelIds.Contains(stair.TopLevelId))
+                throw new ArgumentException($"Unknown level '{stair.TopLevelId}'.", nameof(model));
+        }
         foreach (var id in walls.Select(x => x.LevelId).Concat(columns.Select(x => x.LevelId))
                      .Concat(floors.Select(x => x.LevelId)).Concat(roofs.Select(x => x.LevelId))
-                     .Concat(shafts.Select(x => x.LevelId)).Concat(rooms.Select(x => x.LevelId))
+                     .Concat(shafts.Select(x => x.LevelId)).Concat(stairs.Select(x => x.LevelId))
+                     .Concat(rooms.Select(x => x.LevelId))
                      .Concat(textNotes.Select(x => x.LevelId)))
             if (!levelIds.Contains(id)) throw new ArgumentException($"Unknown level '{id}'.", nameof(model));
         foreach (var opening in openings)
             if (!wallIds.Contains(opening.WallId)) throw new ArgumentException($"Unknown wall '{opening.WallId}'.", nameof(model));
         return [Pass(ModelBuildPass.Levels, levels), Pass(ModelBuildPass.Grids, grids), Pass(ModelBuildPass.Walls, walls),
             Pass(ModelBuildPass.Columns, columns), Pass(ModelBuildPass.Floors, floors), Pass(ModelBuildPass.Roofs, roofs),
-            Pass(ModelBuildPass.Shafts, shafts), Pass(ModelBuildPass.Openings, openings),
+            Pass(ModelBuildPass.Shafts, shafts), Pass(ModelBuildPass.Stairs, stairs), Pass(ModelBuildPass.Openings, openings),
             Pass(ModelBuildPass.Rooms, rooms), Pass(ModelBuildPass.TextNotes, textNotes)];
     }
 
