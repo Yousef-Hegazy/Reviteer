@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-12-02 02:00:21 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 7 | Done: 39/51
+Updated UTC: 2026-12-02 02:13:07 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 7 | Done: 40/52
 
-## No milestone — Epic None (7/9 Done)
+## No milestone — Epic None (8/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -14,6 +14,7 @@ Updated UTC: 2026-12-02 02:00:21 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#70](https://github.com/Yousef-Hegazy/Reviteer/issues/70) | Classify sheet regions by title and geometry, distinguish role exclusions, and stack TextNotes/rooms per level | DONE | — | FR-01, FR-02, FR-05, FR-06, FR-11, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
 | [#71](https://github.com/Yousef-Hegazy/Reviteer/issues/71) | Verify reopened RVT per-level TextNote ownership, wall-aligned positions, and visible annex floor plan after RevitBridge reload | DONE | — | FR-02, FR-05, FR-06, FR-12 | Unknown |  |
 | [#73](https://github.com/Yousef-Hegazy/Reviteer/issues/73) | Fix Units & Alignment coordination drawer scrolling, visible triggers, warning actions, and focus return | DONE | — |  | Unknown |  |
+| [#74](https://github.com/Yousef-Hegazy/Reviteer/issues/74) | Fix Pre-Flight Exceptions layout, layer-grouped text dispositions with SHX grouping & undo, Region 4 reachability, and Partial export status | DONE | Gemini · Med | FR-01, FR-04, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
