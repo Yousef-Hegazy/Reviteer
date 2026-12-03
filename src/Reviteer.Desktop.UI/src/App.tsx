@@ -5,6 +5,7 @@ import { EnvironmentHealthAlert } from '@/features/environment-health/components
 import { HealthShell } from '@/features/health-shell/components/HealthShell';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { SettingsView } from '@/features/settings/components/SettingsView';
+import { StandardsProfileManagerView } from '@/features/standards-profiles/components/StandardsProfileManagerView';
 import { ViewportCanvas } from '@/features/viewport-3d/components/ViewportCanvas';
 import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore';
 import { Badge } from '@/shared/ui/badge';
@@ -78,14 +79,7 @@ export function App() {
               </div>
             </div>
 
-            {activeView === 'standards' && (
-              <ViewPlaceholder
-                icon="standards"
-                title={t('placeholders.standards.title')}
-                description={t('placeholders.standards.description')}
-                milestoneTag={t('placeholders.standards.tag')}
-              />
-            )}
+            {activeView === 'standards' && <StandardsProfileManagerView />}
 
             {activeView === 'reports' && (
               <ViewPlaceholder

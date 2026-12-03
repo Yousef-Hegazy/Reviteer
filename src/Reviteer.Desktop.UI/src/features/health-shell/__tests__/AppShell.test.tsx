@@ -77,8 +77,7 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Standards' }));
     expect(useShellStore.getState().activeView).toBe('standards');
-    expect(screen.getByText('Standards Profile Manager')).toBeInTheDocument();
-    expect(screen.getByText('Arriving in #33')).toBeInTheDocument();
+    expect(await screen.findByTestId('standards-view')).toBeInTheDocument();
     expect(screen.getByTestId('workspace-view')).toHaveClass('hidden');
     expect(viewportUnmounts).toBe(0);
 
