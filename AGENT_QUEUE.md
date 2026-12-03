@@ -1,7 +1,7 @@
 # Agent Queue
-Updated UTC: 2026-12-02 06:18:47 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 2 | Blocked: 4 | Done: 44/53
+Updated UTC: 2026-12-03 07:31:15 | Active: Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer | Ready: 3 | Figma Gate: 1 | Blocked: 2 | Done: 47/53
 
-## No milestone — Epic None (9/11 Done)
+## No milestone — Epic None (11/11 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -9,8 +9,8 @@ Updated UTC: 2026-12-02 06:18:47 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#61](https://github.com/Yousef-Hegazy/Reviteer/issues/61) | Verify live Revit 2027 TextNote export and saved/reopened RVT round-trip | DONE | — · Med |  | Unknown |  |
 | [#62](https://github.com/Yousef-Hegazy/Reviteer/issues/62) | Add legacy xarb.shx Arabic SHX cipher transliteration during CAD text normalization | DONE | — · Med |  | Unknown |  |
 | [#63](https://github.com/Yousef-Hegazy/Reviteer/issues/63) | Fix CAD coordination intake: roles, units, known-distance check, trusted XREFs, namespaces, and Revit shared coordinates | DONE | Gemini · High | FR-01, FR-04, NFR-01, NFR-07, SEC-03 | Unknown |  |
-| [#64](https://github.com/Yousef-Hegazy/Reviteer/issues/64) | Verify live Revit 2027 shared coordinates and control-point round-trip after RevitBridge reload | BLOCKED (missing Depends on) | — · Med |  | Unknown |  |
-| [#69](https://github.com/Yousef-Hegazy/Reviteer/issues/69) | Coordination Handoff: RVT Linking at Validated Coordinates & Revised DWG Diff/Preservation | BLOCKED (#38, #64) | — · Med | FR-16, NFR-04, NFR-07 | Unknown |  |
+| [#64](https://github.com/Yousef-Hegazy/Reviteer/issues/64) | Verify live Revit 2027 shared coordinates and control-point round-trip after RevitBridge reload | DONE | — · Med |  | Unknown |  |
+| [#69](https://github.com/Yousef-Hegazy/Reviteer/issues/69) | Coordination Handoff: RVT Linking at Validated Coordinates & Revised DWG Diff/Preservation | DONE | — · Med | FR-16, NFR-04, NFR-07 | Unknown |  |
 | [#70](https://github.com/Yousef-Hegazy/Reviteer/issues/70) | Classify sheet regions by title and geometry, distinguish role exclusions, and stack TextNotes/rooms per level | DONE | — | FR-01, FR-02, FR-05, FR-06, FR-11, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
 | [#71](https://github.com/Yousef-Hegazy/Reviteer/issues/71) | Verify reopened RVT per-level TextNote ownership, wall-aligned positions, and visible annex floor plan after RevitBridge reload | DONE | — | FR-02, FR-05, FR-06, FR-12 | Unknown |  |
 | [#73](https://github.com/Yousef-Hegazy/Reviteer/issues/73) | Fix Units & Alignment coordination drawer scrolling, visible triggers, warning actions, and focus return | DONE | — |  | Unknown |  |
@@ -55,7 +55,7 @@ Updated UTC: 2026-12-02 06:18:47 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#28](https://github.com/Yousef-Hegazy/Reviteer/issues/28) | S2-05 / Full Bilingual EN (LTR) & AR (RTL) Localization + Light/Dark Theme Polish Across Shell & Slices | DONE | Gemini · Med | NFR-09, FR-05 | #27 | UI/shared/i18n/, UI/shared/theme/ |
 | [#44](https://github.com/Yousef-Hegazy/Reviteer/issues/44) | S2-06: Desktop Host Interactive IPC Wiring (Browse, Profiles, Validate, Preview) & Dev Revit .addin Script | DONE | Codex · Med | FR-01, FR-08, FR-11, FR-12, FR-13, NFR-01, SEC-03 | None | Reviteer.Desktop/Features/ConversionPipeline/, scripts/register-revit-dev.ps1 |
 
-## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (8/10 Done)
+## Sprint 3: Multi-Story, KSA Standards & PDF/OCR Importer — Epic [#5](https://github.com/Yousef-Hegazy/Reviteer/issues/5) (9/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ Updated UTC: 2026-12-02 06:18:47 | Active: Sprint 3: Multi-Story, KSA Standards 
 | [#30](https://github.com/Yousef-Hegazy/Reviteer/issues/30) | S3-02 / 3-Tier Height Resolution Cascade (Elevation/Schedule Extract -> Profile Defaults -> Level Binding) | DONE | Codex · Med | FR-07, NFR-07 | #31 | Reviteer.Enrichment/Features/HeightCascade/ |
 | [#31](https://github.com/Yousef-Hegazy/Reviteer/issues/31) | S3-03 / KSA Central Najdi + SBC 1101 Compliance Advisory Rules & Partner-Office Profile Pack | DONE | Codex · Med | FR-08, FR-09 | #30 | Reviteer.Standards/Features/KsaPresets/, Reviteer.Enrichment/Features/ComplianceAdvisories/ |
 | [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | DONE | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
-| [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
+| [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | DONE | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
 | [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | DONE | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
 | [#65](https://github.com/Yousef-Hegazy/Reviteer/issues/65) | Extract hosted doors/windows from blocks, attributes, and linework candidates with uncertain/unhosted review | DONE | — · Med | FR-06, FR-07, NFR-01, NFR-07 | Unknown |  |
 | [#66](https://github.com/Yousef-Hegazy/Reviteer/issues/66) | Support ARC and polyline bulge geometry and detect silently dropped source entities | DONE | — · Med | FR-06, NFR-07, NFR-08 | Unknown |  |
