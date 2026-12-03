@@ -521,5 +521,109 @@
     "retry": "Check Connection / Retry",
     "troubleshooting": "First-time setup / Troubleshooting",
     "noMapped": "No layers are mapped to Revit elements yet — open Exceptions to map your walls/doors first"
+  },
+  "standards": {
+    "rail": {
+      "label": "Standards Profiles",
+      "firmProfiles": "Firm Profiles",
+      "regionalPresets": "Regional Presets"
+    },
+    "actions": {
+      "newProfile": "New Profile",
+      "createProfile": "Create Profile",
+      "deleteProfile": "Delete",
+      "export": "Export",
+      "importPdf": "Import PDF Standards",
+      "cancel": "Cancel",
+      "saveChanges": "Save Changes"
+    },
+    "metrics": {
+      "groundFloor": "Ground Floor",
+      "typicalFloor": "Typical Floor",
+      "minBedroom": "Min Bedroom",
+      "najdiParapet": "Najdi Parapet"
+    },
+    "tabs": {
+      "layers": "Layer Mappings",
+      "heights": "Heights & Dimensions",
+      "advisories": "SBC 1101 Advisories",
+      "families": "Family Bindings"
+    },
+    "table": {
+      "filterPlaceholder": "Filter CAD layers or families...",
+      "allStatuses": "All Statuses",
+      "statusMapped": "Mapped",
+      "statusReview": "Review",
+      "colCadLayer": "CAD Layer",
+      "colElement": "Element",
+      "colRevitType": "Revit Wall / Family Type",
+      "colStatus": "Status"
+    },
+    "elements": {
+      "wallsExterior": "Exterior Wall",
+      "wallsInterior": "Interior Wall",
+      "parapets": "Stepped Parapet",
+      "doors": "Main Entrance",
+      "windows": "Habitable Window",
+      "columns": "Structural Column",
+      "slabs": "Floor Slab"
+    },
+    "defaults": {
+      "colParameter": "Parameter",
+      "colValue": "Value",
+      "doorHead": "Door Head Height",
+      "windowSill": "Window Sill Height",
+      "wetAreaDrop": "Wet Area Slab Drop"
+    },
+    "advisories": {
+      "colRule": "Compliance Rule",
+      "colThreshold": "Threshold",
+      "maxGroundHeight": "Max Ground Floor Height",
+      "minHabitableCeiling": "Min Habitable Ceiling Height",
+      "maxWwr": "Max South/West WWR",
+      "steppedParapet": "Require Stepped Najdi Parapet"
+    },
+    "families": {
+      "colCategory": "Category",
+      "colRevitFamily": "Revit Family",
+      "fallback": "Fallback Family"
+    },
+    "newDialog": {
+      "title": "Create Firm Profile",
+      "description": "Start from a regional preset or existing firm profile.",
+      "nameLabel": "Profile Name",
+      "namePlaceholder": "e.g., Riyadh Studio 2027",
+      "basePresetLabel": "Base Preset"
+    },
+    "pdfSheet": {
+      "title": "Review Extracted Rules",
+      "subtitle": "{{fileName}} · {{total}} rules found, {{reviewCount}} needs review",
+      "statusLocalComplete": "Local offline scan complete · {{count}} low-confidence item highlighted",
+      "statusCloudComplete": "Cloud re-scan complete · all rules verified",
+      "modeOffline": "Offline",
+      "modeCloud": "Cloud OCR",
+      "selectAll": "Select all rules",
+      "selectRule": "Select rule {{rule}}",
+      "colRuleFound": "Rule Found",
+      "colMapsTo": "Maps To",
+      "colConfidence": "Confidence",
+      "confidenceReview": "Review",
+      "confidenceCheck": "Check",
+      "cloudQuota": "{{count}} cloud checks remaining",
+      "rescanLowConfidence": "Re-scan Low Confidence",
+      "saveToProfile": "Save to Profile"
+    },
+    "toasts": {
+      "profileCreated": "Created profile '{{name}}'",
+      "profileDeleted": "Deleted profile '{{name}}'",
+      "defaultsSaved": "Saved profile dimensions",
+      "exported": "Exported '{{name}}'",
+      "cloudRescanDone": "Low-confidence rules re-scanned",
+      "rulesSaved": "Saved {{count}} rules to profile",
+      "saveFailed": "Failed to save profile",
+      "deleteFailed": "Failed to delete profile",
+      "importFailed": "Failed to import PDF standards",
+      "rescanFailed": "Failed to re-scan rules"
+    }
   }
 }

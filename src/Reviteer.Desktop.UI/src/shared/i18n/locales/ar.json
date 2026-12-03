@@ -521,5 +521,109 @@
     "retry": "تحقق من الاتصال / إعادة المحاولة",
     "troubleshooting": "الإعداد الأولي / استكشاف الأخطاء",
     "noMapped": "لم تُعيّن أي طبقات إلى عناصر Revit بعد — افتح الاستثناءات لتعيين الجدران والأبواب أولاً"
+  },
+  "standards": {
+    "rail": {
+      "label": "ملفات المعايير",
+      "firmProfiles": "ملفات المكتب",
+      "regionalPresets": "قوالب إقليمية"
+    },
+    "actions": {
+      "newProfile": "ملف جديد",
+      "createProfile": "إنشاء ملف",
+      "deleteProfile": "حذف",
+      "export": "تصدير",
+      "importPdf": "استيراد معايير PDF",
+      "cancel": "إلغاء",
+      "saveChanges": "حفظ التغييرات"
+    },
+    "metrics": {
+      "groundFloor": "الدور الأرضي",
+      "typicalFloor": "الدور المتكرر",
+      "minBedroom": "أدنى مساحة غرفة",
+      "najdiParapet": "السترة النجدية"
+    },
+    "tabs": {
+      "layers": "ربط الطبقات",
+      "heights": "الارتفاعات والأبعاد",
+      "advisories": "قواعد الامتثال SBC 1101",
+      "families": "ربط العائلات"
+    },
+    "table": {
+      "filterPlaceholder": "تصفية طبقات CAD أو العائلات...",
+      "allStatuses": "كل الحالات",
+      "statusMapped": "مؤكد",
+      "statusReview": "مراجعة",
+      "colCadLayer": "طبقة CAD",
+      "colElement": "العنصر",
+      "colRevitType": "نوع الجدار / العائلة",
+      "colStatus": "الحالة"
+    },
+    "elements": {
+      "wallsExterior": "جدار خارجي",
+      "wallsInterior": "جدار داخلي",
+      "parapets": "سترة متدرجة",
+      "doors": "المدخل الرئيسي",
+      "windows": "نافذة معيشة",
+      "columns": "عمود إنشائي",
+      "slabs": "بلاطة أرضية"
+    },
+    "defaults": {
+      "colParameter": "المعامل",
+      "colValue": "القيمة",
+      "doorHead": "ارتفاع عتب الباب",
+      "windowSill": "ارتفاع جلسة النافذة",
+      "wetAreaDrop": "هبوط بلاطة دورات المياه"
+    },
+    "advisories": {
+      "colRule": "قاعدة الامتثال",
+      "colThreshold": "الحد",
+      "maxGroundHeight": "أقصى ارتفاع للدور الأرضي",
+      "minHabitableCeiling": "أدنى ارتفاع لسقف الغرف",
+      "maxWwr": "أقصى نسبة نوافذ جنوب/غرب",
+      "steppedParapet": "اشتراط السترة النجدية المتدرجة"
+    },
+    "families": {
+      "colCategory": "التصنيف",
+      "colRevitFamily": "عائلة Revit",
+      "fallback": "العائلة الاحتياطية"
+    },
+    "newDialog": {
+      "title": "إنشاء ملف مكتب جديد",
+      "description": "ابدأ من قالب إقليمي أو ملف مكتب حالي.",
+      "nameLabel": "اسم الملف",
+      "namePlaceholder": "مثال: استوديو الرياض 2027",
+      "basePresetLabel": "القالب الأساسي"
+    },
+    "pdfSheet": {
+      "title": "مراجعة القواعد المستخرجة",
+      "subtitle": "{{fileName}} · تم استخراج {{total}} قواعد، {{reviewCount}} تتطلب مراجعة",
+      "statusLocalComplete": "اكتمل الفحص المحلي · تم تمييز {{count}} عنصر منخفض الثقة",
+      "statusCloudComplete": "اكتمل الفحص السحابي · تم التحقق من جميع القواعد",
+      "modeOffline": "محلي",
+      "modeCloud": "فحص سحابي",
+      "selectAll": "تحديد كل القواعد",
+      "selectRule": "تحديد القاعدة {{rule}}",
+      "colRuleFound": "القاعدة المستخرجة",
+      "colMapsTo": "الربط المستهدف",
+      "colConfidence": "الثقة",
+      "confidenceReview": "مراجعة",
+      "confidenceCheck": "تحقق",
+      "cloudQuota": "{{count}} فحوصات سحابية متاحة",
+      "rescanLowConfidence": "إعادة الفحص السحابي",
+      "saveToProfile": "حفظ في الملف"
+    },
+    "toasts": {
+      "profileCreated": "تم إنشاء الملف '{{name}}'",
+      "profileDeleted": "تم حذف الملف '{{name}}'",
+      "defaultsSaved": "تم حفظ أبعاد الملف",
+      "exported": "تم تصدير '{{name}}'",
+      "cloudRescanDone": "تمت إعادة فحص القواعد منخفضة الثقة",
+      "rulesSaved": "تم حفظ {{count}} قواعد في الملف",
+      "saveFailed": "تعذر حفظ الملف",
+      "deleteFailed": "تعذر حذف الملف",
+      "importFailed": "تعذر استيراد معايير PDF",
+      "rescanFailed": "تعذر إعادة فحص القواعد"
+    }
   }
 }

@@ -10,6 +10,10 @@ export const queryKeys = {
     profiles: () => [...queryKeys.projectImport.all, 'profiles'] as const,
     poll: (jobId: string | null) => [...queryKeys.projectImport.all, 'poll', jobId] as const,
   },
+  standards: {
+    all: ['standards'] as const,
+    profiles: () => [...queryKeys.standards.all, 'profiles'] as const,
+  },
 };
 
 export function createQueryClient(): QueryClient {
