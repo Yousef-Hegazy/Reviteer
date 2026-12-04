@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Photino.NET;
+using Reviteer.Desktop.Features.AiProviders;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.DesktopSettings;
@@ -225,6 +226,7 @@ public static partial class Program
         services.AddStandardsIpc();
         services.AddEnvironmentHealth();
         services.AddScopedMcpTools();
+        services.AddAiProviders();
         services.AddSingleton<IpcDispatcher>();
     }
 
