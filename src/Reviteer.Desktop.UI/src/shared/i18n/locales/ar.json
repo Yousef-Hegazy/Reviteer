@@ -526,7 +526,17 @@
     "rail": {
       "label": "ملفات المعايير",
       "firmProfiles": "ملفات المكتب",
+      "noFirmProfiles": "لا توجد ملفات مكتب بعد",
       "regionalPresets": "قوالب إقليمية"
+    },
+    "presets": {
+      "global-aia-metric": "معيار AIA العالمي — متري",
+      "global-iso19650-metric": "معيار ISO 19650 العالمي — متري",
+      "ksa-central-najdi-commercial-transitional": "النجدي المركزي (الرياض) — تجاري انتقالي",
+      "ksa-central-najdi-villa-contemporary": "النجدي المركزي (الرياض) — فيلا معاصرة",
+      "ksa-central-najdi-villa-traditional": "النجدي المركزي (الرياض) — فيلا تقليدية",
+      "ksa-central-najdi-villa-transitional": "النجدي المركزي (الرياض) — فيلا انتقالية",
+      "ksa-partner-office-riyadh": "الرياض — سكني ومتعدد الاستخدامات"
     },
     "actions": {
       "newProfile": "ملف جديد",
@@ -535,7 +545,12 @@
       "export": "تصدير",
       "importPdf": "استيراد معايير PDF",
       "cancel": "إلغاء",
-      "saveChanges": "حفظ التغييرات"
+      "saveChanges": "حفظ التغييرات",
+      "retry": "إعادة المحاولة"
+    },
+    "error": {
+      "title": "تعذر تحميل ملفات المعايير",
+      "description": "لم يتم إرجاع أي ملفات من مضيف سطح المكتب. أعد بناء التطبيق أو تشغيله ثم حاول مرة أخرى."
     },
     "metrics": {
       "groundFloor": "الدور الأرضي",

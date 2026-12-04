@@ -21,7 +21,12 @@ public interface IOutputPicker
     Task<string?> PickOutputAsync(string? initialDirectory, string? defaultFileName);
 }
 
-public sealed class NativeCadPicker : ICadPicker, IOutputPicker
+public interface IPdfPicker
+{
+    Task<string?> PickPdfAsync(string? initialDirectory = null);
+}
+
+public sealed class NativeCadPicker : ICadPicker, IOutputPicker, IPdfPicker
 {
     private int outputDialogOpen;
     public PhotinoWindow? Window { private get; set; }
@@ -29,6 +34,14 @@ public sealed class NativeCadPicker : ICadPicker, IOutputPicker
     public Task<string[]> PickAsync(string? initialDirectory) =>
         (Window ?? throw new InvalidOperationException("Window is not ready."))
         .ShowOpenFileAsync("Select CAD files", initialDirectory ?? string.Empty, true, [("CAD files", ["*.dwg", "*.dxf"])]);
+
+    public async Task<string?> PickPdfAsync(string? initialDirectory = null)
+    {
+        var files = await (Window ?? throw new InvalidOperationException("Window is not ready."))
+            .ShowOpenFileAsync("Import PDF Standards", initialDirectory ?? string.Empty, false, [("PDF documents", ["*.pdf"])])
+            .ConfigureAwait(false);
+        return files.Length > 0 ? files[0] : null;
+    }
 
     public async Task<string?> PickOutputAsync(string? initialDirectory, string? defaultFileName)
     {

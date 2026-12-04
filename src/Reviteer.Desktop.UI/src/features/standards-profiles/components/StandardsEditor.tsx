@@ -1,5 +1,5 @@
 import { Download, FileUp, Trash2 } from 'lucide-react';
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
@@ -17,8 +17,7 @@ interface StandardsEditorProps {
 }
 
 export function StandardsEditor({ item, fallbackProfileId }: StandardsEditorProps) {
-  const { t } = useTranslation();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { t, i18n } = useTranslation();
 
   const openPdfDrawer = useStandardsStore((s) => s.openPdfDrawer);
   const setSelectedProfileId = useStandardsStore((s) => s.setSelectedProfileId);
@@ -26,18 +25,26 @@ export function StandardsEditor({ item, fallbackProfileId }: StandardsEditorProp
   const importPdfMutation = useImportPdfStandardsMutation();
   const deleteProfileMutation = useDeleteStandardsProfileMutation();
 
+  const displayName = item.isReadOnlyPreset
+    ? t(`standards.presets.${item.id}`, { defaultValue: item.profile.name })
+    : item.profile.name;
+
   const subtitle = useMemo(() => {
     const style = item.profile.regionalStyle;
     if (!style) return item.profile.fallbackFamily;
+    const regionLabel =
+      i18n.language === 'ar' && style.regionNameAr
+        ? style.regionNameAr
+        : style.regionName;
     return [
-      style.regionName,
+      regionLabel,
       style.buildingTypology,
       item.profile.complianceAdvisories?.codeReference,
     ]
       .filter(Boolean)
       .slice(0, 2)
       .join(' · ');
-  }, [item]);
+  }, [i18n.language, item]);
 
   const handleExport = () => {
     const blob = new Blob([JSON.stringify(item.profile, null, 2)], {
@@ -52,23 +59,16 @@ export function StandardsEditor({ item, fallbackProfileId }: StandardsEditorProp
     toast.success(t('standards.toasts.exported', { name: item.profile.name }));
   };
 
-  const handleImportPdfTrigger = async (fileName?: string) => {
-    const targetName = fileName ?? 'Firm_CAD_Handbook_2026.pdf';
+  const handleImportPdfTrigger = async () => {
     try {
-      const result = await importPdfMutation.mutateAsync(targetName);
-      openPdfDrawer(result);
+      const result = await importPdfMutation.mutateAsync(undefined);
+      if (result) {
+        openPdfDrawer(result);
+      }
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : t('standards.toasts.importFailed'),
       );
-    }
-  };
-
-  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (file) {
-      void handleImportPdfTrigger(file.name);
     }
   };
 
@@ -92,20 +92,12 @@ export function StandardsEditor({ item, fallbackProfileId }: StandardsEditorProp
       aria-label={item.profile.name}
       className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto p-10 text-start"
     >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".pdf,application/pdf"
-        className="hidden"
-        onChange={handleFileChange}
-        aria-label={t('standards.actions.importPdf')}
-      />
 
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-baseline gap-3">
             <h1 className="text-[28px] font-semibold tracking-tight text-foreground leading-9">
-              {item.profile.name}
+              {displayName}
             </h1>
             <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {item.version}

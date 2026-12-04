@@ -45,19 +45,19 @@ export function useDeleteStandardsProfileMutation() {
 
 export function useImportPdfStandardsMutation() {
   return useMutation({
-    mutationFn: (fileName: string) => importPdfStandards(fileName),
+    mutationFn: (filePath?: string) => importPdfStandards(filePath),
   });
 }
 
 export function useRescanPdfRulesMutation() {
   return useMutation({
     mutationFn: ({
-      fileName,
+      filePath,
       rules,
     }: {
-      fileName: string;
+      filePath: string;
       rules: readonly ExtractedPdfRule[];
-    }) => rescanLowConfidencePdfRules(fileName, rules),
+    }) => rescanLowConfidencePdfRules(filePath, rules),
   });
 }
 

@@ -18,8 +18,12 @@ public interface ICloudOcrProxy
 /// <summary>Extracts local digital text first, then offline OCR; cloud access requires explicit consent.</summary>
 public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy? cloudProxy = null)
 {
-    public async Task<PdfImportResult> ImportAsync(string path, PdfImportOptions? options = null,
-        CancellationToken cancellationToken = default)
+    public Task<PdfImportResult> ImportAsync(string path, PdfImportOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        ImportAsync(path, options, null, cancellationToken);
+
+    public async Task<PdfImportResult> ImportAsync(string path, PdfImportOptions? options,
+        Action<int, int>? reportProgress, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (!string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase))
@@ -29,6 +33,7 @@ public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy?
             throw new ArgumentOutOfRangeException(nameof(options));
 
         var input = await PdfTextExtractor.ExtractAsync(path, cancellationToken).ConfigureAwait(false);
+        reportProgress?.Invoke(0, input.Count);
         var pages = new List<PdfImportPage>(input.Count);
         foreach (var page in input)
         {
@@ -36,6 +41,7 @@ public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy?
             if (!string.IsNullOrWhiteSpace(page.Text))
             {
                 pages.Add(new(page.Number, PdfImportSource.Digital, page.Text, page.Rows, null, null));
+                reportProgress?.Invoke(pages.Count, input.Count);
                 continue;
             }
 
@@ -69,6 +75,7 @@ public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy?
             }
             else if (degraded && limitation is null) limitation = "Local OCR confidence is below the threshold; the page requires review.";
             pages.Add(new(page.Number, source, text, page.Rows, confidence, limitation));
+            reportProgress?.Invoke(pages.Count, input.Count);
         }
         return new(pages);
     }

@@ -184,7 +184,11 @@ public sealed partial class IpcDispatcher
 
         try
         {
-            response = await handler.HandleAsync(request, cancellationToken).ConfigureAwait(false);
+            response = handler is IProgressIpcRequestHandler progressHandler
+                ? await progressHandler.HandleAsync(request, payload => SendResponseSerialized(
+                    new IpcResponseEnvelope($"progress-{request.Id}", true, payload), sendResponse),
+                    cancellationToken).ConfigureAwait(false)
+                : await handler.HandleAsync(request, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

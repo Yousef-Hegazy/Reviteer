@@ -81,6 +81,7 @@ export function PdfRuleReviewSheet() {
   const closeDrawer = useStandardsStore((s) => s.closePdfDrawer);
   const selectedProfileId = useStandardsStore((s) => s.selectedProfileId);
   const pdfFileName = useStandardsStore((s) => s.pdfFileName);
+  const pdfFilePath = useStandardsStore((s) => s.pdfFilePath);
   const usedCloudOcr = useStandardsStore((s) => s.usedCloudOcr);
   const cloudChecksRemaining = useStandardsStore((s) => s.cloudChecksRemaining);
   const extractedRules = useStandardsStore((s) => s.extractedRules);
@@ -103,7 +104,7 @@ export function PdfRuleReviewSheet() {
   const handleRescan = async () => {
     try {
       const result = await rescanMutation.mutateAsync({
-        fileName: pdfFileName,
+        filePath: pdfFilePath,
         rules: extractedRules,
       });
       applyRescanResult(result);

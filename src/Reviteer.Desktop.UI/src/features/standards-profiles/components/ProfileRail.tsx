@@ -28,6 +28,11 @@ export function ProfileRail({ profiles }: ProfileRailProps) {
           <div className="px-2 pb-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
             {t('standards.rail.firmProfiles')}
           </div>
+          {firmProfiles.length === 0 && (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">
+              {t('standards.rail.noFirmProfiles')}
+            </p>
+          )}
           {firmProfiles.map((item) => {
             const isSelected = item.id === selectedProfileId;
             return (
@@ -58,6 +63,9 @@ export function ProfileRail({ profiles }: ProfileRailProps) {
           </div>
           {regionalPresets.map((item) => {
             const isSelected = item.id === selectedProfileId;
+            const displayName = item.isReadOnlyPreset
+              ? t(`standards.presets.${item.id}`, { defaultValue: item.profile.name })
+              : item.profile.name;
             return (
               <button
                 key={item.id}
@@ -65,13 +73,13 @@ export function ProfileRail({ profiles }: ProfileRailProps) {
                 onClick={() => setSelectedProfileId(item.id)}
                 aria-current={isSelected ? 'true' : undefined}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-sm px-2 py-2 text-start text-[13px] transition-colors',
+                  'flex w-full items-center justify-between gap-2 rounded-sm px-2 py-2 text-start text-[13px] leading-snug transition-colors',
                   isSelected
                     ? 'bg-muted font-medium text-foreground'
                     : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
                 )}
               >
-                <span className="truncate">{item.profile.name}</span>
+                <span className="line-clamp-2">{displayName}</span>
               </button>
             );
           })}

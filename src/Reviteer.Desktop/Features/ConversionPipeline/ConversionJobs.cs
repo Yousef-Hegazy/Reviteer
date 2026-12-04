@@ -296,6 +296,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<NativeCadPicker>();
         services.AddSingleton<ICadPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
         services.AddSingleton<IOutputPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
+        services.AddSingleton<IPdfPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
         services.AddSingleton(sp => new ProfileCatalog(
             roots.GetValueOrDefault(PipelineFileRole.Profile) ?? [],
             sp.GetRequiredService<IFirmProfileLoader>(),

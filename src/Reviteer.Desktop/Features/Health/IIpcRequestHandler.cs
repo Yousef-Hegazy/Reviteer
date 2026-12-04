@@ -17,3 +17,9 @@ public interface IIpcRequestHandler
     /// </summary>
     Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken);
 }
+
+public interface IProgressIpcRequestHandler : IIpcRequestHandler
+{
+    Task<IpcResponseEnvelope> HandleAsync(
+        IpcRequestEnvelope request, Action<string> reportProgress, CancellationToken cancellationToken);
+}

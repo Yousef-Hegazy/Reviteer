@@ -526,7 +526,17 @@
     "rail": {
       "label": "Standards Profiles",
       "firmProfiles": "Firm Profiles",
+      "noFirmProfiles": "No firm profiles yet",
       "regionalPresets": "Regional Presets"
+    },
+    "presets": {
+      "global-aia-metric": "Global AIA CAD Standard — Metric",
+      "global-iso19650-metric": "Global ISO 19650 — Metric",
+      "ksa-central-najdi-commercial-transitional": "Central Najdi (Riyadh) — Commercial Transitional",
+      "ksa-central-najdi-villa-contemporary": "Central Najdi (Riyadh) — Villa Contemporary",
+      "ksa-central-najdi-villa-traditional": "Central Najdi (Riyadh) — Villa Traditional",
+      "ksa-central-najdi-villa-transitional": "Central Najdi (Riyadh) — Villa Transitional",
+      "ksa-partner-office-riyadh": "Riyadh Residential & Mixed-Use"
     },
     "actions": {
       "newProfile": "New Profile",
@@ -535,7 +545,12 @@
       "export": "Export",
       "importPdf": "Import PDF Standards",
       "cancel": "Cancel",
-      "saveChanges": "Save Changes"
+      "saveChanges": "Save Changes",
+      "retry": "Retry"
+    },
+    "error": {
+      "title": "Unable to load standards profiles",
+      "description": "No profiles were returned by the desktop host. Rebuild or restart the app and try again."
     },
     "metrics": {
       "groundFloor": "Ground Floor",

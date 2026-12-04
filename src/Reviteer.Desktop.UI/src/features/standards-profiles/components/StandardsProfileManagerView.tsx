@@ -1,13 +1,19 @@
+import { AlertCircle, RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useStandardsProfilesQuery } from '@/features/standards-profiles/api/useStandardsQueries';
 import { NewProfileDialog } from '@/features/standards-profiles/components/NewProfileDialog';
 import { PdfRuleReviewSheet } from '@/features/standards-profiles/components/PdfRuleReviewSheet';
 import { ProfileRail } from '@/features/standards-profiles/components/ProfileRail';
 import { StandardsEditor } from '@/features/standards-profiles/components/StandardsEditor';
 import { useStandardsStore } from '@/features/standards-profiles/store/useStandardsStore';
+import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert';
+import { Button } from '@/shared/ui/button';
 import { Skeleton } from '@/shared/ui/skeleton';
 
 export function StandardsProfileManagerView() {
-  const { data: profiles = [], isLoading } = useStandardsProfilesQuery();
+  const { t } = useTranslation();
+  const { data: profiles = [], isLoading, isError, error, refetch } =
+    useStandardsProfilesQuery();
   const selectedProfileId = useStandardsStore((s) => s.selectedProfileId);
 
   if (isLoading && profiles.length === 0) {
@@ -19,12 +25,38 @@ export function StandardsProfileManagerView() {
     );
   }
 
+  if (isError || profiles.length === 0) {
+    return (
+      <div
+        data-testid="standards-view"
+        className="flex min-h-0 flex-1 items-center justify-center bg-background p-8 text-start"
+      >
+        <Alert className="max-w-md">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertTitle>{t('standards.error.title')}</AlertTitle>
+          <AlertDescription className="mt-2 space-y-3">
+            <p className="text-xs text-muted-foreground">
+              {error instanceof Error
+                ? error.message
+                : t('standards.error.description')}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refetch()}
+            >
+              <RefreshCw className="me-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              {t('standards.actions.retry')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
   const activeItem =
     profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
-
-  if (!activeItem) {
-    return null;
-  }
 
   return (
     <div
@@ -35,7 +67,7 @@ export function StandardsProfileManagerView() {
       <StandardsEditor
         key={activeItem.id}
         item={activeItem}
-        fallbackProfileId={profiles[0]?.id ?? ''}
+        fallbackProfileId={profiles[0].id}
       />
       <NewProfileDialog profiles={profiles} />
       <PdfRuleReviewSheet />

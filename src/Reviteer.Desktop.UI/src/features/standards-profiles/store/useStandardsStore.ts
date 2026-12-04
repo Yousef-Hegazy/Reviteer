@@ -16,6 +16,7 @@ interface StandardsState {
   isNewProfileDialogOpen: boolean;
   isPdfDrawerOpen: boolean;
   pdfFileName: string;
+  pdfFilePath: string;
   usedCloudOcr: boolean;
   cloudChecksRemaining: number;
   extractedRules: ExtractedPdfRule[];
@@ -35,13 +36,14 @@ interface StandardsState {
 }
 
 const INITIAL_STATE = {
-  selectedProfileId: 'al-riyadh-studio-2026',
+  selectedProfileId: '',
   activeTab: 'layers' as StandardsEditorTab,
   searchQuery: '',
   statusFilter: 'all' as LayerStatusFilter,
   isNewProfileDialogOpen: false,
   isPdfDrawerOpen: false,
   pdfFileName: '',
+  pdfFilePath: '',
   usedCloudOcr: false,
   cloudChecksRemaining: 5,
   extractedRules: [] as ExtractedPdfRule[],
@@ -59,6 +61,7 @@ export const useStandardsStore = create<StandardsState>((set) => ({
     set({
       isPdfDrawerOpen: true,
       pdfFileName: result.fileName,
+      pdfFilePath: result.filePath,
       usedCloudOcr: result.usedCloudOcr,
       cloudChecksRemaining: result.cloudChecksRemaining,
       extractedRules: [...result.rules],

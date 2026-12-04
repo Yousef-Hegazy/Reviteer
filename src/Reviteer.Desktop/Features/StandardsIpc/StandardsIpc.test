@@ -1,0 +1,175 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.StandardsIpc;
+using Reviteer.Standards.Features.KsaPresets;
+using Reviteer.Standards.Features.PdfImporter;
+using Reviteer.Standards.Features.PdfOcrBenchmark;
+using Reviteer.Standards.Features.ProfileLoader;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.StandardsIpc.Tests;
+
+public sealed class StandardsIpcTests : IDisposable
+{
+    private readonly string tempDir;
+
+    public StandardsIpcTests()
+    {
+        tempDir = Path.Combine(Path.GetTempPath(), $"reviteer-standards-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(tempDir))
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ListAllReturnsBuiltInKsaPresetsAndSavedFirmProfiles()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IFirmProfileLoader, FirmProfileLoader>();
+        services.AddSingleton(new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>()));
+        services.AddStandardsIpc(tempDir);
+        using var provider = services.BuildServiceProvider();
+
+        var store = provider.GetRequiredService<StandardsProfileStore>();
+        var initial = await store.ListAllAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(initial);
+        Assert.All(initial, item => Assert.True(item.IsReadOnlyPreset));
+
+        var saved = await store.SaveAsync(
+            new SaveStandardsProfileRequest(Name: "Riyadh Test Firm", BasePresetId: initial[0].Id),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("firm", saved.Category);
+        Assert.False(saved.IsReadOnlyPreset);
+
+        var afterSave = await store.ListAllAsync(TestContext.Current.CancellationToken);
+        Assert.Contains(afterSave, item => item.Id == saved.Id && item.Profile.Name == "Riyadh Test Firm");
+
+        await store.DeleteAsync(saved.Id, TestContext.Current.CancellationToken);
+        var afterDelete = await store.ListAllAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(afterDelete, item => item.Id == saved.Id);
+    }
+
+    [Fact]
+    public void ExtractRulesParsesLayersAndDimensionsFromPdfPages()
+    {
+        var result = new PdfImportResult([
+            new PdfImportPage(
+                Number: 2,
+                Source: PdfImportSource.Digital,
+                Text: "Layer A-WALL-EXT maps to exterior walls. Ground Floor height 3750 mm. Parapet 1200 mm.",
+                Rows: [],
+                Confidence: null,
+                Limitation: null),
+        ]);
+
+        var rules = PdfRuleExtractor.ExtractRules(result);
+
+        Assert.Contains(rules, r => r.TargetKind == "layer" && r.TargetField == "wallsExterior" && r.TargetValue == "A-WALL-EXT" && r.ConfidencePercent == 98);
+        Assert.Contains(rules, r => r.TargetKind == "default" && r.TargetField == "floorToFloorGroundMm" && r.TargetValue == "3750");
+        Assert.Contains(rules, r => r.TargetKind == "default" && r.TargetField == "parapetHeightMm" && r.TargetValue == "1200");
+    }
+
+    [Fact]
+    public async Task SaveProfileKeepsUserSuppliedNamesAndIdsInsideTheProfileDirectory()
+    {
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        var catalog = new KsaPresetCatalog(new FirmProfileLoader());
+        var store = new StandardsProfileStore(catalog, new FirmProfileLoader(), guard, tempDir);
+
+        var handler = new SaveProfileAliasHandler(new SaveStandardsProfileHandler(store));
+        var request = new IpcRequestEnvelope(
+            "req-1",
+            handler.Method,
+            JsonSerializer.Serialize(new SaveStandardsProfileRequest(Id: "../outside", Name: "../Valid Firm Profile")));
+
+        var response = await handler.HandleAsync(request, TestContext.Current.CancellationToken);
+        Assert.True(response.Ok);
+        Assert.Equal(Path.Combine(tempDir, "valid-firm-profile.reviteer-profile.json"),
+            Assert.Single(Directory.GetFiles(tempDir)));
+    }
+
+    [Fact]
+    public async Task ListPresetsReturnsNajdiProfilesWithSbc1101()
+    {
+        var handler = new ListKsaPresetsHandler(new KsaPresetCatalog(new FirmProfileLoader()));
+        var response = await handler.HandleAsync(new("presets", handler.Method), TestContext.Current.CancellationToken);
+
+        Assert.True(response.Ok);
+        using var payload = JsonDocument.Parse(response.PayloadJson!);
+        Assert.Contains(payload.RootElement.EnumerateArray(), preset =>
+            preset.GetProperty("id").GetString()!.StartsWith("ksa-central-najdi-", StringComparison.Ordinal) &&
+            preset.GetProperty("codeReference").GetString()!.Contains("SBC 1101", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImportPdfRequiresTrustedPathAndStreamsProgressBeforeItsResponse()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var path = Path.Combine(tempDir, "standards.pdf");
+        var pdf = new PdfDocumentBuilder();
+        var font = pdf.AddStandard14Font(Standard14Font.Helvetica);
+        pdf.AddPage(300, 300).AddText("Parapet 1200 mm", 12, new PdfPoint(20, 250), font);
+        await File.WriteAllBytesAsync(path, pdf.Build(), cancellationToken);
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IFirmProfileLoader, FirmProfileLoader>();
+        services.AddSingleton(new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>()));
+        services.AddSingleton<IPdfPicker>(new FixedPdfPicker(path));
+        services.AddStandardsIpc(tempDir);
+        using var provider = services.BuildServiceProvider();
+        var handlers = provider.GetServices<IIpcRequestHandler>().ToArray();
+        var handler = Assert.Single(handlers.OfType<ImportPdfStandardsHandler>());
+        var untrusted = new IpcRequestEnvelope("untrusted", handler.Method, JsonSerializer.Serialize(new { filePath = path }));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => handler.HandleAsync(untrusted, cancellationToken));
+
+        var dispatcher = new IpcDispatcher(handlers, NullLogger<IpcDispatcher>.Instance);
+        dispatcher.EnqueueRawMessage(JsonSerializer.Serialize(
+            new IpcRequestEnvelope("import", handler.Method), ReviteerJsonContext.Default.IpcRequestEnvelope));
+        dispatcher.Complete();
+        var responses = new ConcurrentQueue<IpcResponseEnvelope>();
+        await dispatcher.RunAsync(raw => responses.Enqueue(
+            JsonSerializer.Deserialize(raw, ReviteerJsonContext.Default.IpcResponseEnvelope)!), cancellationToken);
+
+        Assert.Collection(responses,
+            initial => AssertProgress(initial, 0),
+            finished => AssertProgress(finished, 1),
+            response =>
+            {
+                Assert.Equal("import", response.Id);
+                Assert.True(response.Ok, response.Error);
+                using var payload = JsonDocument.Parse(response.PayloadJson!);
+                Assert.Contains(payload.RootElement.GetProperty("rules").EnumerateArray(),
+                    rule => rule.GetProperty("targetField").GetString() == "parapetHeightMm" &&
+                        rule.GetProperty("targetValue").GetString() == "1200");
+            });
+
+        static void AssertProgress(IpcResponseEnvelope response, int pagesProcessed)
+        {
+            Assert.Equal("progress-import", response.Id);
+            using var payload = JsonDocument.Parse(response.PayloadJson!);
+            Assert.Equal(pagesProcessed, payload.RootElement.GetProperty("pagesProcessed").GetInt32());
+            Assert.Equal(1, payload.RootElement.GetProperty("totalPages").GetInt32());
+        }
+    }
+
+    private sealed class FixedPdfPicker(string path) : IPdfPicker
+    {
+        public Task<string?> PickPdfAsync(string? initialDirectory = null) => Task.FromResult<string?>(path);
+    }
+}

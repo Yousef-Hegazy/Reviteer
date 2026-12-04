@@ -10,6 +10,7 @@ using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.EnvironmentHealth;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.StandardsIpc;
 
 namespace Reviteer.Desktop;
 
@@ -183,6 +184,7 @@ public static partial class Program
         foreach (var (role, variable) in new[]
         {
             (PipelineFileRole.Cad, "REVITEER_IMPORT_ROOT"),
+            (PipelineFileRole.Pdf, "REVITEER_IMPORT_ROOT"),
             (PipelineFileRole.Profile, "REVITEER_PROFILE_ROOT"),
             (PipelineFileRole.Template, "REVITEER_TEMPLATE_ROOT"),
             (PipelineFileRole.Output, "REVITEER_OUTPUT_ROOT")
@@ -202,6 +204,7 @@ public static partial class Program
         if (templateRoots.Count > 0) roots[PipelineFileRole.Template] = templateRoots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         services.AddDesktopSettings();
         services.AddConversionPipeline(roots);
+        services.AddStandardsIpc();
         services.AddEnvironmentHealth();
         services.AddSingleton<IpcDispatcher>();
     }

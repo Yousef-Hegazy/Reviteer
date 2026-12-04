@@ -35,7 +35,11 @@ export function NewProfileDialog({ profiles }: NewProfileDialogProps) {
   const saveMutation = useSaveStandardsProfileMutation();
 
   const [name, setName] = useState('');
-  const [basePresetId, setBasePresetId] = useState('preset-najdi-traditional');
+  const [selectedBaseId, setSelectedBaseId] = useState('');
+  const basePresetId =
+    profiles.some((p) => p.id === selectedBaseId)
+      ? selectedBaseId
+      : (profiles[0]?.id ?? '');
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -85,14 +89,16 @@ export function NewProfileDialog({ profiles }: NewProfileDialogProps) {
             <Label htmlFor="base-preset-select">
               {t('standards.newDialog.basePresetLabel')}
             </Label>
-            <Select value={basePresetId} onValueChange={setBasePresetId}>
+            <Select value={basePresetId} onValueChange={setSelectedBaseId}>
               <SelectTrigger id="base-preset-select">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {profiles.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
-                    {item.profile.name}
+                    {item.isReadOnlyPreset
+                      ? t(`standards.presets.${item.id}`, { defaultValue: item.profile.name })
+                      : item.profile.name}
                   </SelectItem>
                 ))}
               </SelectContent>

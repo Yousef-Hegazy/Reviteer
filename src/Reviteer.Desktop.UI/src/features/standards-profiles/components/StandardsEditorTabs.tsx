@@ -202,28 +202,28 @@ export function StandardsEditorTabs({ item }: { item: StandardsProfileItem }) {
         </div>
 
         <div className="overflow-hidden rounded-sm border border-border bg-card">
-          <Table>
+          <Table className="table-fixed">
             <TableHeader>
               <TableRow className="bg-muted/60 hover:bg-muted/60">
-                <TableHead>{t('standards.table.colCadLayer')}</TableHead>
-                <TableHead>{t('standards.table.colElement')}</TableHead>
-                <TableHead>{t('standards.table.colRevitType')}</TableHead>
-                <TableHead className="text-end">{t('standards.table.colStatus')}</TableHead>
+                <TableHead className="w-[22%] px-4">{t('standards.table.colCadLayer')}</TableHead>
+                <TableHead className="w-[24%] px-4">{t('standards.table.colElement')}</TableHead>
+                <TableHead className="w-[38%] px-4">{t('standards.table.colRevitType')}</TableHead>
+                <TableHead className="w-[16%] px-4 text-end">{t('standards.table.colStatus')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredRows.map((row) => (
                 <TableRow key={row.id}>
-                  <TableCell className="font-mono text-xs text-foreground">
+                  <TableCell className="px-4 font-mono text-xs text-foreground">
                     {row.cadLayer}
                   </TableCell>
-                  <TableCell className="text-[13px] text-foreground">
+                  <TableCell className="px-4 text-[13px] text-foreground">
                     {t(row.elementLabelKey)}
                   </TableCell>
-                  <TableCell className="text-[13px] text-muted-foreground">
+                  <TableCell className="truncate px-4 text-[13px] text-muted-foreground">
                     {row.revitType}
                   </TableCell>
-                  <TableCell className="text-end">
+                  <TableCell className="px-4 text-end">
                     <span className="inline-flex items-center gap-1.5 text-xs text-foreground">
                       <span
                         className={cn(

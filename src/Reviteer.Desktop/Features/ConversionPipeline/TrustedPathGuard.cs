@@ -1,6 +1,6 @@
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
-public enum PipelineFileRole { Cad, Profile, Template, Output, State }
+public enum PipelineFileRole { Cad, Profile, Template, Output, State, Pdf, ProfileWrite }
 
 /// <summary>Validates untrusted paths against roots registered by the native host.</summary>
 public sealed class TrustedPathGuard
@@ -34,7 +34,9 @@ public sealed class TrustedPathGuard
         var allowed = role switch
         {
             PipelineFileRole.Cad => extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase),
+            PipelineFileRole.Pdf => extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Profile or PipelineFileRole.State => extension.Equals(".json", StringComparison.OrdinalIgnoreCase),
+            PipelineFileRole.ProfileWrite => full.EndsWith(".reviteer-profile.json", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Template => extension.Equals(".rte", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Output => extension.Equals(".rvt", StringComparison.OrdinalIgnoreCase),
             _ => false
@@ -43,7 +45,7 @@ public sealed class TrustedPathGuard
         lock (gate) candidates = roots.GetValueOrDefault(role) ?? [];
         if (!allowed || !candidates.Any(root => IsWithin(full, root)))
             throw new UnauthorizedAccessException("Path is outside trusted roots or has an invalid extension.");
-        RejectReparsePoints(full, role is PipelineFileRole.Output or PipelineFileRole.State);
+        RejectReparsePoints(full, role is PipelineFileRole.Output or PipelineFileRole.State or PipelineFileRole.ProfileWrite);
         return full;
     }
 
