@@ -56,6 +56,7 @@ export function isSameValidationRevision(revision: number | undefined): boolean 
 export interface OverrideSyncResult {
   readonly ok?: boolean;
   readonly revision?: number;
+  readonly fingerprint?: string;
   readonly warnings?: readonly string[];
 }
 
@@ -167,7 +168,12 @@ export async function revalidateAfterOverride(
   if (hostSyncResult && typeof hostSyncResult.revision === 'number') {
     useProjectImportStore
       .getState()
-      .setHostPreviewRevision(hostSyncResult.revision, hostSyncResult.warnings, revisionBefore);
+      .setHostPreviewRevision(
+        hostSyncResult.revision,
+        hostSyncResult.warnings,
+        revisionBefore,
+        hostSyncResult.fingerprint,
+      );
   } else {
     const request = buildActiveValidationRequest(queryClient);
     const inputKey = getConversionInputKey(request);

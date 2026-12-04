@@ -191,6 +191,7 @@ export interface ProjectImportState {
     hostPreviewRevision: number | null,
     warnings?: readonly string[],
     expectedValidationRevision?: number,
+    reviewedFingerprint?: string,
   ) => void;
   beginJobStart: () => void;
   startJob: (jobId: string, nowMs?: number, inputKey?: string | null) => void;
@@ -597,7 +598,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       };
     }),
 
-  setHostPreviewRevision: (hostPreviewRevision, warnings, expectedValidationRevision) =>
+  setHostPreviewRevision: (hostPreviewRevision, warnings, expectedValidationRevision, reviewedFingerprint) =>
     set((state) => {
       if (
         expectedValidationRevision !== undefined &&
@@ -608,6 +609,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       return {
         hostPreviewRevision,
         warnings: warnings ? dedupeStrings(warnings) : state.warnings,
+        ...(reviewedFingerprint !== undefined ? { reviewedFingerprint } : {}),
       };
     }),
 

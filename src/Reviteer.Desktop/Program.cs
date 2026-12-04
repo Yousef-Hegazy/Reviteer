@@ -11,6 +11,7 @@ using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.EnvironmentHealth;
 using Reviteer.Desktop.Features.RevitIpc;
 using Reviteer.Desktop.Features.ProcessWatchdog;
+using Reviteer.Desktop.Features.ScopedMcp;
 using Reviteer.Desktop.Features.StandardsIpc;
 
 namespace Reviteer.Desktop;
@@ -223,6 +224,7 @@ public static partial class Program
         services.AddConversionPipeline(roots);
         services.AddStandardsIpc();
         services.AddEnvironmentHealth();
+        services.AddScopedMcpTools();
         services.AddSingleton<IpcDispatcher>();
     }
 

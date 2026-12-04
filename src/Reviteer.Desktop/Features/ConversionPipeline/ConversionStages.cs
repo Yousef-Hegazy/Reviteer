@@ -548,10 +548,13 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
     public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, CancellationToken token) => BuildModelAsync(graphs, profilePath, ConversionOverrides.Empty, token);
 
     public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
-        BuildRevitAsync(model, templatePath, output, settings, overwriteExisting: false, token);
+        BuildRevitAsync(model, templatePath, output, settings, overwriteExisting: false, jobId: null, token);
 
-    public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
-        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: model.Stairs.Count > 0 ? 1 : 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
+    public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
+        BuildRevitAsync(model, templatePath, output, settings, overwriteExisting, jobId: null, token);
+
+    public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, string? jobId, CancellationToken token) =>
+        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, JobId: jobId, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: model.Stairs.Count > 0 ? 1 : 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 

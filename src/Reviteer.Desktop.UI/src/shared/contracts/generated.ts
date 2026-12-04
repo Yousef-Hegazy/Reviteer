@@ -488,6 +488,321 @@ export interface LevelStackPreviewItem {
   readonly alignmentEvidence?: string | null;
 }
 
+export interface McpApplyMappingsRequest {
+  readonly fileScopeId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+  readonly proposals: ReadonlyArray<McpMappingProposalInput>;
+  readonly idempotencyKey: string;
+}
+
+export interface McpApplyMappingsResponse {
+  readonly fileScopeId: string;
+  readonly previousRevision: number;
+  readonly newRevision: number;
+  readonly newFingerprint: string;
+  readonly appliedCount: number;
+  readonly affectedElementCount: number;
+  readonly deduplicated: boolean;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+export interface McpBuildStatusRequest {
+  readonly jobScopeId: string;
+}
+
+export interface McpBuildStatusResponse {
+  readonly jobScopeId: string;
+  readonly fileScopeId: string;
+  readonly status: string;
+  readonly outcomeKind: string;
+  readonly progressPercent: number;
+  readonly currentStage?: string | null;
+  readonly totalPlanned: number;
+  readonly totalCreated: number;
+  readonly totalSkipped: number;
+  readonly committedCounts: ReadonlyArray<McpPassCommittedCount>;
+  readonly outputAvailable: boolean;
+  readonly outputFileExistsOnDisk?: boolean | null;
+  readonly warnings: ReadonlyArray<string>;
+  readonly errors: ReadonlyArray<string>;
+  readonly warningsTruncated: boolean;
+  readonly errorsTruncated: boolean;
+}
+
+export interface McpBuildSummaryCounts {
+  readonly levels: number;
+  readonly walls: number;
+  readonly doors: number;
+  readonly windows: number;
+  readonly columns: number;
+  readonly floors: number;
+  readonly roofs: number;
+  readonly shafts: number;
+  readonly stairs: number;
+  readonly rooms: number;
+  readonly textNotes: number;
+  readonly totalElements: number;
+  readonly buildableGeometryCount: number;
+  readonly missingCategories: ReadonlyArray<string>;
+}
+
+export interface McpCancelBuildRequest {
+  readonly jobScopeId: string;
+}
+
+export interface McpCancelBuildResponse {
+  readonly jobScopeId: string;
+  readonly status: string;
+  readonly cancelled: boolean;
+}
+
+export interface McpGetStandardsProfileRequest {
+  readonly profileId: string;
+  readonly maxLayerRules: number;
+  readonly offset: number;
+}
+
+export interface McpGetStandardsProfileResponse {
+  readonly profileId: string;
+  readonly name: string;
+  readonly category: string;
+  readonly version: string;
+  readonly isReadOnlyPreset: boolean;
+  readonly defaults: FirmProfileDefaults;
+  readonly complianceAdvisories?: ComplianceAdvisoryRules | null;
+  readonly layerRules: ReadonlyArray<McpStandardsLayerRule>;
+  readonly fallbackFamily?: string | null;
+  readonly totalLayerRules: number;
+  readonly returnedLayerRules: number;
+  readonly truncated: boolean;
+}
+
+export interface McpListStandardsRequest {
+  readonly maxItems: number;
+  readonly offset: number;
+}
+
+export interface McpListStandardsResponse {
+  readonly profiles: ReadonlyArray<McpStandardsProfileDescriptor>;
+  readonly totalCount: number;
+  readonly returnedCount: number;
+  readonly truncated: boolean;
+}
+
+export interface McpMappingProposalInput {
+  readonly cadLayer: string;
+  readonly category: string;
+  readonly family: string;
+  readonly levelName: string;
+  readonly elementId?: string | null;
+  readonly applyToLayer: boolean;
+  readonly heightMm: number;
+  readonly sillMm: number;
+  readonly rationale?: string | null;
+}
+
+export interface McpPassCommittedCount {
+  readonly passName: string;
+  readonly plannedCount: number;
+  readonly createdCount: number;
+  readonly skippedCount: number;
+}
+
+export interface McpPreflightItemSummary {
+  readonly elementId: string;
+  readonly cadLayer: string;
+  readonly severity: string;
+  readonly reasonCode: string;
+  readonly suggestedCategory: string;
+  readonly suggestedFamily: string;
+  readonly levelName: string;
+}
+
+export interface McpPreflightRequest {
+  readonly fileScopeId: string;
+  readonly expectedRevision?: number | null;
+  readonly maxItems: number;
+  readonly offset: number;
+  readonly severityFilter?: string | null;
+}
+
+export interface McpPreflightResponse {
+  readonly fileScopeId: string;
+  readonly revision: number;
+  readonly fingerprint: string;
+  readonly readyCount: number;
+  readonly amberCount: number;
+  readonly redCount: number;
+  readonly textReviewCount: number;
+  readonly plannedCounts: McpBuildSummaryCounts;
+  readonly items: ReadonlyArray<McpPreflightItemSummary>;
+  readonly unknownLayers: ReadonlyArray<McpUnknownLayerSummary>;
+  readonly regions: ReadonlyArray<McpRegionSummary>;
+  readonly totalItems: number;
+  readonly returnedItems: number;
+  readonly truncated: boolean;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+export interface McpProposeMappingsRequest {
+  readonly fileScopeId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+  readonly proposals: ReadonlyArray<McpMappingProposalInput>;
+}
+
+export interface McpProposeMappingsResponse {
+  readonly fileScopeId: string;
+  readonly revision: number;
+  readonly fingerprint: string;
+  readonly proposalSetId: string;
+  readonly proposals: ReadonlyArray<McpValidatedMappingProposal>;
+  readonly validCount: number;
+  readonly rejectedCount: number;
+  readonly truncated: boolean;
+}
+
+export interface McpRegionSummary {
+  readonly regionId: string;
+  readonly elementCount: number;
+  readonly activeCount: number;
+  readonly excludedCount: number;
+  readonly status: string;
+  readonly exclusionKind: string;
+  readonly role?: string | null;
+  readonly assignedLevelName?: string | null;
+  readonly assignedElevationMm?: number | null;
+}
+
+export interface McpReopenCountCheck {
+  readonly category: string;
+  readonly committedCount: number;
+  readonly reopenedCount: number;
+  readonly delta: number;
+}
+
+export interface McpReopenQaRequest {
+  readonly jobScopeId: string;
+}
+
+export interface McpReopenQaResponse {
+  readonly jobScopeId: string;
+  readonly opened: boolean;
+  readonly parityStatus: string;
+  readonly activeViewName?: string | null;
+  readonly is3DView: boolean;
+  readonly visibleWallCount?: number | null;
+  readonly visibleElementCount?: number | null;
+  readonly totalDoorCount?: number | null;
+  readonly totalWindowCount?: number | null;
+  readonly totalFloorCount?: number | null;
+  readonly totalRoofCount?: number | null;
+  readonly totalShaftOpeningCount?: number | null;
+  readonly totalStairCount?: number | null;
+  readonly textNoteCount?: number | null;
+  readonly levelCount: number;
+  readonly floorPlanCount: number;
+  readonly sectionCount: number;
+  readonly countChecks: ReadonlyArray<McpReopenCountCheck>;
+  readonly discrepancies: ReadonlyArray<string>;
+  readonly message?: string | null;
+}
+
+export interface McpRevitReadinessResult {
+  readonly ready: boolean;
+  readonly connected: boolean;
+  readonly state: string;
+  readonly revitVersion?: string | null;
+  readonly bridgeVersion?: string | null;
+  readonly protocolVersion?: string | null;
+  readonly supportsBuild: boolean;
+  readonly supportsOpenDocument: boolean;
+  readonly capabilities: ReadonlyArray<string>;
+  readonly blockingReasons: ReadonlyArray<string>;
+  readonly checkedAtUtc: string;
+}
+
+export interface McpStandardsLayerRule {
+  readonly category: string;
+  readonly layers: ReadonlyArray<string>;
+}
+
+export interface McpStandardsProfileDescriptor {
+  readonly profileId: string;
+  readonly name: string;
+  readonly category: string;
+  readonly version: string;
+  readonly isReadOnlyPreset: boolean;
+  readonly codeReference?: string | null;
+  readonly layerRuleCount: number;
+}
+
+export interface McpStartBuildRequest {
+  readonly fileScopeId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+  readonly approvalToken: string;
+  readonly overwriteExisting: boolean;
+  readonly allowPartialExport: boolean;
+  readonly idempotencyKey?: string | null;
+}
+
+export interface McpStartBuildResponse {
+  readonly jobScopeId: string;
+  readonly fileScopeId: string;
+  readonly approvedRevision: number;
+  readonly approvedFingerprint: string;
+  readonly status: string;
+  readonly deduplicated: boolean;
+}
+
+export interface McpToolCallRequest {
+  readonly toolName: string;
+  readonly argumentsJson?: string | null;
+  readonly idempotencyKey?: string | null;
+}
+
+export interface McpToolCallResponse {
+  readonly ok: boolean;
+  readonly toolName: string;
+  readonly errorCode?: string | null;
+  readonly errorMessage?: string | null;
+  readonly payloadJson?: string | null;
+  readonly truncated: boolean;
+  readonly totalCount?: number | null;
+  readonly returnedCount?: number | null;
+}
+
+export interface McpToolDescriptor {
+  readonly name: string;
+  readonly description: string;
+  readonly isMutation: boolean;
+  readonly requiresUserApproval: boolean;
+}
+
+export interface McpUnknownLayerSummary {
+  readonly cadLayer: string;
+  readonly elementCount: number;
+  readonly suggestedCategory: string;
+}
+
+export interface McpValidatedMappingProposal {
+  readonly proposalId: string;
+  readonly cadLayer: string;
+  readonly elementId?: string | null;
+  readonly applyToLayer: boolean;
+  readonly category: string;
+  readonly family: string;
+  readonly levelName: string;
+  readonly heightMm: number;
+  readonly sillMm: number;
+  readonly isValid: boolean;
+  readonly rejectionReason?: string | null;
+  readonly affectedElementCount: number;
+  readonly rationale?: string | null;
+}
+
 export type NajdiStyleTier = 'Traditional' | 'Transitional' | 'Contemporary';
 
 export interface OpenRevitDocumentRequest {
@@ -571,6 +886,9 @@ export interface PongResponse {
   readonly status: string;
   readonly serverTimestampUtc: string;
   readonly version: string;
+  readonly protocolVersion?: string | null;
+  readonly revitVersion?: string | null;
+  readonly capabilities?: ReadonlyArray<string> | null;
 }
 
 export interface ProfileRegionalStyle {

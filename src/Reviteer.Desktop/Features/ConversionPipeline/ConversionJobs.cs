@@ -42,14 +42,15 @@ public sealed class ConversionJobs(IServiceProvider services)
                 throw new InvalidOperationException("CONVERSION_ALREADY_RUNNING");
             }
 
-            var id = Guid.NewGuid().ToString("N");
-            var job = new Job(request.OutputPath);
+            var id = string.IsNullOrWhiteSpace(request.JobId) ? Guid.NewGuid().ToString("N") : request.JobId;
+            var effectiveRequest = request with { JobId = id };
+            var job = new Job(effectiveRequest.OutputPath);
             if (!jobs.TryAdd(id, job))
             {
                 throw new InvalidOperationException("Could not start conversion.");
             }
 
-            job.Task = Task.Run(() => RunAsync(id, job, request));
+            job.Task = Task.Run(() => RunAsync(id, job, effectiveRequest));
             return id;
         }
     }

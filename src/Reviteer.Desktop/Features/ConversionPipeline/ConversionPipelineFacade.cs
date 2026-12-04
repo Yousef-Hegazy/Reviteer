@@ -17,7 +17,8 @@ public sealed record ConversionRequest(
     bool ArabicCadNormalization = true,
     IReadOnlyList<CadFileCoordinationOverride>? CoordinationOverrides = null,
     bool RequireCoordinateAlignment = false,
-    string? ReviewedFingerprint = null);
+    string? ReviewedFingerprint = null,
+    string? JobId = null);
 public sealed record ConversionProgress(string Stage, int Percent);
 public sealed record HeightDiagnostic(string ElementId, HeightSourceTier Source, double HeightMm);
 public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyList<string> Warnings)
@@ -84,6 +85,8 @@ public interface IConversionStages
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, CancellationToken token) =>
         BuildRevitAsync(model, templatePath, output, settings, token);
+    Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, string? jobId, CancellationToken token) =>
+        BuildRevitAsync(model, templatePath, output, settings, overwriteExisting, token);
 }
 
 public sealed record ConversionPreview(
@@ -174,7 +177,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 RequireFingerprint(buildFingerprint, Fingerprint(coordinatedRequest, profile, ResolveTemplate(reviewedTemplate, currentSettings), currentSettings));
                 // The existing pipe protocol cannot cancel an already dispatched Revit transaction.
                 // Keep waiting for its actual outcome rather than reporting a false cancellation.
-                var result = await stages.BuildRevitAsync(model, template, output, settings, request.OverwriteExisting, CancellationToken.None).ConfigureAwait(false);
+                var result = await stages.BuildRevitAsync(model, template, output, settings, request.OverwriteExisting, request.JobId, CancellationToken.None).ConfigureAwait(false);
                 if (result.Succeeded)
                 {
                     var hasUnresolvedSourceContent =

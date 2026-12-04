@@ -3,6 +3,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Reviteer.RevitBridge.Features.ExecutionHost;
 
+public sealed class RevitRuntimeMetadata
+{
+    public string? RevitVersion { get; set; }
+}
+
 /// <summary>
 /// Dependency injection registration for the ExecutionHost vertical slice.
 /// </summary>
@@ -27,6 +32,7 @@ public static class ExecutionHostRegistration
         services.TryAddSingleton<IFailureCaptureSink, InMemoryFailureCaptureSink>();
         services.TryAddSingleton<IDialogCaptureSink, InMemoryDialogCaptureSink>();
         services.TryAddSingleton<DeferredExternalEventSignal>();
+        services.TryAddSingleton<RevitRuntimeMetadata>();
         services.TryAddSingleton<IExternalEventSignal>(sp => sp.GetRequiredService<DeferredExternalEventSignal>());
         services.TryAddSingleton<RevitCommandDispatcher>();
         services.TryAddSingleton<IRevitCommandDispatcher>(sp => sp.GetRequiredService<RevitCommandDispatcher>());

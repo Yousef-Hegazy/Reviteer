@@ -30,7 +30,10 @@ public sealed record PingPayload(string? ClientTimestamp = null);
 public sealed record PongResponse(
     string Status,
     string ServerTimestampUtc,
-    string Version);
+    string Version,
+    string? ProtocolVersion = null,
+    string? RevitVersion = null,
+    IReadOnlyList<string>? Capabilities = null);
 
 [JsonConverter(typeof(JsonStringEnumConverter<BuildOutcome>))]
 public enum BuildOutcome { Usable, Partial, Failed }
@@ -236,6 +239,38 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(InspectCadCoordinationRequest))]
 [JsonSerializable(typeof(CoordinateControlPoint))]
 [JsonSerializable(typeof(ControlPointVerificationResult))]
+[JsonSerializable(typeof(McpToolDescriptor))]
+[JsonSerializable(typeof(McpToolCallRequest))]
+[JsonSerializable(typeof(McpToolCallResponse))]
+[JsonSerializable(typeof(McpRevitReadinessResult))]
+[JsonSerializable(typeof(McpListStandardsRequest))]
+[JsonSerializable(typeof(McpStandardsProfileDescriptor))]
+[JsonSerializable(typeof(McpListStandardsResponse))]
+[JsonSerializable(typeof(McpGetStandardsProfileRequest))]
+[JsonSerializable(typeof(McpStandardsLayerRule))]
+[JsonSerializable(typeof(McpGetStandardsProfileResponse))]
+[JsonSerializable(typeof(McpPreflightRequest))]
+[JsonSerializable(typeof(McpBuildSummaryCounts))]
+[JsonSerializable(typeof(McpPreflightItemSummary))]
+[JsonSerializable(typeof(McpUnknownLayerSummary))]
+[JsonSerializable(typeof(McpRegionSummary))]
+[JsonSerializable(typeof(McpPreflightResponse))]
+[JsonSerializable(typeof(McpMappingProposalInput))]
+[JsonSerializable(typeof(McpProposeMappingsRequest))]
+[JsonSerializable(typeof(McpValidatedMappingProposal))]
+[JsonSerializable(typeof(McpProposeMappingsResponse))]
+[JsonSerializable(typeof(McpApplyMappingsRequest))]
+[JsonSerializable(typeof(McpApplyMappingsResponse))]
+[JsonSerializable(typeof(McpStartBuildRequest))]
+[JsonSerializable(typeof(McpPassCommittedCount))]
+[JsonSerializable(typeof(McpStartBuildResponse))]
+[JsonSerializable(typeof(McpBuildStatusRequest))]
+[JsonSerializable(typeof(McpBuildStatusResponse))]
+[JsonSerializable(typeof(McpCancelBuildRequest))]
+[JsonSerializable(typeof(McpCancelBuildResponse))]
+[JsonSerializable(typeof(McpReopenQaRequest))]
+[JsonSerializable(typeof(McpReopenCountCheck))]
+[JsonSerializable(typeof(McpReopenQaResponse))]
 public partial class ReviteerJsonContext : JsonSerializerContext
 {
 }
