@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-12-04 17:20:55 | Active: Sprint 5: Commercial Packaging, Security Audit & KSA Beta | Ready: 2 | Figma Gate: 0 | Blocked: 2 | Done: 49/53
+Updated UTC: 2026-12-04 17:28:12 | Active: Sprint 5: Commercial Packaging, Security Audit & KSA Beta | Ready: 2 | Figma Gate: 0 | Blocked: 1 | Done: 50/53
 
 ## No milestone — Epic None (11/11 Done)
 
@@ -80,13 +80,13 @@ Updated UTC: 2026-12-04 17:20:55 | Active: Sprint 5: Commercial Packaging, Secur
 | [#37](https://github.com/Yousef-Hegazy/Reviteer/issues/37) | S4-04 / Automated A1/A3 Titleblock Sheet Viewport Packing | DONE | Codex · Med | FR-15, NFR-04 | #34, #35 | Reviteer.RevitBridge/Features/SheetPacking/ |
 | [#38](https://github.com/Yousef-Hegazy/Reviteer/issues/38) | S4-05 / Interactive Round-Trip QA & Compliance Report Viewer + PDF/HTML/JSON Export Slice | DONE | Gemini · Med | FR-16, NFR-01, NFR-09 | None | UI/features/qa-reports/ |
 
-## Sprint 5: Commercial Packaging, Security Audit & KSA Beta — Epic [#7](https://github.com/Yousef-Hegazy/Reviteer/issues/7) (0/4 Done)
+## Sprint 5: Commercial Packaging, Security Audit & KSA Beta — Epic [#7](https://github.com/Yousef-Hegazy/Reviteer/issues/7) (1/4 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
-| [#39](https://github.com/Yousef-Hegazy/Reviteer/issues/39) | S5-01 / Revit Process Watchdog, Heartbeat Crash Recovery & Anonymized Diagnostic Zip Exporter | READY | Codex · Med | NFR-07, SEC-02 | None | Reviteer.Desktop/Features/ProcessWatchdog/ |
+| [#39](https://github.com/Yousef-Hegazy/Reviteer/issues/39) | S5-01 / Revit Process Watchdog, Heartbeat Crash Recovery & Anonymized Diagnostic Zip Exporter | DONE | Codex · Med | NFR-07, SEC-02 | None | Reviteer.Desktop/Features/ProcessWatchdog/ |
 | [#40](https://github.com/Yousef-Hegazy/Reviteer/issues/40) | S5-02 / Zero-Admin Per-User Installer (Inno Setup) with Revit 2025-2027 .NET 8/.NET 10 Auto-Detection | READY | Codex · Med | NFR-04, NFR-05, NFR-06 | None | installer/ |
-| [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | BLOCKED (#39) | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
+| [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | READY | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
 | [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | BLOCKED (#40, #41) | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
 
 Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`
