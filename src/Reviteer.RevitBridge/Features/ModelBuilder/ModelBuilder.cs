@@ -13,6 +13,8 @@ public interface IModelBuildDocument : IDisposable
     IReadOnlyList<string> PreflightRequiredCategories(SemanticBuildingModel model) => [];
     RevitBuildPassSummary ExecutePass(PlannedModelPass pass, IDictionary<string, long> elementIds, CancellationToken cancellationToken);
     void ReconcileCommittedPasses(IList<RevitBuildPassSummary> passes, IDictionary<string, long> elementIds, IList<string> warnings) { }
+    (string? Family, string? Type) ReadFamilyAndType(long id) => (null, null);
+    IReadOnlySet<long>? VerifySavedElements(string outputPath, IEnumerable<long> ids) => null;
     void Save(string outputPath) => Save(outputPath, overwriteExisting: false);
     void Save(string outputPath, bool overwriteExisting) => Save(outputPath);
 }
@@ -93,7 +95,27 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
             }
             var totalSkipped = passes.Sum(p => p.SkippedCount);
             var outcome = totalSkipped > 0 ? BuildOutcome.Partial : BuildOutcome.Usable;
-            return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds, outcome);
+            var evidence = BuildElementEvidence.Capture(plan, ids, document);
+            try
+            {
+                var verified = document.VerifySavedElements(request.OutputRvtPath, ids.Values);
+                if (verified is not null)
+                {
+                    evidence = evidence.Select(row => row.CreatedElementId is long id
+                        ? row with { VerifiedInSavedModel = verified.Contains(id) }
+                        : row).ToArray();
+                    if (ids.Values.Any(id => !verified.Contains(id)))
+                    {
+                        finalWarnings = BuildWarningAggregator.Aggregate(finalWarnings.Append("Some created elements were missing when the saved RVT was reopened."));
+                        outcome = BuildOutcome.Partial;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                finalWarnings = BuildWarningAggregator.Aggregate(finalWarnings.Append($"Saved RVT verification could not finish: {ex.Message}"));
+            }
+            return new(true, request.OutputRvtPath, passes, finalWarnings, [], watch.ElapsedMilliseconds, outcome, evidence);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)

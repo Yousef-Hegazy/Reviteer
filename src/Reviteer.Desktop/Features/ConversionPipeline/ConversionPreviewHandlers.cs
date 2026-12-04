@@ -61,6 +61,7 @@ public sealed class ValidateConversionHandler(PreviewSession session) : IOrdered
             warnings,
             errors,
             revision = session.CurrentRevision,
+            fingerprint = preview.Fingerprint,
             coordination,
             levelAssignments
         }, Options));

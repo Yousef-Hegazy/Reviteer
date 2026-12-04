@@ -168,7 +168,8 @@ export function useStartConversionMutation() {
       const inputKey = getConversionInputKey(request);
       beginJobStart();
       try {
-        const response = await startConversionJob(request);
+        const reviewedFingerprint = state.validatedInputKey === inputKey ? state.reviewedFingerprint : undefined;
+        const response = await startConversionJob(reviewedFingerprint ? { ...request, reviewedFingerprint } : request);
         if (useProjectImportStore.getState().validationRevision !== revisionAtStart) {
           void cancelConversionJob(response.id).catch(() => {});
           throw new Error('Conversion inputs changed before the job started.');

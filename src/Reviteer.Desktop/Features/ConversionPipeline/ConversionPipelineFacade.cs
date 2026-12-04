@@ -1,6 +1,10 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Channels;
 using Reviteer.Contracts;
+using Reviteer.Enrichment.Features.ComplianceAdvisories;
 using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.Standards.Features.ProfileLoader;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
@@ -12,11 +16,14 @@ public sealed record ConversionRequest(
     bool OverwriteExisting = false,
     bool ArabicCadNormalization = true,
     IReadOnlyList<CadFileCoordinationOverride>? CoordinationOverrides = null,
-    bool RequireCoordinateAlignment = false);
+    bool RequireCoordinateAlignment = false,
+    string? ReviewedFingerprint = null);
 public sealed record ConversionProgress(string Stage, int Percent);
 public sealed record HeightDiagnostic(string ElementId, HeightSourceTier Source, double HeightMm);
 public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyList<string> Warnings)
 {
+    public IReadOnlyList<ComplianceAdvisory> Advisories { get; init; } = [];
+    public IReadOnlyList<QaSourceEvidence> Sources { get; init; } = [];
     public IReadOnlyList<HeightDiagnostic> Heights { get; init; } = [];
     public IReadOnlyList<PreflightDiagnostic> Preflight { get; init; } = [];
 }
@@ -85,9 +92,11 @@ public sealed record ConversionPreview(
     IReadOnlyList<PreflightDiagnostic> Diagnostics,
     IReadOnlyList<string> Warnings,
     IReadOnlyList<CadTextPreviewDiagnostic>? TextDiagnostics = null,
-    CadCoordinationDecision? Coordination = null);
+    CadCoordinationDecision? Coordination = null,
+    string? Fingerprint = null);
 
-public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversionStages stages, OverrideStore? overrides = null)
+public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversionStages stages, OverrideStore? overrides = null,
+    IComplianceAdvisoryEvaluator? advisoryEvaluator = null, IFirmProfileLoader? profileLoader = null)
 {
     public Task<ConversionPreview> PreviewAsync(ConversionRequest request, CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
@@ -95,11 +104,13 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         if (request.CadPaths is null || request.CadPaths.Count == 0) throw new ArgumentException("At least one CAD file is required.");
         var cad = request.CadPaths.Select(path => paths.Validate(path, PipelineFileRole.Cad)).ToArray();
         var profile = paths.Validate(request.ProfilePath, PipelineFileRole.Profile);
-        if (request.TemplatePath is not null) paths.Validate(request.TemplatePath, PipelineFileRole.Template);
+        var template = request.TemplatePath is null ? null : paths.Validate(request.TemplatePath, PipelineFileRole.Template);
         paths.Validate(request.OutputPath, PipelineFileRole.Output);
         var coordinatedRequest = request with { CadPaths = cad };
-        var (graphs, coordination) = await stages.IngestCoordinatedAsync(coordinatedRequest, cancellationToken).ConfigureAwait(false);
         var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+        template = ResolveTemplate(template, settings);
+        var fingerprint = Fingerprint(coordinatedRequest, profile, template, settings);
+        var (graphs, coordination) = await stages.IngestCoordinatedAsync(coordinatedRequest, cancellationToken).ConfigureAwait(false);
         var (model, warnings, diagnostics, textDiagnostics, levelAssignments) = await stages.BuildPreviewModelWithCoordinationAsync(graphs, profile, settings, coordination, request.CoordinationOverrides, cancellationToken).ConfigureAwait(false);
         if (levelAssignments.Count > 0)
         {
@@ -109,7 +120,8 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         var combinedWarnings = warnings.Concat(coordination.BlockingReasons).Distinct(StringComparer.Ordinal).ToArray();
         var first = graphs.Count > 0 ? graphs[0] : new RawCadGraph();
         var combined = first with { Layers = graphs.SelectMany(g => g.Layers).ToArray(), Entities = graphs.SelectMany(g => g.Entities).ToArray(), Blocks = graphs.SelectMany(g => g.Blocks).ToArray() };
-        return new ConversionPreview(combined, model, diagnostics, combinedWarnings, textDiagnostics, coordination);
+        RequireFingerprint(fingerprint, Fingerprint(coordinatedRequest, profile, template, settings));
+        return new ConversionPreview(combined, model, diagnostics, combinedWarnings, textDiagnostics, coordination, fingerprint);
     }, cancellationToken);
 
     public async Task<ConversionResult> ConvertAsync(ConversionRequest request, IProgress<ConversionProgress>? progress = null, CancellationToken cancellationToken = default)
@@ -134,12 +146,16 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                     throw new OutputFileExistsException(output);
                 await channel.Writer.WriteAsync(new("Ingestion", 0), cancellationToken).ConfigureAwait(false);
                 var coordinatedRequest = request with { CadPaths = cad };
+                var reviewedTemplate = template;
+                var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+                template = ResolveTemplate(reviewedTemplate, settings);
+                var buildFingerprint = Fingerprint(coordinatedRequest, profile, template, settings);
+                if (request.ReviewedFingerprint is not null)
+                    RequireFingerprint(request.ReviewedFingerprint, buildFingerprint);
                 var (graphs, coordination) = await stages.IngestCoordinatedAsync(coordinatedRequest, cancellationToken).ConfigureAwait(false);
                 if (!coordination.CanBuild)
                     throw new CoordinationBlockedException(coordination);
                 await channel.Writer.WriteAsync(new("Geometry", 25), cancellationToken).ConfigureAwait(false);
-                var settings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)) template = paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
                 var (model, warnings, preflight, _) = await stages.BuildModelWithCoordinationAsync(graphs, profile, settings, coordination, request.CoordinationOverrides, cancellationToken).ConfigureAwait(false);
                 model = ApplyCoordinationToModel(model, coordination);
                 if (model.Walls.Count == 0 && model.Openings.Count == 0 && model.Columns.Count == 0 && model.FloorSlabs.Count == 0 && model.Roofs.Count == 0)
@@ -153,6 +169,9 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 if (template is not null) template = paths.Validate(template, PipelineFileRole.Template);
                 await channel.Writer.WriteAsync(new("RevitBridge", 75), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
+                var advisories = await EvaluateAdvisoriesAsync(profile, model, cancellationToken).ConfigureAwait(false);
+                var currentSettings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
+                RequireFingerprint(buildFingerprint, Fingerprint(coordinatedRequest, profile, ResolveTemplate(reviewedTemplate, currentSettings), currentSettings));
                 // The existing pipe protocol cannot cancel an already dispatched Revit transaction.
                 // Keep waiting for its actual outcome rather than reporting a false cancellation.
                 var result = await stages.BuildRevitAsync(model, template, output, settings, request.OverwriteExisting, CancellationToken.None).ConfigureAwait(false);
@@ -173,6 +192,8 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 }
                 return new ConversionResult(result, warnings)
                 {
+                    Advisories = advisories,
+                    Sources = QaSourceAccounting.Capture(graphs, preflight, warnings, result.ElementEvidence, settings, coordination),
                     Preflight = preflight,
                     Heights = model.Walls.Select(x => new HeightDiagnostic(x.Id, x.HeightSource, x.HeightMm))
                         .Concat(model.Columns.Select(x => new HeightDiagnostic(x.Id, x.HeightSource, x.HeightMm)))
@@ -186,6 +207,50 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
             channel.Writer.TryComplete();
             await reader.ConfigureAwait(false);
         }
+    }
+
+    private async Task<IReadOnlyList<ComplianceAdvisory>> EvaluateAdvisoriesAsync(
+        string profilePath, SemanticBuildingModel model, CancellationToken token)
+    {
+        if (advisoryEvaluator is null || profileLoader is null) return [];
+        await using var stream = File.OpenRead(profilePath);
+        var profile = await profileLoader.LoadAsync(stream, token).ConfigureAwait(false);
+        var report = await advisoryEvaluator.EvaluateAsync(new() { Profile = profile, Model = model }, token).ConfigureAwait(false);
+        return report.ComplianceAdvisories;
+    }
+
+    private string? ResolveTemplate(string? template, ConversionOverrides settings) =>
+        string.IsNullOrWhiteSpace(settings.Tier2?.TemplatePath)
+            ? template
+            : paths.Validate(settings.Tier2.TemplatePath, PipelineFileRole.Template);
+
+    private static string Fingerprint(ConversionRequest request, string profile, string? template, ConversionOverrides settings)
+    {
+        var files = request.CadPaths.Append(profile);
+        if (template is not null) files = files.Append(template);
+        var signatures = files.Select(path =>
+        {
+            var file = new FileInfo(path);
+            return new { Path = path, Length = file.Exists ? file.Length : -1, LastWrite = file.LastWriteTimeUtc };
+        }).ToArray();
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            request.ArabicCadNormalization,
+            request.CoordinationOverrides,
+            request.RequireCoordinateAlignment,
+            signatures,
+            settings.Tier1,
+            settings.Tier2,
+            settings.Tier3,
+            settings.TextDispositions,
+            Excluded = settings.ExcludedElementIds?.Order(StringComparer.Ordinal).ToArray()
+        })));
+    }
+
+    private static void RequireFingerprint(string expected, string current)
+    {
+        if (!string.Equals(expected, current, StringComparison.Ordinal))
+            throw new InvalidOperationException("REVALIDATION_REQUIRED: Source files or settings changed since review.");
     }
 
     private static SemanticBuildingModel ApplyCoordinationToModel(SemanticBuildingModel model, CadCoordinationDecision coordination)

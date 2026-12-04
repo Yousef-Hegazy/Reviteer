@@ -53,6 +53,22 @@ public sealed class ConversionPipelineTests
     }
 
     [Fact]
+    public async Task ReviewedRequestRejectsCadChangesBeforeDispatchingRevit()
+    {
+        using var fixture = new Fixture();
+        var stages = new FakeStages();
+        var facade = new ConversionPipelineFacade(fixture.Guard, stages);
+        var token = TestContext.Current.CancellationToken;
+        var preview = await facade.PreviewAsync(fixture.Request, token);
+        Assert.NotNull(preview.Fingerprint);
+        await File.AppendAllTextAsync(fixture.Request.CadPaths[0], "changed", token);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            facade.ConvertAsync(fixture.Request with { ReviewedFingerprint = preview.Fingerprint }, cancellationToken: token));
+        Assert.StartsWith("REVALIDATION_REQUIRED:", error.Message);
+        Assert.Null(stages.Output);
+    }
+
+    [Fact]
     public async Task CancellationStopsBeforeRevitAndCompletesProgressConsumer()
     {
         using var fixture = new Fixture();

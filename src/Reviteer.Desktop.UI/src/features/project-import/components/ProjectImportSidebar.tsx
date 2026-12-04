@@ -87,6 +87,10 @@ export function ProjectImportSidebar() {
       usePreflightStore.getState().setDrawerOpen(true);
       return;
     }
+    if (error?.startsWith('REVALIDATION_REQUIRED:') && !hasValidatedCurrentInputs) {
+      validateMutation.mutate(request);
+      return;
+    }
     startMutation.mutate(request);
   };
 

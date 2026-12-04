@@ -154,6 +154,7 @@ export interface ProjectImportState {
   runMode: PipelineRunMode;
   activeInputKey: string | null;
   validatedInputKey: string | null;
+  reviewedFingerprint?: string;
   hostPreviewRevision: number | null;
   validationRevision: number;
   importRevision: number;
@@ -546,6 +547,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         error: outcome.errors[0] ?? null,
         coordinationDecision: outcome.coordination ?? state.coordinationDecision,
         validatedInputKey: outcome.valid ? (inputKey ?? state.activeInputKey) : null,
+        reviewedFingerprint: outcome.valid ? outcome.fingerprint : undefined,
         hostPreviewRevision: outcome.valid ? (outcome.revision ?? state.hostPreviewRevision) : null,
         elapsedMs: state.startedAtMs ? Math.max(0, Date.now() - state.startedAtMs) : 0,
         startedAtMs: null,
@@ -665,8 +667,9 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
 
       const isTerminal = snapshot.status !== 'running';
       const buildError = summarizeErrors(snapshot.result?.build.errors ?? []);
+      const requiresRevalidation = snapshot.error?.startsWith('REVALIDATION_REQUIRED:') === true;
       const validatedInputKey =
-        snapshot.status === 'failed' && snapshot.error === 'NO_MAPPED_ELEMENTS'
+        requiresRevalidation ? null : snapshot.status === 'failed' && snapshot.error === 'NO_MAPPED_ELEMENTS'
           ? (state.activeInputKey ?? state.validatedInputKey)
           : state.validatedInputKey;
 

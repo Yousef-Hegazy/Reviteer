@@ -1,3 +1,4 @@
+import { QaEvidence } from '@/features/qa-reports/components/QaEvidence';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useOpenInRevitMutation } from '@/features/project-import/api/useConversionPipeline';
@@ -37,7 +38,11 @@ export function QaReportView() {
   const query = search.trim().toLowerCase();
   const matches = (value: string) => value.toLowerCase().includes(query);
   const passes = build?.passes.filter((pass) => matches(pass.passName)) ?? [];
-  const diagnostics = [...errors, ...warnings].filter(matches);
+  const arabic = i18n.resolvedLanguage?.startsWith('ar');
+  const advisoryMessages = (result?.advisories ?? []).map((advisory) =>
+    [advisory.codeReference, arabic ? advisory.titleAr : advisory.title, arabic ? advisory.messageAr : advisory.message].join(' — '));
+  const diagnosticMessages = [...new Set([...errors, ...warnings, ...advisoryMessages])];
+  const diagnostics = diagnosticMessages.filter(matches);
   const number = new Intl.NumberFormat(i18n.resolvedLanguage);
   const tr = (key: string) => t('qaReport.' + key);
 
@@ -50,7 +55,8 @@ export function QaReportView() {
       title: tr('title'),
       locale: i18n.resolvedLanguage ?? 'en',
       labels: columns.map(tr),
-      diagnostics: [...errors, ...warnings],
+      evidenceLabels: ['source', 'category', 'selected', 'actual'].map(tr),
+      diagnostics: diagnosticMessages,
     });
   }
 
@@ -74,6 +80,7 @@ export function QaReportView() {
                   <Button variant="outline" disabled={exportReport.isPending}>{tr('export')}</Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => requestExport('pdf')}>PDF</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => requestExport('html')}>HTML</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => requestExport('json')}>JSON</DropdownMenuItem>
                 </DropdownMenuContent>
@@ -104,6 +111,7 @@ export function QaReportView() {
             />
             <TabsList className="h-auto flex-wrap justify-start">
               <TabsTrigger value="accounting">{tr('accounting')}</TabsTrigger>
+              {(build.elementEvidence || result?.sources?.length) && <TabsTrigger value="evidence">{tr('evidence')}</TabsTrigger>}
               <TabsTrigger value="diagnostics">{tr('diagnostics')}</TabsTrigger>
             </TabsList>
             <TabsContent value="accounting">
@@ -130,6 +138,7 @@ export function QaReportView() {
                 {passes.length === 0 && <p className="p-4 text-sm text-muted-foreground">{tr(query ? 'noMatches' : 'noPasses')}</p>}
               </Card>
             </TabsContent>
+            {result && <TabsContent value="evidence"><QaEvidence result={result} query={query} /></TabsContent>}
             <TabsContent value="diagnostics">
               {diagnostics.length === 0 ? (
                 <p className="py-4 text-sm text-muted-foreground">{tr(query ? 'noMatches' : 'noDiagnostics')}</p>

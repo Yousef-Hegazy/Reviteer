@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Enrichment.Features.ComplianceAdvisories;
 using Reviteer.Enrichment.Features.DeterministicMapping;
 using Reviteer.GeometryEngine.Features.MultiStoryStacking;
 using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
@@ -291,6 +292,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<CadCoordinationService>();
         services.AddSingleton<IConversionStages, ConversionStages>();
         services.AddSingleton<OverrideStore>();
+        services.AddComplianceAdvisories();
         services.AddSingleton<ConversionPipelineFacade>();
         services.AddSingleton<ConversionJobs>();
         services.AddSingleton<NativeCadPicker>();

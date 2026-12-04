@@ -29,6 +29,7 @@ export interface BuildRevitModelResponse {
   readonly errors: ReadonlyArray<string>;
   readonly elapsedMs: number;
   readonly outcome: BuildOutcome;
+  readonly elementEvidence?: ReadonlyArray<RevitBuildElementEvidence> | null;
 }
 
 export interface BuildingLevel {
@@ -709,6 +710,19 @@ export interface ReopenedTextNoteInfo {
   readonly rotationDeg: number;
 }
 
+export interface RevitBuildElementEvidence {
+  readonly modelId: string;
+  readonly category: string;
+  readonly levelId?: string | null;
+  readonly sourceIds: ReadonlyArray<string>;
+  readonly sourceLayer?: string | null;
+  readonly selectedFamilyOrType?: string | null;
+  readonly createdElementId?: number | null;
+  readonly actualFamily?: string | null;
+  readonly actualType?: string | null;
+  readonly verifiedInSavedModel?: boolean | null;
+}
+
 export interface RevitBuildPassProgress {
   readonly passName: string;
   readonly passIndex: number;
@@ -992,6 +1006,7 @@ export interface WallElement {
   readonly role: WallRole;
   readonly typeName?: string | null;
   readonly sourceTypeName?: string | null;
+  readonly sourceEntityId?: string | null;
   readonly topLevelId?: string | null;
   readonly heightSource: HeightSourceTier;
   readonly sourceLayer?: string | null;

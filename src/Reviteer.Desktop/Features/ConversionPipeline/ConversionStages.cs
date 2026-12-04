@@ -250,6 +250,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                     HeightSource = hasExplicitHeight ? HeightSourceTier.Extracted : storyHeight.SourceTier,
                     TypeName = rule?.NewWallTypeName ?? remap?.Family,
                     SourceTypeName = rule?.SourceWallType,
+                    SourceEntityId = source.Entity?.Id,
                     SourceLayer = source.Entity?.Layer
                 };
             }).ToArray();

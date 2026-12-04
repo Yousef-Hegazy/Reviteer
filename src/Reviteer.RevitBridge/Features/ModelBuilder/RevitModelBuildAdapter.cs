@@ -298,16 +298,19 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     {
         if (!_finished && _group.GetStatus() == TransactionStatus.Started) _group.RollBack();
         _group.Dispose();
-        _doc.Close(false);
+        if (_doc.IsValidObject) _doc.Close(false);
     }
 
     private IReadOnlyList<string> CollectPassWarnings(FailureEventRecord[] records)
     {
         var failureWarnings = records
             .Where(x => x.Severity == RevitFailureSeverity.Warning || x.Disposition == FailureDisposition.ResolvedError)
-            .Select(x => x.Disposition == FailureDisposition.ResolvedError
-                ? $"[Revit Resolved] {x.Description} ({x.ResolutionCaption ?? "auto-resolved"})"
-                : x.Description);
+            .Select(x => x.Disposition switch
+            {
+                FailureDisposition.ResolvedError => $"[Revit Resolved] {x.Description} ({x.ResolutionCaption ?? "auto-resolved"})",
+                FailureDisposition.DeletedWarning => $"[Revit Suppressed] {x.Description}",
+                _ => x.Description
+            });
         return BuildWarningAggregator.Aggregate(failureWarnings.Concat(_warnings));
     }
 

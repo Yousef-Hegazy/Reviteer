@@ -1,6 +1,7 @@
 import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
 import type {
   BuildRevitModelResponse,
+  ComplianceAdvisory,
   CadCoordinationDecision,
   CadFileCoordinationOverride,
   CadFileRole,
@@ -58,6 +59,7 @@ export interface ConversionStartRequest {
   readonly arabicCadNormalization?: boolean;
   readonly coordinationOverrides?: readonly CadFileCoordinationOverride[];
   readonly requireCoordinateAlignment?: boolean;
+  readonly reviewedFingerprint?: string;
 }
 
 export interface ConversionProgressEvent {
@@ -65,8 +67,20 @@ export interface ConversionProgressEvent {
   readonly percent: number;
 }
 
+export interface QaSourceEvidence {
+  readonly id: string;
+  readonly fileName: string;
+  readonly layer: string;
+  readonly region?: string | null;
+  readonly status: string;
+  readonly warning?: string | null;
+  readonly location?: { readonly x: number; readonly y: number } | null;
+}
+
 export interface ConversionResultPayload {
   readonly build: BuildRevitModelResponse;
+  readonly advisories?: readonly ComplianceAdvisory[];
+  readonly sources?: readonly QaSourceEvidence[];
   readonly warnings: readonly string[];
 }
 
@@ -94,5 +108,6 @@ export interface ValidationOutcome {
   readonly warnings: readonly string[];
   readonly errors: readonly string[];
   readonly revision?: number;
+  readonly fingerprint?: string;
   readonly coordination?: CadCoordinationDecision | null;
 }

@@ -36,6 +36,7 @@ public sealed record WallElement(string Id, string LevelId, Point2 Start, Point2
 {
     public string? TypeName { get; init; }
     public string? SourceTypeName { get; init; }
+    public string? SourceEntityId { get; init; }
     public string? TopLevelId { get; init; }
     public HeightSourceTier HeightSource { get; init; } = HeightSourceTier.ProfileDefault;
     public string? SourceLayer { get; init; }
