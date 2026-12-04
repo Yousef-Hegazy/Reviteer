@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
 
-public sealed class AcceptanceMatrixTests
+public sealed partial class AcceptanceMatrixTests
 {
     private static string RepoRoot
     {
@@ -169,7 +169,7 @@ public sealed class AcceptanceMatrixTests
         }
     }
 
-    private static (PreviewSession Session, ConversionPipelineFacade Facade, CadCoordinationService Coordination, string OutDir) CreateHarness(string cadRoot)
+    private static (PreviewSession Session, ConversionPipelineFacade Facade, CadCoordinationService Coordination, string OutDir) CreateHarness(string cadRoot, Func<TrustedPathGuard, string, OverrideStore>? createOverrides = null, IRevitIpcClient? bridge = null)
     {
         var outDir = Path.Combine(Path.GetTempPath(), $"reviteer-acc-{Guid.NewGuid():N}");
         Directory.CreateDirectory(outDir);
@@ -188,9 +188,9 @@ public sealed class AcceptanceMatrixTests
             new WallCenterlineSolver(),
             new OpeningsAndJoinsSolver(),
             new SingleFloorModelBuilder(),
-            new NoOpRevitBridge(),
+            bridge ?? new NoOpRevitBridge(),
             coordination);
-        var facade = new ConversionPipelineFacade(guard, stages);
+        var facade = new ConversionPipelineFacade(guard, stages, createOverrides?.Invoke(guard, outDir));
         return (new PreviewSession(facade), facade, coordination, outDir);
     }
 

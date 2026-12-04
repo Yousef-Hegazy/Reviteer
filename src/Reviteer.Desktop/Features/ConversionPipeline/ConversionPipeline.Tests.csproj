@@ -15,6 +15,7 @@
     <Compile Include="CadCoordinationTests.test" />
     <Compile Include="MultiStoryLivePath.test" />
     <Compile Include="AcceptanceMatrix.test" />
+    <Compile Include="..\..\..\..\tests\Reviteer.Tests.Golden\KsaRegression\RealKsaProjectTests.cs" />
     <Compile Include="..\StandardsIpc\StandardsIpc.test" />
     <ProjectReference Include="../../Reviteer.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

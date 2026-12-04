@@ -2,7 +2,7 @@
 
 Reviteer is a local-first desktop engineering and BIM/CAD interoperability platform built on a **Vertical Slice Architecture (VSA)** and a **Day-1 Complete Foundation**.
 
-## Architecture Overview (VSA)
+## Release 1.0 Architecture
 
 - **`src/Reviteer.Contracts`**: Immutable DTOs and `System.Text.Json` compile-time source generation (`ReviteerJsonContext`).
 - **`src/Reviteer.Ingestion`**: CAD/DWG/DXF ingestion (`ACadSharp`).
@@ -45,7 +45,7 @@ dotnet run --project tools\Reviteer.ContractGen
 ### Frontend Build, Lint, Typecheck & Test
 ```powershell
 cd src\Reviteer.Desktop.UI
-npm install
+npm ci
 npm run build
 npx eslint .
 npx tsc --noEmit
@@ -61,6 +61,38 @@ dotnet test Reviteer.sln
 
 ## Engineering Acceptance Matrix (#42)
 
+### Run the real-project golden regression
+
+Use Windows with the .NET 10 SDK and Node.js 26. Set the path to the approved local copy of the original drawing, retaining the filename `Drawing-.dwg`.
+
+```powershell
+$env:REVITEER_KSA_PROJECT_DWG = 'C:\fixtures\Drawing-.dwg'
+dotnet test --project src/Reviteer.Desktop/Features/ConversionPipeline/ConversionPipeline.Tests.csproj --filter 'FullyQualifiedName~RealKsaProject'
+```
+
+The test runs the production conversion twice with the same reviewed wall and column mappings, captures the model at the Revit bridge boundary, and runs the production QA JSON export worker. An in-process bridge response makes the check independent of a running Revit session. The golden file contains SHA-256 digests for the drawing, model JSON, and QA JSON in that order. Keep the drawing and generated model and report files in approved local storage. Review any change to the output before updating the digests. CI runs the synthetic fixtures and skips this private-input check when the variable is unset.
+
+### KSA Beta Packaging Checklist
+
+- [ ] Restore the solution, build the production frontend, and run both verification gates with the approved KSA drawing configured.
+
+  ```powershell
+  dotnet restore Reviteer.sln
+  dotnet build Reviteer.sln -c Release
+  powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1
+  powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1
+  ```
+
+- [ ] Build the per-user installer from PowerShell. Populate `$revitApiDirectories` with verified API directories for `2025/net8.0-windows`, `2025/net10.0-windows`, `2026/net8.0-windows`, `2026/net10.0-windows`, and `2027/net10.0-windows`. Set `$innoCompiler` to the installed Inno Setup compiler path.
+
+  ```powershell
+  & .\installer\Build-Installer.ps1 -RevitApiDirectories $revitApiDirectories -Version 1.0.0 -Compiler $innoCompiler
+  ```
+
+- [ ] Confirm the installer is under 120 MB and installs and uninstalls on a clean Windows user account without elevation. Verify the detected Revit runtime matches the per-user add-in and that the desktop opens with its shipped profile and starter template.
+- [ ] Smoke test the installed build in English and Arabic with Revit closed and with a supported Revit session running. Verify CAD preview, QA JSON export, Revit build and reopen, and watchdog recovery. Record the installer size, idle memory, viewport responsiveness, and villa build time against the release requirements.
+- [ ] Record the installer checksum and verification results before distribution.
+
 ### Measured Fixture & Packaged-UI Results
 
 | Target | Mode | Host Serialize / Core Latency | Worker Ready | Entities / Blocks / Layers | Key Verified Assertions & Omissions |
@@ -73,12 +105,12 @@ dotnet test Reviteer.sln
 | `05-mixed-details.dxf` | Headless Golden + Packaged UI Offline | 43.16 ms | 8.0 ms | 17 / 2 / 9 | Amber `UNMAPPED_LAYER` and `AMBIGUOUS_MAPPING` diagnostics for `A-DETL-SEC`, `A-HATCH`, `G-LEGEND`, `A-DIMS`, and `ARC` (`A-DETL-ARC`). |
 | `06-missing-families.dxf` | Headless Golden + Packaged UI Offline | 40.64 ms | 8.4 ms | 11 / 3 / 4 | Surfaces `DOOR_CUSTOM_ARCHWAY_999`, `WIN_CURTAIN_LOUVER_MISSING`, and omits unhosted `DOOR_ORPHAN_800` instead of silent placement. |
 
-### Linked Open Issues & Unsupported Workflows
+### Release Dependencies & Unsupported Workflows
 
-- **Crash Recovery & Diagnostic Zip:** Tracked in **#39** (OPEN) — Revit process watchdog, pipe heartbeat recovery, and anonymized diagnostic zip exporter.
-- **Zero-Admin Per-User Installer:** Tracked in **#40** (OPEN) — Inno Setup per-user `%AppData%\Autodesk\Revit\Addins\{Year}` installer with Revit 2025–2027 `.NET 8`/`.NET 10` auto-detection.
-- **Security & Async Audit:** Tracked in **#41** (OPEN) — Full CSP, DPAPI, Named Pipe ACLs, and subprocess hardening audit.
-- **Interactive QA Report & Export:** Tracked in **#38** (OPEN).
+- **Crash Recovery & Diagnostic Zip:** Tracked in **#39** — Revit process watchdog, pipe heartbeat recovery, and anonymized diagnostic zip exporter.
+- **Zero-Admin Per-User Installer:** Tracked in **#40** — Inno Setup per-user `%AppData%\Autodesk\Revit\Addins\{Year}` installer with Revit 2025–2027 `.NET 8`/`.NET 10` auto-detection.
+- **Security & Async Audit:** Tracked in **#41** — Full CSP, DPAPI, Named Pipe ACLs, and subprocess hardening audit.
+- **Interactive QA Report & Export:** Tracked in **#38**.
 - **Explicitly Unsupported / Gated Workflows:**
   - Builds with unresolved `MissingXref` or `XrefCycle` diagnostics are blocked at coordination preflight.
   - `ARC` / polyline bulge geometry (`#66`), hosted doors/windows from block/linework candidates (`#65`), and slabs/shafts/roofs (`#67`) have dedicated open stories; unhosted openings are omitted with warnings.

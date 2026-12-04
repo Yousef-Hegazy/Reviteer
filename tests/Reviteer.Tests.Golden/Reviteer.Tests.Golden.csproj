@@ -14,6 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="KsaRegression\RealKsaProjectTests.cs" />
     <Compile Include="..\..\src\Reviteer.Desktop\DesktopNavigationPolicy.cs" Link="SecurityAudit\DesktopNavigationPolicy.cs" />
     <Compile Include="..\..\src\Reviteer.Desktop\Features\ConversionPipeline\TrustedPathGuard.cs" Link="SecurityAudit\TrustedPathGuard.cs" />
     <Compile Include="..\..\src\Reviteer.RevitBridge\Features\NamedPipeServer\PipeSecurityFactory.cs" Link="SecurityAudit\PipeSecurityFactory.cs" />
