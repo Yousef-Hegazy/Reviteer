@@ -183,13 +183,13 @@ public sealed class NamedPipeIpcRoundTripTests
         var ct = TestContext.Current.CancellationToken;
 
         await using var server = new RevitNamedPipeServer(
-            new NamedPipeServerOptions { PipeName = pipeName, MaxPayloadBytes = 256 },
+            new NamedPipeServerOptions { PipeName = pipeName, MaxPayloadBytes = 384 },
             [new PipePingCommandHandler()],
             NullLogger<RevitNamedPipeServer>.Instance);
         await server.StartAsync(ct);
 
         await using var cappedClient = new RevitIpcClient(
-            new RevitIpcOptions { PipeName = pipeName, MaxPayloadBytes = 256 },
+            new RevitIpcOptions { PipeName = pipeName, MaxPayloadBytes = 384 },
             NullLogger<RevitIpcClient>.Instance);
 
         var largePayload = new string('x', 512);

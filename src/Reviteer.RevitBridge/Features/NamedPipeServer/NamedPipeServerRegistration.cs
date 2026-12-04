@@ -33,7 +33,9 @@ public static class NamedPipeServerRegistration
         services.AddScheduleGeneration();
         services.AddDimensionAndTag();
         services.AddSheetPacking();
+        services.TryAddSingleton<RevitRuntimeMetadata>();
         services.TryAddTransient<IRevitModelBuildAdapter, RevitModelBuildAdapter>();
+        services.TryAddSingleton<ModelBuildJobLedger>();
         services.TryAddTransient<ModelBuilder.ModelBuilder>();
         services.TryAddSingleton(options);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipePingCommandHandler>());

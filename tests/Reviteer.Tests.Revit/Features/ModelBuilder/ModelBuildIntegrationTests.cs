@@ -89,6 +89,47 @@ public sealed class ModelBuildIntegrationTests
         await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(new("1", "buildModel", payload), TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task DeduplicatesRepeatedBuildByJobIdAndRejectsDifferentOutputPath()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var countingAdapter = new CountingAdapter(new FakeDocument());
+        var handler = new PipeBuildModelCommandHandler(new(new InlineDispatcher(), countingAdapter, new ModelBuildJobLedger()));
+        var request = RequestWithWall() with { JobId = "job-idem-1" };
+        var payload = JsonSerializer.Serialize(request, ReviteerJsonContext.Default.BuildRevitModelRequest);
+
+        var first = await handler.HandleAsync(new("1", "buildModel", payload), ct);
+        var second = await handler.HandleAsync(new("2", "buildModel", payload), ct);
+        Assert.True(first.Ok);
+        Assert.True(second.Ok);
+        Assert.Equal(1, countingAdapter.OpenCount);
+
+        var mismatched = JsonSerializer.Serialize(request with { OutputRvtPath = Path.GetFullPath("other.rvt") }, ReviteerJsonContext.Default.BuildRevitModelRequest);
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(new("3", "buildModel", mismatched), ct));
+    }
+
+    [Fact]
+    public async Task PingReturnsProtocolVersionAndCapabilities()
+    {
+        var reply = await new PipePingCommandHandler().HandleAsync(new("p1", "ping"), TestContext.Current.CancellationToken);
+        Assert.True(reply.Ok);
+        var pong = JsonSerializer.Deserialize(reply.PayloadJson!, ReviteerJsonContext.Default.PongResponse)!;
+        Assert.Equal(PipePingCommandHandler.CurrentProtocolVersion, pong.ProtocolVersion);
+        Assert.NotNull(pong.Capabilities);
+        Assert.Contains("buildModel", pong.Capabilities);
+        Assert.Contains("openDocument", pong.Capabilities);
+    }
+
+    private sealed class CountingAdapter(FakeDocument document) : IRevitModelBuildAdapter
+    {
+        public int OpenCount { get; private set; }
+        public IModelBuildDocument Open(IRevitExecutionContext context, BuildRevitModelRequest request)
+        {
+            OpenCount++;
+            return document;
+        }
+    }
+
     private static BuildRevitModelRequest Request() => new(new SemanticBuildingModel(), null, Path.GetFullPath("output.rvt"));
     private static BuildRevitModelRequest RequestWithWall() => new(
         new SemanticBuildingModel

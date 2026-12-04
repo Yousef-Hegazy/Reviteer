@@ -1,0 +1,556 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.StandardsIpc;
+using Reviteer.Enrichment.Features.DeterministicMapping;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
+using Reviteer.GeometryEngine.Features.SingleFloorModel;
+using Reviteer.GeometryEngine.Features.WallCenterlines;
+using Reviteer.Ingestion.Features.AcadSharpImport;
+using Reviteer.Standards.Features.KsaPresets;
+using Reviteer.Standards.Features.ProfileLoader;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ScopedMcp.Tests;
+
+public sealed class ScopedMcpTests
+{
+    [Fact]
+    public async Task OverrideHandlersReturnUpdatedFingerprintSoSubsequentBuildAvoidsRevalidationMismatch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync(ct);
+
+        var validateReply = await new ValidateConversionHandler(fixture.Session)
+            .HandleAsync(new IpcRequestEnvelope("v1", "conversion.validate", JsonSerializer.Serialize(fixture.Request)), ct);
+        Assert.True(validateReply.Ok);
+        using var validateDoc = JsonDocument.Parse(validateReply.PayloadJson!);
+        var initialFingerprint = validateDoc.RootElement.GetProperty("fingerprint").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(initialFingerprint));
+
+        var overridePayload = JsonSerializer.Serialize(new Tier1Override("w1", "A-WALL", true, "Walls", "Basic Wall", "Level 1", 3200, 0));
+        var applyReply = await new Tier1Handler(fixture.Session, fixture.Overrides)
+            .HandleAsync(new IpcRequestEnvelope("o1", "preflight.applyOverride", overridePayload), ct);
+        Assert.True(applyReply.Ok);
+        using var applyDoc = JsonDocument.Parse(applyReply.PayloadJson!);
+        var updatedFingerprint = applyDoc.RootElement.GetProperty("fingerprint").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(updatedFingerprint));
+        Assert.NotEqual(initialFingerprint, updatedFingerprint);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Facade.ConvertAsync(fixture.Request with { ReviewedFingerprint = initialFingerprint }, cancellationToken: ct));
+
+        var built = await fixture.Facade.ConvertAsync(
+            fixture.Request with { ReviewedFingerprint = updatedFingerprint },
+            cancellationToken: ct);
+        Assert.True(built.Build.Succeeded);
+    }
+
+    [Fact]
+    public async Task ReadinessRejectsDisconnectedAndIncompatibleRevitBridge()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var detector = new RevitAvailabilityDetector(
+            new RevitIpcOptions { PipeName = "unused-" + Guid.NewGuid().ToString("N") },
+            NullLogger<RevitIpcClient>.Instance,
+            pingOverride: _ => Task.FromResult(false),
+            programFilesRoot: Path.GetTempPath(),
+            appDataRoot: Path.GetTempPath(),
+            isRevitRunningOverride: () => false);
+
+        var disconnectedService = new RevitReadinessService(new FakeBridge { ThrowOnPing = true }, detector);
+        var disconnected = await disconnectedService.CheckAsync(ct);
+        Assert.False(disconnected.Ready);
+        Assert.False(disconnected.Connected);
+        Assert.False(disconnected.SupportsBuild);
+        Assert.NotEmpty(disconnected.BlockingReasons);
+
+        var incompatibleBridge = new FakeBridge
+        {
+            Pong = new PongResponse("ok", DateTimeOffset.UtcNow.ToString("O"), "1.0.0", "2.0", "2023", ["ping"])
+        };
+        var incompatible = await new RevitReadinessService(incompatibleBridge, detector).CheckAsync(ct);
+        Assert.False(incompatible.Ready);
+        Assert.True(incompatible.Connected);
+        Assert.Equal("incompatible", incompatible.State);
+        Assert.Contains(incompatible.BlockingReasons, r => r.Contains("2023", StringComparison.Ordinal));
+        Assert.Contains(incompatible.BlockingReasons, r => r.Contains("protocol", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(incompatible.BlockingReasons, r => r.Contains("buildModel", StringComparison.Ordinal));
+
+        var readyBridge = new FakeBridge
+        {
+            Pong = new PongResponse("ok", DateTimeOffset.UtcNow.ToString("O"), "1.0.0", "1.0", "2027", ["ping", "buildModel", "openDocument"])
+        };
+        var ready = await new RevitReadinessService(readyBridge, detector).CheckAsync(ct);
+        Assert.True(ready.Ready);
+        Assert.True(ready.SupportsBuild);
+        Assert.True(ready.SupportsOpenDocument);
+        Assert.Equal("2027", ready.RevitVersion);
+    }
+
+    [Fact]
+    public async Task StandardsToolsAreBoundedAndRejectPathTraversal()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync(ct);
+
+        var listResponse = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.standards.list", JsonSerializer.Serialize(new McpListStandardsRequest(MaxItems: 1, Offset: 0))),
+            ct);
+        Assert.True(listResponse.Ok);
+        var list = JsonSerializer.Deserialize(listResponse.PayloadJson!, ReviteerJsonContext.Default.McpListStandardsResponse)!;
+        Assert.True(list.TotalCount >= 2);
+        Assert.Equal(1, list.ReturnedCount);
+        Assert.True(list.Truncated);
+        Assert.DoesNotContain(fixture.Root, listResponse.PayloadJson!, StringComparison.OrdinalIgnoreCase);
+
+        var badGet = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.standards.get", JsonSerializer.Serialize(new McpGetStandardsProfileRequest(@"C:\Windows\win.ini"))),
+            ct);
+        Assert.False(badGet.Ok);
+        Assert.Equal("UNAUTHORIZED_PROFILE", badGet.ErrorCode);
+
+        var okGet = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.standards.get", JsonSerializer.Serialize(new McpGetStandardsProfileRequest(list.Profiles[0].ProfileId, MaxLayerRules: 2))),
+            ct);
+        Assert.True(okGet.Ok);
+    }
+
+    [Fact]
+    public async Task PreflightAndMappingToolsEnforceScopeStaleRevisionAndIdempotency()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync(ct);
+        var scope = fixture.Registry.AuthorizeFileScope(fixture.Request);
+        await fixture.Session.ValidateAsync(fixture.Request, ct);
+
+        var wrongScope = fixture.Registry.AuthorizeFileScope(fixture.OtherRequest);
+        var wrongPreflight = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.preflight.get", JsonSerializer.Serialize(new McpPreflightRequest(wrongScope.FileScopeId))),
+            ct);
+        Assert.False(wrongPreflight.Ok);
+        Assert.Equal("WRONG_FILE_SCOPE", wrongPreflight.ErrorCode);
+
+        var preflightResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.preflight.get", JsonSerializer.Serialize(new McpPreflightRequest(scope.FileScopeId, MaxItems: 1))),
+            ct);
+        Assert.True(preflightResp.Ok);
+        var preflight = JsonSerializer.Deserialize(preflightResp.PayloadJson!, ReviteerJsonContext.Default.McpPreflightResponse)!;
+        Assert.True(preflight.Truncated);
+        Assert.Equal(1, preflight.ReturnedItems);
+        Assert.True(preflight.TotalItems >= 2);
+
+        var stalePreflight = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.preflight.get", JsonSerializer.Serialize(new McpPreflightRequest(scope.FileScopeId, ExpectedRevision: preflight.Revision + 9))),
+            ct);
+        Assert.False(stalePreflight.Ok);
+        Assert.Equal("STALE_REVISION", stalePreflight.ErrorCode);
+
+        var proposeResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.mapping.propose", JsonSerializer.Serialize(new McpProposeMappingsRequest(
+                scope.FileScopeId,
+                preflight.Revision,
+                preflight.Fingerprint,
+                [
+                    new McpMappingProposalInput("A-UNKNOWN", "Walls", "Basic Wall", "Level 1", ApplyToLayer: true, HeightMm: 3000),
+                    new McpMappingProposalInput("A-NO-SUCH-LAYER", "Walls", "Basic Wall", "Level 1", ApplyToLayer: true, HeightMm: 3000)
+                ]))),
+            ct);
+        Assert.True(proposeResp.Ok);
+        var proposed = JsonSerializer.Deserialize(proposeResp.PayloadJson!, ReviteerJsonContext.Default.McpProposeMappingsResponse)!;
+        Assert.Equal(1, proposed.ValidCount);
+        Assert.Equal(1, proposed.RejectedCount);
+
+        var approval = fixture.Registry.GrantBuildApproval(scope.FileScopeId, preflight.Revision, preflight.Fingerprint, allowPartialExport: true);
+
+        var applyArgs = new McpApplyMappingsRequest(
+            scope.FileScopeId,
+            preflight.Revision,
+            preflight.Fingerprint,
+            [new McpMappingProposalInput("A-UNKNOWN", "Walls", "Basic Wall", "Level 1", ApplyToLayer: true, HeightMm: 3100)],
+            IdempotencyKey: "map-1");
+        var apply1Resp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.mapping.apply", JsonSerializer.Serialize(applyArgs)),
+            ct);
+        Assert.True(apply1Resp.Ok);
+        var apply1 = JsonSerializer.Deserialize(apply1Resp.PayloadJson!, ReviteerJsonContext.Default.McpApplyMappingsResponse)!;
+        Assert.False(apply1.Deduplicated);
+        Assert.True(apply1.NewRevision > preflight.Revision);
+
+        var applyRetryResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.mapping.apply", JsonSerializer.Serialize(applyArgs)),
+            ct);
+        Assert.True(applyRetryResp.Ok);
+        var applyRetry = JsonSerializer.Deserialize(applyRetryResp.PayloadJson!, ReviteerJsonContext.Default.McpApplyMappingsResponse)!;
+        Assert.True(applyRetry.Deduplicated);
+        Assert.Equal(apply1.NewRevision, applyRetry.NewRevision);
+
+        var staleBuild = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.start", JsonSerializer.Serialize(new McpStartBuildRequest(
+                scope.FileScopeId,
+                apply1.NewRevision,
+                apply1.NewFingerprint,
+                approval.ApprovalToken,
+                AllowPartialExport: true))),
+            ct);
+        Assert.False(staleBuild.Ok);
+        Assert.Equal("REVALIDATION_REQUIRED", staleBuild.ErrorCode);
+    }
+
+    [Fact]
+    public async Task BuildRequiresApprovalReadyRevitIsIdempotentAndReconcilesReopenQa()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync(ct);
+        var scope = fixture.Registry.AuthorizeFileScope(fixture.Request);
+        var preview = await fixture.Session.ValidateAsync(fixture.Request, ct);
+        var rev = fixture.Session.CurrentRevision;
+
+        var noApproval = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.start", JsonSerializer.Serialize(new McpStartBuildRequest(
+                scope.FileScopeId, rev, preview.Fingerprint!, "appr_missing", AllowPartialExport: true))),
+            ct);
+        Assert.False(noApproval.Ok);
+        Assert.Equal("APPROVAL_REQUIRED", noApproval.ErrorCode);
+
+        var approval = fixture.Registry.GrantBuildApproval(scope.FileScopeId, rev, preview.Fingerprint!, allowPartialExport: true);
+
+        fixture.Bridge.Connected = false;
+        var disconnectedBuild = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.start", JsonSerializer.Serialize(new McpStartBuildRequest(
+                scope.FileScopeId, rev, preview.Fingerprint!, approval.ApprovalToken, AllowPartialExport: true))),
+            ct);
+        Assert.False(disconnectedBuild.Ok);
+        Assert.Equal("REVIT_NOT_CONNECTED", disconnectedBuild.ErrorCode);
+        Assert.Equal(0, fixture.Bridge.BuildCount);
+
+        fixture.Bridge.Connected = true;
+        var startArgs = new McpStartBuildRequest(
+            scope.FileScopeId, rev, preview.Fingerprint!, approval.ApprovalToken,
+            OverwriteExisting: true, AllowPartialExport: true, IdempotencyKey: "build-idem-1");
+        var build1Resp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.start", JsonSerializer.Serialize(startArgs)),
+            ct);
+        Assert.True(build1Resp.Ok);
+        var build1 = JsonSerializer.Deserialize(build1Resp.PayloadJson!, ReviteerJsonContext.Default.McpStartBuildResponse)!;
+        Assert.False(build1.Deduplicated);
+
+        var buildRetryResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.start", JsonSerializer.Serialize(startArgs)),
+            ct);
+        Assert.True(buildRetryResp.Ok);
+        var buildRetry = JsonSerializer.Deserialize(buildRetryResp.PayloadJson!, ReviteerJsonContext.Default.McpStartBuildResponse)!;
+        Assert.True(buildRetry.Deduplicated);
+        Assert.Equal(build1.JobScopeId, buildRetry.JobScopeId);
+
+        McpBuildStatusResponse? status = null;
+        for (var i = 0; i < 40; i++)
+        {
+            var statusResp = await fixture.Host.InvokeAsync(
+                new McpToolCallRequest("reviteer.build.status", JsonSerializer.Serialize(new McpBuildStatusRequest(build1.JobScopeId))),
+                ct);
+            Assert.True(statusResp.Ok);
+            status = JsonSerializer.Deserialize(statusResp.PayloadJson!, ReviteerJsonContext.Default.McpBuildStatusResponse)!;
+            if (status.Status != "running") break;
+            await Task.Delay(25, ct);
+        }
+
+        Assert.NotNull(status);
+        Assert.Equal("completed", status!.Status);
+        Assert.Equal(1, fixture.Bridge.BuildCount);
+        Assert.Equal(1, status.TotalCreated);
+
+        var reopenMatchedResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.qa.reopen", JsonSerializer.Serialize(new McpReopenQaRequest(build1.JobScopeId))),
+            ct);
+        Assert.True(reopenMatchedResp.Ok);
+        var reopenMatched = JsonSerializer.Deserialize(reopenMatchedResp.PayloadJson!, ReviteerJsonContext.Default.McpReopenQaResponse)!;
+        Assert.True(reopenMatched.Opened);
+        Assert.Equal("matched", reopenMatched.ParityStatus);
+
+        fixture.Bridge.ReopenedFloorCount = 9;
+        var reopenMismatchResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.qa.reopen", JsonSerializer.Serialize(new McpReopenQaRequest(build1.JobScopeId))),
+            ct);
+        Assert.True(reopenMismatchResp.Ok);
+        var reopenMismatch = JsonSerializer.Deserialize(reopenMismatchResp.PayloadJson!, ReviteerJsonContext.Default.McpReopenQaResponse)!;
+        Assert.Equal("discrepancy", reopenMismatch.ParityStatus);
+        Assert.NotEmpty(reopenMismatch.Discrepancies);
+    }
+
+    [Fact]
+    public async Task BuildCancelDisconnectAndJsonRpcAllowlistBehaveSafely()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync(ct);
+        var scope = fixture.Registry.AuthorizeFileScope(fixture.Request);
+        var preview = await fixture.Session.ValidateAsync(fixture.Request, ct);
+        var rev = fixture.Session.CurrentRevision;
+        var approval = fixture.Registry.GrantBuildApproval(scope.FileScopeId, rev, preview.Fingerprint!, allowPartialExport: true);
+
+        fixture.Bridge.ThrowAfterDispatch = true;
+        var startResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.start", JsonSerializer.Serialize(new McpStartBuildRequest(
+                scope.FileScopeId, rev, preview.Fingerprint!, approval.ApprovalToken, AllowPartialExport: true))),
+            ct);
+        Assert.True(startResp.Ok);
+        var started = JsonSerializer.Deserialize(startResp.PayloadJson!, ReviteerJsonContext.Default.McpStartBuildResponse)!;
+
+        McpBuildStatusResponse? unknownStatus = null;
+        for (var i = 0; i < 40; i++)
+        {
+            var statusResp = await fixture.Host.InvokeAsync(
+                new McpToolCallRequest("reviteer.build.status", JsonSerializer.Serialize(new McpBuildStatusRequest(started.JobScopeId))),
+                ct);
+            unknownStatus = JsonSerializer.Deserialize(statusResp.PayloadJson!, ReviteerJsonContext.Default.McpBuildStatusResponse)!;
+            if (unknownStatus.Status != "running") break;
+            await Task.Delay(25, ct);
+        }
+        Assert.Equal("unknown", unknownStatus!.Status);
+        Assert.Contains("REVIT_OUTCOME_DISCONNECTED", unknownStatus.Errors);
+
+        var cancelResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.build.cancel", JsonSerializer.Serialize(new McpCancelBuildRequest(started.JobScopeId))),
+            ct);
+        Assert.True(cancelResp.Ok);
+
+        var server = new McpJsonRpcServer(fixture.Host);
+        var listRaw = await server.ProcessLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", ct);
+        var listNode = JsonNode.Parse(listRaw!)!;
+        var toolNames = listNode["result"]!["tools"]!.AsArray().Select(n => n!["name"]!.GetValue<string>()).ToArray();
+        Assert.Contains("reviteer.readiness.check", toolNames);
+        Assert.DoesNotContain(toolNames, n => n.Contains("shell", StringComparison.OrdinalIgnoreCase));
+
+        var badMethodRaw = await server.ProcessLineAsync("""{"jsonrpc":"2.0","id":2,"method":"shell/exec"}""", ct);
+        var badMethod = JsonNode.Parse(badMethodRaw!)!;
+        Assert.Equal(-32601, badMethod["error"]!["code"]!.GetValue<int>());
+
+        var unknownToolRaw = await server.ProcessLineAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reviteer.shell.run","arguments":{}}}""", ct);
+        var unknownTool = JsonNode.Parse(unknownToolRaw!)!;
+        Assert.True(unknownTool["result"]!["isError"]!.GetValue<bool>());
+
+        await using var provider = Program.BuildServiceProvider();
+        Assert.NotNull(provider.GetRequiredService<ScopedMcpToolHost>());
+        Assert.NotNull(provider.GetRequiredService<McpJsonRpcServer>());
+    }
+
+    private sealed class Fixture : IAsyncDisposable
+    {
+        public string Root { get; }
+        public TrustedPathGuard Guard { get; }
+        public OverrideStore Overrides { get; }
+        public FakeBridge Bridge { get; }
+        public ConversionPipelineFacade Facade { get; }
+        public PreviewSession Session { get; }
+        public ConversionJobs Jobs { get; }
+        public McpScopeRegistry Registry { get; }
+        public ScopedMcpToolHost Host { get; }
+        public ConversionRequest Request { get; }
+        public ConversionRequest OtherRequest { get; }
+
+        private Fixture(string root, TrustedPathGuard guard, OverrideStore overrides, FakeBridge bridge,
+            ConversionPipelineFacade facade, PreviewSession session, ConversionJobs jobs,
+            McpScopeRegistry registry, ScopedMcpToolHost host, ConversionRequest request, ConversionRequest otherRequest)
+        {
+            Root = root;
+            Guard = guard;
+            Overrides = overrides;
+            Bridge = bridge;
+            Facade = facade;
+            Session = session;
+            Jobs = jobs;
+            Registry = registry;
+            Host = host;
+            Request = request;
+            OtherRequest = otherRequest;
+        }
+
+        public static async Task<Fixture> CreateAsync(CancellationToken ct)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "reviteer-mcp-" + Guid.NewGuid().ToString("N"));
+            var cadDir = Path.Combine(root, "cad");
+            var profDir = Path.Combine(root, "profiles");
+            var outDir = Path.Combine(root, "out");
+            var stateDir = Path.Combine(root, "state");
+            Directory.CreateDirectory(cadDir);
+            Directory.CreateDirectory(profDir);
+            Directory.CreateDirectory(outDir);
+            Directory.CreateDirectory(stateDir);
+
+            var cad1 = Path.Combine(cadDir, "plan1.dxf");
+            var cad2 = Path.Combine(cadDir, "plan2.dxf");
+            var profile = Path.Combine(profDir, "firm.json");
+            var out1 = Path.Combine(outDir, "out1.rvt");
+            var out2 = Path.Combine(outDir, "out2.rvt");
+            await File.WriteAllTextAsync(cad1, "dxf1", ct);
+            await File.WriteAllTextAsync(cad2, "dxf2", ct);
+            await File.WriteAllTextAsync(profile, JsonSerializer.Serialize(new FirmProfile
+            {
+                Id = "firm-test",
+                Name = "Firm Test",
+                LayerMappings = new FirmProfileLayerMappings { Slabs = ["S-SLAB"], WallsInterior = ["A-WALL"] }
+            }, ReviteerJsonContext.Default.FirmProfile), ct);
+
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [cadDir],
+                [PipelineFileRole.Profile] = [profDir],
+                [PipelineFileRole.Output] = [outDir],
+                [PipelineFileRole.State] = [stateDir]
+            });
+
+            var graph = new RawCadGraph
+            {
+                Layers = [new CadLayer("S-SLAB", 1), new CadLayer("A-UNKNOWN", 2)],
+                Entities =
+                [
+                    new CadEntity("s1", "S-SLAB", "LWPOLYLINE", [new(0, 0, 0), new(4000, 0, 0), new(4000, 4000, 0), new(0, 4000, 0)]) { IsClosed = true },
+                    new CadEntity("u1", "A-UNKNOWN", "LINE", [new(0, 0, 0), new(2000, 0, 0)]),
+                    new CadEntity("w1", "A-WALL", "LINE", [new(0, 200, 0), new(2000, 200, 0)])
+                ]
+            };
+
+            var bridge = new FakeBridge();
+            var overrides = new OverrideStore(guard, stateDir);
+            var stages = new ConversionStages(
+                new FakeIngestion(graph),
+                new FirmProfileLoader(),
+                new DeterministicRuleMapper(),
+                new WallCenterlineSolver(),
+                new OpeningsAndJoinsSolver(),
+                new SingleFloorModelBuilder(),
+                bridge);
+            var facade = new ConversionPipelineFacade(guard, stages, overrides);
+            var session = new PreviewSession(facade);
+
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(guard);
+            services.AddSingleton(overrides);
+            services.AddSingleton(facade);
+            services.AddSingleton(session);
+            services.AddSingleton<ConversionJobs>();
+            services.AddSingleton<IRevitIpcClient>(bridge);
+            services.AddSingleton(new RevitAvailabilityDetector(
+                new RevitIpcOptions { PipeName = "test-" + Guid.NewGuid().ToString("N") },
+                NullLogger<RevitIpcClient>.Instance,
+                pingOverride: token => Task.FromResult(bridge.Connected),
+                programFilesRoot: root,
+                appDataRoot: root,
+                isRevitRunningOverride: () => bridge.Connected));
+            services.AddProfileLoader();
+            services.AddStandardsIpc(profDir);
+            services.AddScopedMcpTools();
+
+            var provider = services.BuildServiceProvider();
+            var jobs = provider.GetRequiredService<ConversionJobs>();
+            var registry = provider.GetRequiredService<McpScopeRegistry>();
+            var host = provider.GetRequiredService<ScopedMcpToolHost>();
+
+            return new Fixture(
+                root,
+                guard,
+                overrides,
+                bridge,
+                facade,
+                session,
+                jobs,
+                registry,
+                host,
+                new ConversionRequest([cad1], profile, null, out1, OverwriteExisting: true),
+                new ConversionRequest([cad2], profile, null, out2, OverwriteExisting: true));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Overrides.Dispose();
+            if (Directory.Exists(Root))
+            {
+                try { Directory.Delete(Root, recursive: true); }
+                catch (IOException) { }
+            }
+            await Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeIngestion(RawCadGraph graph) : ICadIngestionProvider
+    {
+        public Task<RawCadGraph> ImportAsync(string filePath, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>
+            ImportAsync(filePath, unitlessMillimetersPerUnit, normalizeArabic: true, cancellationToken);
+
+        public Task<RawCadGraph> ImportAsync(string filePath, double? unitlessMillimetersPerUnit = null, bool normalizeArabic = true, CancellationToken cancellationToken = default) =>
+            Task.FromResult(graph with { SourceFileName = Path.GetFileName(filePath) });
+    }
+
+    private sealed class FakeBridge : IRevitIpcClient
+    {
+        public bool Connected { get; set; } = true;
+        public bool ThrowOnPing { get; set; }
+        public bool ThrowAfterDispatch { get; set; }
+        public int ReopenedFloorCount { get; set; } = 1;
+        public int BuildCount { get; private set; }
+        public PongResponse? Pong { get; set; }
+
+        public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<PongResponse> PingAsync(string? clientTimestamp = null, CancellationToken cancellationToken = default)
+        {
+            if (ThrowOnPing || !Connected)
+            {
+                throw new TimeoutException("Timeout connecting to RevitBridge pipe.");
+            }
+            return Task.FromResult(Pong ?? new PongResponse("ok", DateTimeOffset.UtcNow.ToString("O"), "1.0.0", "1.0", "2027", ["ping", "buildModel", "openDocument"]));
+        }
+
+        public async Task<TResponse?> SendCommandAsync<TRequest, TResponse>(
+            string method,
+            TRequest payload,
+            JsonTypeInfo<TRequest> requestTypeInfo,
+            JsonTypeInfo<TResponse> responseTypeInfo,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.Equals(method, "buildModel", StringComparison.Ordinal))
+            {
+                var req = (BuildRevitModelRequest)(object)payload!;
+                if (ThrowAfterDispatch)
+                {
+                    var io = new IOException("Pipe broken during build.");
+                    RevitIpcFailureClassifier.MarkAfterDispatchFailure(io);
+                    throw io;
+                }
+                BuildCount++;
+                await File.WriteAllBytesAsync(req.OutputRvtPath, [1, 2, 3, 4], cancellationToken);
+                var resp = new BuildRevitModelResponse(
+                    Succeeded: true,
+                    OutputRvtPath: req.OutputRvtPath,
+                    Passes: [new RevitBuildPassSummary("Floors", 1, 5, [], [], 1, 0)],
+                    Warnings: [],
+                    Errors: [],
+                    ElapsedMs: 5,
+                    Outcome: BuildOutcome.Usable);
+                return (TResponse)(object)resp;
+            }
+
+            if (string.Equals(method, "openDocument", StringComparison.Ordinal))
+            {
+                var resp = new OpenRevitDocumentResponse(
+                    Opened: true,
+                    ActiveViewName: "Reviteer 3D",
+                    Is3DView: true,
+                    VisibleWallCount: 0,
+                    VisibleElementCount: ReopenedFloorCount,
+                    TotalFloorCount: ReopenedFloorCount);
+                return (TResponse)(object)resp;
+            }
+
+            throw new NotSupportedException(method);
+        }
+    }
+}

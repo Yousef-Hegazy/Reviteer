@@ -294,16 +294,16 @@ describe('project-import IPC hooks', () => {
       callOrder.push(method);
       if (method === 'profiles.list') return [];
       if (method === 'conversion.validate') {
-        return { valid: true, warnings: [], errors: [], revision: 1 };
+        return { valid: true, warnings: [], errors: [], revision: 1, fingerprint: 'fp-1' };
       }
       if (method === 'preflight.applyOverride') {
         await new Promise<void>((resolve) => {
           releaseFirstOverride = resolve;
         });
-        return { ok: true, revision: 2, warnings: [] };
+        return { ok: true, revision: 2, fingerprint: 'fp-2', warnings: [] };
       }
       if (method === 'preflight.excludeElements') {
-        return { ok: true, revision: 3, warnings: [] };
+        return { ok: true, revision: 3, fingerprint: 'fp-3', warnings: [] };
       }
       return true;
     });
@@ -366,6 +366,7 @@ describe('project-import IPC hooks', () => {
       expect(callOrder.filter((m) => m === 'conversion.validate')).toHaveLength(1);
       expect(callOrder.indexOf('preflight.applyOverride')).toBeLessThan(callOrder.indexOf('preflight.excludeElements'));
       expect(useProjectImportStore.getState().hostPreviewRevision).toBe(3);
+      expect(useProjectImportStore.getState().reviewedFingerprint).toBe('fp-3');
 
       // Cancel in-flight validation bumps revision and clears preview
       act(() => {

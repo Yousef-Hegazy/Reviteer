@@ -359,6 +359,7 @@ public sealed partial class RevitExecutionHostSession : IDisposable
     private readonly RevitExternalEventAdapter _eventAdapter;
     private readonly RevitDialogSuppressor _dialogSuppressor;
     private readonly ILogger<RevitExecutionHostSession> _logger;
+    private readonly RevitRuntimeMetadata? _metadata;
 
     private ExternalEvent? _externalEvent;
 
@@ -366,7 +367,8 @@ public sealed partial class RevitExecutionHostSession : IDisposable
         DeferredExternalEventSignal signal,
         RevitExternalEventAdapter eventAdapter,
         RevitDialogSuppressor dialogSuppressor,
-        ILogger<RevitExecutionHostSession> logger)
+        ILogger<RevitExecutionHostSession> logger,
+        RevitRuntimeMetadata? metadata = null)
     {
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(eventAdapter);
@@ -377,6 +379,7 @@ public sealed partial class RevitExecutionHostSession : IDisposable
         _eventAdapter = eventAdapter;
         _dialogSuppressor = dialogSuppressor;
         _logger = logger;
+        _metadata = metadata;
     }
 
     /// <summary>
@@ -387,6 +390,10 @@ public sealed partial class RevitExecutionHostSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(application);
 
+        if (_metadata is not null)
+        {
+            _metadata.RevitVersion = application.ControlledApplication.VersionNumber;
+        }
         _externalEvent ??= ExternalEvent.Create(_eventAdapter);
         _signal.Bind(() => MapDispatchStatus(_externalEvent.Raise()));
         _dialogSuppressor.Attach(application);
@@ -401,6 +408,10 @@ public sealed partial class RevitExecutionHostSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(application);
 
+        if (_metadata is not null)
+        {
+            _metadata.RevitVersion = application.Application.VersionNumber;
+        }
         _externalEvent ??= ExternalEvent.Create(_eventAdapter);
         _signal.Bind(() => MapDispatchStatus(_externalEvent.Raise()));
         _dialogSuppressor.Attach(application);

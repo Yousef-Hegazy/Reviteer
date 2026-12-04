@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
 using Reviteer.RevitBridge.Features.ExecutionHost;
 
@@ -25,8 +27,103 @@ public interface IRevitModelBuildAdapter
     IModelBuildDocument Open(IRevitExecutionContext context, BuildRevitModelRequest request);
 }
 
-public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModelBuildAdapter adapter)
+public sealed class ModelBuildJobLedger
 {
+    private const int MaxRetainedJobs = 64;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Queue<string> _order = new();
+
+    private sealed class Entry(string outputRvtPath)
+    {
+        public string OutputRvtPath { get; } = outputRvtPath;
+        public Task<BuildRevitModelResponse>? Task { get; set; }
+        public int State; // 0 = running, 1 = succeeded, 2 = failed
+    }
+
+    public Task<BuildRevitModelResponse> GetOrStart(
+        string? jobId,
+        string outputRvtPath,
+        Func<Task<BuildRevitModelResponse>> startFactory)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            return startFactory();
+        }
+
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(jobId, out var existing))
+            {
+                if (!string.Equals(existing.OutputRvtPath, outputRvtPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException($"JobId '{jobId}' is already bound to a different output RVT path.");
+                }
+
+                if (Volatile.Read(ref existing.State) != 2 && existing.Task is not null)
+                {
+                    return existing.Task;
+                }
+
+                _entries.Remove(jobId);
+            }
+
+            var entry = new Entry(outputRvtPath);
+            entry.Task = RunTrackedAsync(entry, startFactory);
+            _entries[jobId] = entry;
+            _order.Enqueue(jobId);
+            while (_entries.Count > MaxRetainedJobs && _order.Count > 0)
+            {
+                var oldest = _order.Dequeue();
+                if (!string.Equals(oldest, jobId, StringComparison.Ordinal)
+                    && _entries.TryGetValue(oldest, out var oldestEntry)
+                    && oldestEntry.Task?.IsCompleted == true)
+                {
+                    _entries.Remove(oldest);
+                }
+            }
+
+            return entry.Task;
+        }
+    }
+
+    private static async Task<BuildRevitModelResponse> RunTrackedAsync(
+        Entry entry,
+        Func<Task<BuildRevitModelResponse>> startFactory)
+    {
+        try
+        {
+            var response = await startFactory().ConfigureAwait(false);
+            Volatile.Write(ref entry.State, response.Succeeded ? 1 : 2);
+            return response;
+        }
+        catch
+        {
+            Volatile.Write(ref entry.State, 2);
+            throw;
+        }
+    }
+}
+
+public sealed class ModelBuilder
+{
+    private readonly IRevitCommandDispatcher dispatcher;
+    private readonly IRevitModelBuildAdapter adapter;
+    private readonly ModelBuildJobLedger ledger;
+
+    public ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModelBuildAdapter adapter)
+        : this(dispatcher, adapter, new ModelBuildJobLedger())
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModelBuildAdapter adapter, ModelBuildJobLedger ledger)
+    {
+        this.dispatcher = dispatcher;
+        this.adapter = adapter;
+        this.ledger = ledger;
+    }
+
     public Task<BuildRevitModelResponse> BuildAsync(BuildRevitModelRequest request,
         IProgress<RevitBuildPassProgress>? progress = null, CancellationToken cancellationToken = default)
     {
@@ -37,7 +134,11 @@ public sealed class ModelBuilder(IRevitCommandDispatcher dispatcher, IRevitModel
         {
             return Task.FromResult(new BuildRevitModelResponse(false, null, [], [], ["Revit API is unavailable for this build."], 0));
         }
-        return dispatcher.EnqueueAsync("buildModel", context => Execute(request, () => adapter.Open(context, request), plan, progress, cancellationToken), cancellationToken);
+
+        return ledger.GetOrStart(
+            request.JobId,
+            request.OutputRvtPath,
+            () => dispatcher.EnqueueAsync("buildModel", context => Execute(request, () => adapter.Open(context, request), plan, progress, cancellationToken), cancellationToken));
     }
 
     private static BuildRevitModelResponse Execute(BuildRevitModelRequest request, Func<IModelBuildDocument> documentFactory,
