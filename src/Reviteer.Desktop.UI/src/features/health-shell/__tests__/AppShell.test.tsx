@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import i18n from '@/shared/i18n/i18n';
 import { createQueryClient } from '@/shared/query/queryClient';
@@ -37,6 +38,7 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     viewportMounts = 0;
     viewportUnmounts = 0;
     localStorage.clear();
+    useProjectImportStore.setState({ lastResult: null });
     useShellStore.setState({
       theme: 'light',
       locale: 'en',
@@ -84,7 +86,7 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reports' }));
     expect(useShellStore.getState().activeView).toBe('reports');
     expect(screen.getByText('QA & Compliance Reports')).toBeInTheDocument();
-    expect(screen.getByText('Arriving in #38')).toBeInTheDocument();
+    expect(screen.getByText('No build report yet')).toBeInTheDocument();
     expect(viewportUnmounts).toBe(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -99,6 +101,33 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     expect(screen.getByTestId('workspace-view')).not.toHaveClass('hidden');
     expect(viewportMounts).toBe(1);
     expect(viewportUnmounts).toBe(0);
+  });
+
+  it('shows actual build pass counts in the Arabic report and filters by pass name', async () => {
+    useShellStore.setState({ activeView: 'reports', locale: 'ar' });
+    await i18n.changeLanguage('ar');
+    useProjectImportStore.setState({
+      lastResult: {
+        warnings: [],
+        build: {
+          succeeded: true, outputRvtPath: 'C:/Models/site.rvt', warnings: [], errors: [],
+          elapsedMs: 120, outcome: 'Partial',
+          passes: [
+            { passName: 'Walls', plannedCount: 5, createdCount: 4, skippedCount: 1, elapsedMs: 100, warnings: [], errors: [] },
+            { passName: 'Doors', plannedCount: 2, createdCount: 2, skippedCount: 0, elapsedMs: 20, warnings: [], errors: [] },
+          ],
+        },
+      },
+    });
+
+    renderApp();
+    const report = screen.getByRole('region', { name: 'تقارير ضمان الجودة والامتثال' });
+    expect(report.closest('[dir]')).toHaveAttribute('dir', 'rtl');
+    expect(screen.getByText('site.rvt')).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Walls/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'تصفية علامة التبويب الحالية' }), { target: { value: 'doors' } });
+    expect(screen.queryByRole('row', { name: /Walls/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Doors/ })).toBeInTheDocument();
   });
 
   it('exposes host status and manual re-ping in popover and toggles EN/AR locale', async () => {

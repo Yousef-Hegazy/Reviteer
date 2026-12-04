@@ -640,5 +640,30 @@
       "importFailed": "Failed to import PDF standards",
       "rescanFailed": "Failed to re-scan rules"
     }
+  },
+  "qaReport": {
+    "partialTitle": "Export partial build report?",
+    "partialDescription": "The model is incomplete. The report includes the recorded build counts and diagnostics.",
+    "cancel": "Cancel",
+    "confirmPartial": "Export partial report",
+    "export": "Export report",
+    "exportFailed": "Could not export the report.",
+    "filter": "Filter current tab",
+    "noMatches": "No results match the filter.",
+    "title": "QA & Compliance Reports",
+    "openModel": "Open model in Revit",
+    "openFailed": "Could not open the model in Revit.",
+    "emptyTitle": "No build report yet",
+    "emptyDescription": "Build a model in Workspace to see its results here.",
+    "accounting": "Build accounting",
+    "diagnostics": "Warnings and errors",
+    "pass": "Build pass",
+    "planned": "Planned",
+    "created": "Created",
+    "skipped": "Skipped",
+    "noPasses": "The build returned no pass counts.",
+    "noDiagnostics": "The build reported no warnings or errors.",
+    "error": "Error",
+    "warning": "Warning"
   }
 }
