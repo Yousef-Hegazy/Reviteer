@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-12-04 17:15:53 | Active: Sprint 4: Automated Documentation & Sheet Packaging | Ready: 2 | Figma Gate: 0 | Blocked: 2 | Done: 49/53
+Updated UTC: 2026-12-04 17:20:55 | Active: Sprint 5: Commercial Packaging, Security Audit & KSA Beta | Ready: 2 | Figma Gate: 0 | Blocked: 2 | Done: 49/53
 
 ## No milestone — Epic None (11/11 Done)
 
