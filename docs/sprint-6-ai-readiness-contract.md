@@ -1,6 +1,6 @@
 # Sprint 6 AI privacy, Revit readiness, and pilot acceptance
 
-This contract defines the controls required before inference is enabled for the private CAD-to-Revit pilot ([#77](https://github.com/Yousef-Hegazy/Reviteer/issues/77)). The pilot owner records approval of the data flow, threat controls, provider retention terms, and verification evidence before enabling inference. Any change to the recipient, purpose, data classes, or retention terms requires review before activation.
+This contract defines the controls required before inference is enabled for the private CAD-to-Revit pilot ([#77](https://github.com/Yousef-Hegazy/Reviteer/issues/77)). Managed admission, Free/Pro pilot allowances, spend caps, and conversion accounting rules are defined in [the Sprint 6 managed AI allowance and accounting policy](sprint-6-managed-ai-allowance-policy.md) ([#78](https://github.com/Yousef-Hegazy/Reviteer/issues/78)). The pilot owner records approval of the data flow, threat controls, provider retention terms, and verification evidence before enabling inference. Any change to the recipient, purpose, data classes, or retention terms requires review before activation.
 
 ## Data flow and consent
 
@@ -26,7 +26,7 @@ Managed inference and OCR credentials are service secrets held server-side. The 
 
 ## Revit readiness and recovery
 
-Before dispatching conversion inference, obtain a fresh successful ping over the current-user pipe and verify the supported Revit version, bridge protocol, and required build capability. Process presence alone is insufficient. If no compatible bridge responds, offer local startup or reconnection and record zero paid conversion calls. Apply this gate to initial and resumed dispatches for both managed and personal providers. Managed admission must also pass before paid dispatch.
+Before dispatching conversion inference, obtain a fresh successful ping over the current-user pipe and verify the supported Revit version, bridge protocol, and required build capability. Process presence alone is insufficient. If no compatible bridge responds, offer local startup or reconnection and record zero paid conversion calls. Apply this gate to initial and resumed dispatches for both managed and personal providers. Managed admission under [the managed AI allowance and accounting policy](sprint-6-managed-ai-allowance-policy.md) must also pass before paid dispatch.
 
 Recheck readiness immediately before submitting Build. If the bridge drops between the check and dispatch, treat the outcome as uncertain until reconciled by job ID. Reconnect and reconcile before retrying. Preserve the local project revision, preview, evidence, approved mappings, question IDs and answers, and budget state. Invalidate build approval when the reviewed revision changes. Allow handoff to Advanced with the same state and local engine. Advanced supports provider-free review and conversion, with the same live bridge requirement for Build.
 
