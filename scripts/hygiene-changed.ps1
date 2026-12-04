@@ -1,6 +1,7 @@
-﻿param([string]$BaseRef = 'HEAD')
+param([string]$BaseRef = 'HEAD')
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. "$PSScriptRoot/scan-embedded-secrets.ps1"
 function Run($exe, [string[]]$arguments) {
     Write-Host "> $exe $($arguments -join ' ')"
     & $exe @arguments
@@ -30,7 +31,9 @@ try {
     $files = @($files | ForEach-Object { $_ -replace '\\','/' } | Where-Object { $_ -and $_ -notmatch '(^|/)(docs|bin|obj|node_modules|wwwroot|TestResults)/' -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Sort-Object -Unique)
     $cs = @($files | Where-Object { $_ -match '\.cs$' })
     $ts = @($files | Where-Object { $_ -match '\.tsx?$' })
-    Scan $cs '(\.Result\b|\.Wait\s*\(|Task\.WaitAll|File\.(ReadAll(Bytes|Text|Lines)|WriteAll(Bytes|Text|Lines))\b|UseShellExecute\s*=\s*true|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,})'
+    if ($files.Count) { Assert-NoEmbeddedSecrets -Paths $files }
+    Scan $cs '(\.Result\b|\.Wait\s*\(|Task\.WaitAll|File\.(ReadAll(Bytes|Text|Lines)|WriteAll(Bytes|Text|Lines))\b|UseShellExecute\s*=\s*true)'
+    Scan @($cs | Where-Object { $_ -match '^src/Reviteer\.Desktop/' }) '\.GetAwaiter\s*\(\s*\)\s*\.GetResult\s*\('
     Scan $ts '(\beval\s*\(|dangerouslySetInnerHTML|tailwind\.config\.)'
     Scan @($ts | Where-Object { $_ -notmatch '^src/Reviteer\.Desktop\.UI/src/shared/ui/' }) '\bcreateContext\s*[<(]'
     foreach ($file in @($cs + $ts)) {
@@ -38,6 +41,11 @@ try {
             $count = (Get-Content -LiteralPath $file | Measure-Object -Line).Lines
             if ($count -gt 400) { Write-Warning "$file has $count lines (limit: 400)." }
         }
+    }
+    foreach ($script in @($files | Where-Object { $_ -match '^scripts/.*\.ps1$' })) {
+        $parseErrors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$parseErrors) | Out-Null
+        if ($parseErrors.Count) { throw "PowerShell syntax errors in ${script}: $($parseErrors.Message -join '; ')" }
     }
     $dotnetChanged = @($files | Where-Object { $_ -match '\.(cs|csproj)$|(^|/)Directory\.[^/]*\.props$' })
     if ($dotnetChanged.Count) {

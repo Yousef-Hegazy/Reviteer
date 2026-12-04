@@ -1,5 +1,6 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. "$PSScriptRoot/scan-embedded-secrets.ps1"
 $results = New-Object System.Collections.Generic.List[object]
 function Check([string]$name, [scriptblock]$action) {
     Write-Host "`n--- $name ---"
@@ -17,7 +18,9 @@ function Scan([string]$pattern, [string[]]$globs) {
     $global:LASTEXITCODE = 0
 }
 Check 'Static security, async and architecture' {
-    Scan '(\.Result\b|\.Wait\s*\(|Task\.WaitAll|File\.(ReadAll(Bytes|Text|Lines)|WriteAll(Bytes|Text|Lines))\b|UseShellExecute\s*=\s*true|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,})' @('*.cs','!**/bin/**','!**/obj/**')
+    Assert-NoEmbeddedSecrets -Paths @('.') -Globs @('!**/docs/**','!**/bin/**','!**/obj/**','!**/node_modules/**','!**/wwwroot/**','!**/TestResults/**')
+    Scan '(\.Result\b|\.Wait\s*\(|Task\.WaitAll|File\.(ReadAll(Bytes|Text|Lines)|WriteAll(Bytes|Text|Lines))\b|UseShellExecute\s*=\s*true)' @('*.cs','!**/bin/**','!**/obj/**')
+    Scan '\.GetAwaiter\s*\(\s*\)\s*\.GetResult\s*\(' @('src/Reviteer.Desktop/**/*.cs','!**/bin/**','!**/obj/**')
     Scan '(\beval\s*\(|dangerouslySetInnerHTML|tailwind\.config\.)' @('*.ts','*.tsx','!**/node_modules/**','!**/wwwroot/**')
     Scan '\bcreateContext\s*[<(]' @('*.ts','*.tsx','!**/node_modules/**','!**/wwwroot/**','!src/Reviteer.Desktop.UI/src/shared/ui/**')
 }

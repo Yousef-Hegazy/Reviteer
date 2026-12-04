@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
@@ -7,6 +8,7 @@ namespace Reviteer.RevitBridge.Features.NamedPipeServer;
 /// <summary>
 /// Constructs Windows Named Pipe ACL security restricted strictly to the current user SID (SEC-02).
 /// </summary>
+[SupportedOSPlatform("windows")]
 public static class PipeSecurityFactory
 {
     /// <summary>

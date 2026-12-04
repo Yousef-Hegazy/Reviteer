@@ -26,10 +26,12 @@ public static partial class Program
 
         using var cts = new CancellationTokenSource();
 
+        var indexPath = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html");
+        var app = new PhotinoApplication { NotificationsEnabled = false };
         var window = new PhotinoWindow()
             .SetTitle("Reviteer")
             .SetUseOsDefaultSize(false)
-            .SetSize(1366, 768)
+            .SetSize(new System.Drawing.Size(1366, 768))
             .Center();
 
 #if DEBUG
@@ -40,7 +42,17 @@ public static partial class Program
 
         serviceProvider.GetRequiredService<NativeCadPicker>().Window = window;
 
-        window.RegisterWebMessageReceivedHandler((_, message) => { dispatcher.EnqueueRawMessage(message); });
+#if DEBUG
+        window.RegisterWebMessageReceivedHandler((_, message) => dispatcher.EnqueueRawMessage(message.Message));
+#else
+        var policy = new DesktopNavigationPolicy(new Uri(indexPath));
+        window.RegisterNavigationStartingHandler((_, navigation) => navigation.Cancel = !policy.CanNavigate(navigation.Uri));
+        window.RegisterWebMessageReceivedHandler((_, message) =>
+        {
+            if (policy.IsApplicationPage(message.Uri))
+                dispatcher.EnqueueRawMessage(message.Message);
+        });
+#endif
 
         serviceProvider.GetRequiredService<DiagnosticSavePicker>().Window = window;
         var watchdog = serviceProvider.GetRequiredService<RevitProcessWatchdog>();
@@ -67,32 +79,31 @@ public static partial class Program
 #if DEBUG
         if (TryGetAllowedDevUri(out var devUri))
         {
-            window.LoadRawString(BuildDevSplashHtml(devUri));
+            window.LoadString(BuildDevSplashHtml(devUri));
         }
         else
         {
-            LoadProductionIndex(window);
+            LoadProductionIndex(window, indexPath);
         }
 #else
-        LoadProductionIndex(window);
+        LoadProductionIndex(window, indexPath);
 #endif
 
-        window.WaitForClose();
+        app.Run(window);
 
         cts.Cancel();
         _ = dispatchTask;
     }
 
-    private static void LoadProductionIndex(PhotinoWindow window)
+    private static void LoadProductionIndex(PhotinoWindow window, string indexPath)
     {
-        var indexPath = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html");
         if (File.Exists(indexPath))
         {
             window.Load(indexPath);
         }
         else
         {
-            window.LoadRawString(
+            window.LoadString(
                 "<html><body><h1>Reviteer UI not built yet</h1><p>Run npm run build in src/Reviteer.Desktop.UI.</p></body></html>");
         }
     }
