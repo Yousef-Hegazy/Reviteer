@@ -5,6 +5,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\ProcessWatchdog\ProcessWatchdog.test" />
     <Compile Include="TrustedPathGuard.test" />
     <Compile Include="InteractiveHandlers.test" />
     <Compile Include="ConversionPipeline.test" />

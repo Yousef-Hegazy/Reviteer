@@ -10,6 +10,7 @@ using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.EnvironmentHealth;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.ProcessWatchdog;
 using Reviteer.Desktop.Features.StandardsIpc;
 
 namespace Reviteer.Desktop;
@@ -40,6 +41,10 @@ public static partial class Program
         serviceProvider.GetRequiredService<NativeCadPicker>().Window = window;
 
         window.RegisterWebMessageReceivedHandler((_, message) => { dispatcher.EnqueueRawMessage(message); });
+
+        serviceProvider.GetRequiredService<DiagnosticSavePicker>().Window = window;
+        var watchdog = serviceProvider.GetRequiredService<RevitProcessWatchdog>();
+        _ = Task.Run(() => watchdog.RunAsync(cts.Token), cts.Token);
 
         var dispatchTask = Task.Run(async () =>
         {
@@ -180,6 +185,7 @@ public static partial class Program
 
         services.AddSingleton<IIpcRequestHandler, PingHandler>();
         services.AddRevitIpc(options => options.RequestTimeout = TimeSpan.FromMinutes(5));
+        services.AddProcessWatchdog();
         var roots = new Dictionary<PipelineFileRole, IEnumerable<string>>();
         foreach (var (role, variable) in new[]
         {

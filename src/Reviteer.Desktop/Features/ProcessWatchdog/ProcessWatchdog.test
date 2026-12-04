@@ -1,0 +1,93 @@
+using System.IO.Compression;
+using System.Text.Json;
+using Reviteer.Desktop.Features.ProcessWatchdog;
+using Xunit;
+
+namespace Reviteer.Desktop.Tests;
+
+public sealed class ProcessWatchdogTests
+{
+    [Fact]
+    public async Task SustainedHeartbeatTimeoutRecoversOnNextAcknowledgement()
+    {
+        var clock = new ManualClock();
+        var reachable = true;
+        var watchdog = new RevitProcessWatchdog(
+            _ => reachable ? Task.FromResult(true) : Task.FromException<bool>(new TimeoutException("Pipe did not reply")),
+            () => true, clock);
+        var token = TestContext.Current.CancellationToken;
+
+        await watchdog.SampleAsync(token);
+        Assert.Equal(RevitRecoveryState.Responsive, watchdog.Snapshot.State);
+
+        reachable = false;
+        await watchdog.SampleAsync(token);
+        clock.Advance(TimeSpan.FromSeconds(119));
+        await watchdog.SampleAsync(token);
+        Assert.Equal(RevitRecoveryState.Responsive, watchdog.Snapshot.State);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await watchdog.SampleAsync(token);
+        Assert.Equal(RevitRecoveryState.HeartbeatTimedOut, watchdog.Snapshot.State);
+
+        reachable = true;
+        await watchdog.SampleAsync(token);
+        Assert.Equal(new(RevitRecoveryState.Responsive, 0), watchdog.Snapshot);
+    }
+
+    [Fact]
+    public async Task MissingProcessAfterConnectionIsReportedAsExited()
+    {
+        var running = false;
+        var watchdog = new RevitProcessWatchdog(_ => Task.FromResult(running), () => running, new ManualClock());
+        var token = TestContext.Current.CancellationToken;
+        await watchdog.SampleAsync(token);
+        Assert.Equal(RevitRecoveryState.WaitingForRevit, watchdog.Snapshot.State);
+
+        running = true;
+        await watchdog.SampleAsync(token);
+        running = false;
+        await watchdog.SampleAsync(token);
+        Assert.Equal(new(RevitRecoveryState.ProcessExited, 1), watchdog.Snapshot);
+    }
+
+    [Fact]
+    public async Task ArchiveIncludesOnlyAllowlistedFieldsAndNoProjectOrUserData()
+    {
+        const string sensitive = "architect-Alice_Project-Private_token-123";
+        var folder = Directory.CreateTempSubdirectory(sensitive);
+        try
+        {
+            var destination = Path.Combine(folder.FullName, sensitive + ".zip");
+            var token = TestContext.Current.CancellationToken;
+            var watchdog = new RevitProcessWatchdog(_ => Task.FromException<bool>(new IOException(sensitive)),
+                () => false, new ManualClock());
+            await watchdog.SampleAsync(token);
+            await new DiagnosticZipExporter().ExportAsync(destination, watchdog.Snapshot, token);
+
+            using var archive = ZipFile.OpenRead(destination);
+            var entry = Assert.Single(archive.Entries);
+            Assert.Equal("watchdog.json", entry.FullName);
+            await using var stream = entry.Open();
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+            var root = json.RootElement;
+            Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal("WaitingForRevit", root.GetProperty("revitState").GetString());
+            Assert.Equal(0, root.GetProperty("consecutiveMisses").GetInt32());
+            Assert.Equal(3, root.EnumerateObject().Count());
+            Assert.DoesNotContain(sensitive, root.GetRawText(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private long _elapsedTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _elapsedTicks;
+        public void Advance(TimeSpan elapsed) => _elapsedTicks += elapsed.Ticks;
+    }
+}

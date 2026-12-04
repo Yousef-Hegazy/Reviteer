@@ -37,6 +37,7 @@ public static class NamedPipeServerRegistration
         services.TryAddTransient<ModelBuilder.ModelBuilder>();
         services.TryAddSingleton(options);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipePingCommandHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipeHeartbeatCommandHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipeBuildModelCommandHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IRevitPipeCommandHandler, PipeOpenDocumentCommandHandler>());
         services.TryAddSingleton<RevitNamedPipeServer>();
