@@ -107,6 +107,14 @@ static string MapType(Type type)
     {
         return $"ReadonlyArray<{MapType(underlying.GetGenericArguments()[0])}>";
     }
+    if (underlying.IsGenericType && underlying.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))
+    {
+        var arguments = underlying.GetGenericArguments();
+        if (arguments[0] == typeof(string))
+        {
+            return $"Readonly<Record<string, {MapType(arguments[1])}>>";
+        }
+    }
     if (underlying.IsEnum || underlying.Namespace == "Reviteer.Contracts")
     {
         return underlying.Name;

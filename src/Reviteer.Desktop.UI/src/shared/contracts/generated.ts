@@ -348,7 +348,7 @@ export interface FirmProfile {
   readonly defaults: FirmProfileDefaults;
   readonly complianceAdvisories?: ComplianceAdvisoryRules | null;
   readonly layerMappings: FirmProfileLayerMappings;
-  readonly familyBindings: unknown;
+  readonly familyBindings: Readonly<Record<string, string>>;
   readonly fallbackFamily: string;
   readonly wallThicknessCatalog?: ReadonlyArray<WallThicknessCatalogEntry> | null;
 }
