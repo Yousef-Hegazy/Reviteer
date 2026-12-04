@@ -1,0 +1,564 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.ScopedMcp;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.AiProviders.Tests;
+
+public sealed class AiProvidersTests
+{
+    private const string TestKeyAlpha = "deepseek-personal-test-alpha-1234";
+    private const string TestKeyBeta = "deepseek-personal-test-beta-5678";
+    private const string InvalidKeyToken = "deepseek-personal-invalid-9999";
+
+    [Fact]
+    public void CatalogExposesManagedAndPersonalProvidersAndBlocksUnsafeEndpoints()
+    {
+        var providers = AiProviderCatalog.GetProviders();
+        var managed = Assert.Single(providers, p => p.ProviderKind == AiProviderKind.ManagedDeepSeek);
+        Assert.Equal(CredentialCustodyMode.ServerCustody, managed.CustodyMode);
+        Assert.False(managed.RequiresApiKey);
+
+        var personal = Assert.Single(providers, p => p.ProviderKind == AiProviderKind.PersonalDeepSeek);
+        Assert.Equal(CredentialCustodyMode.UserDpapi, personal.CustodyMode);
+        Assert.True(personal.RequiresApiKey);
+        Assert.Contains(personal.Models, m => m.ModelId == "deepseek-chat" && m.IsDefaultInexpensive && m.SupportsToolCalling);
+
+        Assert.Equal(
+            AiProviderCatalog.DeepSeekBaseUrl,
+            AiProviderCatalog.ResolveAndValidateEndpointBaseUrl(AiProviderKind.PersonalDeepSeek, null));
+
+        var badHttp = Assert.Throws<AiProviderValidationException>(() =>
+            AiProviderCatalog.ResolveAndValidateEndpointBaseUrl(AiProviderKind.PersonalOpenAiCompatible, "http://api.example.com"));
+        Assert.Equal(AiProviderErrorCode.InvalidEndpoint, badHttp.ErrorCode);
+
+        var badLoopback = Assert.Throws<AiProviderValidationException>(() =>
+            AiProviderCatalog.ResolveAndValidateEndpointBaseUrl(AiProviderKind.PersonalOpenAiCompatible, "https://127.0.0.1:8443"));
+        Assert.Equal(AiProviderErrorCode.InvalidEndpoint, badLoopback.ErrorCode);
+
+        var badHost = Assert.Throws<AiProviderValidationException>(() =>
+            AiProviderCatalog.ResolveAndValidateEndpointBaseUrl(AiProviderKind.PersonalDeepSeek, "https://evil.example.com"));
+        Assert.Equal(AiProviderErrorCode.InvalidEndpoint, badHost.ErrorCode);
+    }
+
+    [Fact]
+    public async Task ProfileStoreSupportsMultipleProfilesDpapiCustodySelectionRotationAndRemoval()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var storePath = Path.Combine(dir.FullName, "profiles.json");
+            using var store = new ProviderProfileStore(storePath);
+
+            var p1 = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Studio DeepSeek", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha),
+                ct);
+            var p2 = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "OpenAI Backup", AiProviderKind.PersonalOpenAiCompatible, "gpt-4o-mini", TestKeyBeta, "https://api.openai.com/v1"),
+                ct);
+
+            Assert.Equal("••••1234", p1.MaskedApiKey);
+            Assert.Equal(CredentialCustodyMode.UserDpapi, p1.CustodyMode);
+            Assert.Equal(1, p1.KeyVersion);
+            Assert.Equal(2, (await store.ListProfilesAsync(ct)).Count);
+
+            await using (var fs = File.OpenRead(storePath))
+            using (var reader = new StreamReader(fs, Encoding.UTF8))
+            {
+                var rawDiskJson = await reader.ReadToEndAsync(ct);
+                Assert.DoesNotContain(TestKeyAlpha, rawDiskJson, StringComparison.Ordinal);
+                Assert.DoesNotContain(TestKeyBeta, rawDiskJson, StringComparison.Ordinal);
+                using var diskDoc = JsonDocument.Parse(rawDiskJson);
+                var cipherBase64 = diskDoc.RootElement.GetProperty("profiles")[0].GetProperty("protectedApiKeyBase64").GetString()!;
+                var entropy = "Reviteer.AiProviderProfile.v1"u8.ToArray();
+                var roundTripped = Encoding.UTF8.GetString(
+                    ProtectedData.Unprotect(Convert.FromBase64String(cipherBase64), entropy, DataProtectionScope.CurrentUser));
+                Assert.Equal(TestKeyAlpha, roundTripped);
+            }
+
+            var updated = await store.UpdateProfileSelectionAsync(
+                new UpdateProviderProfileSelectionRequest(p1.ProfileId, Name: "Studio DeepSeek Primary", ModelId: "deepseek-reasoner"),
+                ct);
+            Assert.Equal("Studio DeepSeek Primary", updated.Name);
+            Assert.Equal("deepseek-reasoner", updated.ModelId);
+
+            var rotated = await store.RotateKeyAsync(
+                new RotateProviderProfileKeyRequest(p1.ProfileId, TestKeyBeta),
+                ct);
+            Assert.Equal(2, rotated.KeyVersion);
+            Assert.Equal("••••5678", rotated.MaskedApiKey);
+            Assert.NotNull(rotated.RotatedAtUtc);
+
+            var decrypted = await store.WithDecryptedCredentialAsync(
+                p1.ProfileId,
+                cred =>
+                {
+                    Assert.DoesNotContain(TestKeyBeta, cred.ToString(), StringComparison.Ordinal);
+                    return Task.FromResult(cred.ApiKey);
+                },
+                ct);
+            Assert.Equal(TestKeyBeta, decrypted);
+
+            await store.RemoveProfileAsync(p2.ProfileId, ct);
+            Assert.Single(await store.ListProfilesAsync(ct));
+            Assert.Null(await store.GetProfileAsync(p2.ProfileId, ct));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DeepSeekToolCallingExecutesScopedMcpToolsAndPreservesEnArStructuredJson()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "DeepSeek Pilot", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha),
+                ct);
+
+            var capturedRequests = new List<JsonObject>();
+            var turn = 0;
+            using var personalHandler = new StubHttpMessageHandler((req, body, _) =>
+            {
+                Assert.Equal(HttpMethod.Post, req.Method);
+                Assert.Equal("https://api.deepseek.com/chat/completions", req.RequestUri!.ToString());
+                Assert.Equal("Bearer", req.Headers.Authorization?.Scheme);
+                Assert.Equal(TestKeyAlpha, req.Headers.Authorization?.Parameter);
+
+                var reqJson = JsonNode.Parse(body!)!.AsObject();
+                capturedRequests.Add(reqJson);
+                turn++;
+
+                if (turn == 1)
+                {
+                    return JsonResponse(HttpStatusCode.OK, """
+                        {
+                          "id": "cmp-1",
+                          "model": "deepseek-chat",
+                          "choices": [{
+                            "index": 0,
+                            "finish_reason": "tool_calls",
+                            "message": {
+                              "role": "assistant",
+                              "content": null,
+                              "tool_calls": [{
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {
+                                  "name": "reviteer.list_standards",
+                                  "arguments": "{\"maxItems\":5}"
+                                }
+                              }]
+                            }
+                          }],
+                          "usage": { "prompt_tokens": 120, "completion_tokens": 25, "total_tokens": 145, "prompt_cache_hit_tokens": 40 }
+                        }
+                        """);
+                }
+
+                return JsonResponse(HttpStatusCode.OK, """
+                    {
+                      "id": "cmp-2",
+                      "model": "deepseek-chat",
+                      "choices": [{
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {
+                          "role": "assistant",
+                          "content": "{\"language\":\"ar-en\",\"wallType\":\"جدار خرساني 200مم\",\"rationale\":\"Mapped A-WALL to KSA basic concrete wall\"}"
+                        }
+                      }],
+                      "usage": { "prompt_tokens": 180, "completion_tokens": 40, "total_tokens": 220 }
+                    }
+                    """);
+            });
+
+            using var personalClient = new OpenAiCompatibleProviderClient(personalHandler);
+            using var managedClient = new ManagedDeepSeekGatewayClient();
+            var toolSchema = JsonDocument.Parse("""{"type":"object","properties":{"maxItems":{"type":"integer"}}}""").RootElement.Clone();
+            var stubTool = new FakeToolExecutor(_ => """{"profiles":[{"profileId":"ksa-villa-default","name":"KSA Villa"}]}""");
+            var pinRegistry = new AiJobPinRegistry(store);
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                pinRegistry,
+                [personalClient, managedClient],
+                new DefaultManagedSessionCredentialProvider(),
+                stubTool);
+
+            var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                JobId: "job-en-ar-1",
+                ProviderKind: AiProviderKind.PersonalDeepSeek,
+                ProfileId: profile.ProfileId,
+                ModelId: "deepseek-chat",
+                Messages:
+                [
+                    new(AiMessageRole.System, "Output structured json matching the KSA standards."),
+                    new(AiMessageRole.User, "ما هو نوع الجدار المناسب لطبقة A-WALL؟")
+                ],
+                Tools: [new AiToolDefinition("reviteer.list_standards", "Lists approved standards profiles.", toolSchema)],
+                ResponseFormat: AiResponseFormatKind.JsonObject), ct);
+
+            Assert.True(result.Succeeded);
+            Assert.Equal("deepseek-chat", result.PinnedSelection?.ModelId);
+            Assert.Single(result.ToolTraces);
+            Assert.Equal("reviteer.list_standards", result.ToolTraces[0].ToolName);
+            Assert.Equal(300, result.Usage.PromptTokens);
+            Assert.Equal(65, result.Usage.CompletionTokens);
+            Assert.Equal(365, result.Usage.TotalTokens);
+            Assert.Equal(40, result.Usage.CachedPromptTokens);
+
+            using var structured = JsonDocument.Parse(result.Content!);
+            Assert.Equal("جدار خرساني 200مم", structured.RootElement.GetProperty("wallType").GetString());
+            Assert.Equal("json_object", capturedRequests[0]["response_format"]?["type"]?.GetValue<string>());
+            Assert.Equal("tool", capturedRequests[1]["messages"]?[3]?["role"]?.GetValue<string>());
+            Assert.DoesNotContain(TestKeyAlpha, JsonSerializer.Serialize(result.Telemetry), StringComparison.Ordinal);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ConnectionTestVerifiesToolCallCapabilityAndFlagsUnsupportedModels()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Probe Profile", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha),
+                ct);
+
+            var emitToolCall = true;
+            using var handler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                if (emitToolCall)
+                {
+                    return JsonResponse(HttpStatusCode.OK, """
+                        {
+                          "model": "deepseek-chat",
+                          "choices": [{
+                            "finish_reason": "tool_calls",
+                            "message": {
+                              "role": "assistant",
+                              "tool_calls": [{ "id": "p1", "type": "function", "function": { "name": "ping_probe", "arguments": "{\"status\":\"ok\"}" } }]
+                            }
+                          }],
+                          "usage": { "prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18 }
+                        }
+                        """);
+                }
+
+                return JsonResponse(HttpStatusCode.OK, """
+                    {
+                      "model": "deepseek-chat",
+                      "choices": [{ "finish_reason": "stop", "message": { "role": "assistant", "content": "ok" } }],
+                      "usage": { "prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12 }
+                    }
+                    """);
+            });
+
+            using var personalClient = new OpenAiCompatibleProviderClient(handler);
+            using var managedClient = new ManagedDeepSeekGatewayClient();
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [personalClient, managedClient],
+                new DefaultManagedSessionCredentialProvider());
+
+            var okResult = await orchestrator.TestConnectionAsync(new TestProviderProfileConnectionRequest(ProfileId: profile.ProfileId), ct);
+            Assert.True(okResult.Succeeded);
+            Assert.True(okResult.VerifiedToolCalling);
+            var storedAfterPass = await store.GetProfileAsync(profile.ProfileId, ct);
+            Assert.True(storedAfterPass?.LastTestSucceeded);
+            Assert.True(storedAfterPass?.VerifiedToolCalling);
+
+            emitToolCall = false;
+            var failResult = await orchestrator.TestConnectionAsync(new TestProviderProfileConnectionRequest(ProfileId: profile.ProfileId), ct);
+            Assert.False(failResult.Succeeded);
+            Assert.False(failResult.VerifiedToolCalling);
+            Assert.Equal(AiProviderErrorCode.ToolCallingUnsupported, failResult.ErrorCode);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InvalidKeyDoesNotLeakSecretAndNeverFallsBackToManagedProvider()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Bad Key Profile", AiProviderKind.PersonalDeepSeek, "deepseek-chat", InvalidKeyToken),
+                ct);
+
+            var managedCalls = 0;
+            using var personalHandler = new StubHttpMessageHandler((_, _, _) =>
+                JsonResponse(HttpStatusCode.Unauthorized, JsonSerializer.Serialize(new { error = new { message = $"Incorrect API key provided: {InvalidKeyToken}" } })));
+            using var managedHandler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                Interlocked.Increment(ref managedCalls);
+                return JsonResponse(HttpStatusCode.OK, """{"content":"managed-fallback"}""");
+            });
+
+            using var personalClient = new OpenAiCompatibleProviderClient(personalHandler);
+            using var managedClient = new ManagedDeepSeekGatewayClient(
+                new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true),
+                managedHandler);
+
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [personalClient, managedClient],
+                new FakeManagedSessionProvider("session-jwt-1", "hw-hash-1"));
+
+            var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-invalid-key",
+                AiProviderKind.PersonalDeepSeek,
+                profile.ProfileId,
+                "deepseek-chat",
+                [new(AiMessageRole.User, "Hello")]), ct);
+
+            Assert.False(result.Succeeded);
+            Assert.Equal(AiProviderErrorCode.InvalidApiKey, result.ErrorCode);
+            Assert.Equal(0, managedCalls);
+            Assert.DoesNotContain(InvalidKeyToken, result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+
+            // Reverse boundary: unconfigured ManagedDeepSeek never falls back to saved personal keys.
+            using var disabledManaged = new ManagedDeepSeekGatewayClient(new ManagedAiGatewayOptions(null, false));
+            var noFallbackOrchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [personalClient, disabledManaged],
+                new DefaultManagedSessionCredentialProvider());
+
+            var managedFail = await noFallbackOrchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-managed-off",
+                AiProviderKind.ManagedDeepSeek,
+                null,
+                "deepseek-chat",
+                [new(AiMessageRole.User, "Hello")]), ct);
+
+            Assert.False(managedFail.Succeeded);
+            Assert.Equal(AiProviderErrorCode.ManagedProxyUnconfigured, managedFail.ErrorCode);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task JobPinningBlocksProviderModelAndKeyChangesMidJobAndSupportsCancellation()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+            var profileA = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Profile A", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha),
+                ct);
+            var profileB = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Profile B", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyBeta),
+                ct);
+
+            var callCount = 0;
+            using var handler = new StubHttpMessageHandler(async (_, _, token) =>
+            {
+                Interlocked.Increment(ref callCount);
+                if (token.CanBeCanceled)
+                {
+                    await Task.Delay(5, token);
+                }
+
+                return JsonResponse(HttpStatusCode.OK, """
+                    {"model":"deepseek-chat","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}
+                    """);
+            });
+
+            using var personalClient = new OpenAiCompatibleProviderClient(handler);
+            using var managedClient = new ManagedDeepSeekGatewayClient();
+            var pinRegistry = new AiJobPinRegistry(store);
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                pinRegistry,
+                [personalClient, managedClient],
+                new DefaultManagedSessionCredentialProvider());
+
+            var first = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-pin-1", AiProviderKind.PersonalDeepSeek, profileA.ProfileId, "deepseek-chat", [new(AiMessageRole.User, "Hi")]), ct);
+            Assert.True(first.Succeeded);
+            Assert.Equal(1, callCount);
+
+            // Model switch on same jobId rejected before dispatch.
+            var modelDrift = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-pin-1", AiProviderKind.PersonalDeepSeek, profileA.ProfileId, "deepseek-reasoner", [new(AiMessageRole.User, "Next")]), ct);
+            Assert.False(modelDrift.Succeeded);
+            Assert.Equal(AiProviderErrorCode.JobProviderPinMismatch, modelDrift.ErrorCode);
+
+            // Profile switch on same jobId rejected before dispatch.
+            var profileDrift = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-pin-1", AiProviderKind.PersonalDeepSeek, profileB.ProfileId, "deepseek-chat", [new(AiMessageRole.User, "Next")]), ct);
+            Assert.False(profileDrift.Succeeded);
+            Assert.Equal(AiProviderErrorCode.JobProviderPinMismatch, profileDrift.ErrorCode);
+
+            // Key rotation mid-job rejected until new jobId.
+            await store.RotateKeyAsync(new RotateProviderProfileKeyRequest(profileA.ProfileId, TestKeyBeta), ct);
+            var rotatedDrift = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-pin-1", AiProviderKind.PersonalDeepSeek, profileA.ProfileId, "deepseek-chat", [new(AiMessageRole.User, "Next")]), ct);
+            Assert.False(rotatedDrift.Succeeded);
+            Assert.Equal(AiProviderErrorCode.JobProviderPinMismatch, rotatedDrift.ErrorCode);
+            Assert.Equal(1, callCount);
+
+            // Deliberate new job succeeds with rotated key.
+            var handoff = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-pin-2", AiProviderKind.PersonalDeepSeek, profileA.ProfileId, "deepseek-chat", [new(AiMessageRole.User, "Restarted")]), ct);
+            Assert.True(handoff.Succeeded);
+
+            // Cancellation propagates cleanly without leaking secrets.
+            using var cancelHandler = new StubHttpMessageHandler(async (_, _, token) =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), token);
+                return JsonResponse(HttpStatusCode.OK, "{}");
+            });
+            using var slowClient = new OpenAiCompatibleProviderClient(cancelHandler);
+            var slowOrchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [slowClient, managedClient],
+                new DefaultManagedSessionCredentialProvider());
+
+            using var cancelCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cancelCts.CancelAfter(25);
+            var cancelled = await slowOrchestrator.ExecuteAsync(new AiOrchestrationRequest(
+                "job-cancel-1", AiProviderKind.PersonalDeepSeek, profileA.ProfileId, "deepseek-chat", [new(AiMessageRole.User, "Slow")]), cancelCts.Token);
+            Assert.False(cancelled.Succeeded);
+            Assert.Equal(AiProviderErrorCode.Cancelled, cancelled.ErrorCode);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task IpcHandlersAndScopedMcpNeverExposeCredentialsToRenderer()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var sp = Reviteer.Desktop.Program.BuildServiceProvider(services =>
+            {
+                services.AddSingleton(new ProviderProfileStore(Path.Combine(dir.FullName, "ipc-profiles.json")));
+            });
+            var handlers = sp.GetServices<IIpcRequestHandler>().ToDictionary(h => h.Method, StringComparer.Ordinal);
+            var toolExecutor = sp.GetRequiredService<IAiToolExecutor>();
+            var mcpToolResult = await toolExecutor.ExecuteToolAsync("ipc-job-1", new AiToolCall("c1", "reviteer.standards.list", "{}"), ct);
+            Assert.Contains("profiles", mcpToolResult, StringComparison.Ordinal);
+            Assert.DoesNotContain(TestKeyAlpha, mcpToolResult, StringComparison.Ordinal);
+
+            var saveResp = await handlers["ai.profiles.save"].HandleAsync(
+                new IpcRequestEnvelope("1", "ai.profiles.save", JsonSerializer.Serialize(
+                    new SavePersonalProviderProfileRequest(null, "Renderer Safe", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha),
+                    ReviteerJsonContext.Default.SavePersonalProviderProfileRequest)),
+                ct);
+            Assert.True(saveResp.Ok);
+            Assert.DoesNotContain(TestKeyAlpha, saveResp.PayloadJson!, StringComparison.Ordinal);
+            var saved = JsonSerializer.Deserialize(saveResp.PayloadJson!, ReviteerJsonContext.Default.AiProviderProfileSummary)!;
+
+            var catalogResp = await handlers["ai.providers.catalog"].HandleAsync(new IpcRequestEnvelope("2", "ai.providers.catalog"), ct);
+            Assert.True(catalogResp.Ok);
+            Assert.DoesNotContain(TestKeyAlpha, catalogResp.PayloadJson!, StringComparison.Ordinal);
+
+            var rotateResp = await handlers["ai.profiles.rotateKey"].HandleAsync(
+                new IpcRequestEnvelope("3", "ai.profiles.rotateKey", JsonSerializer.Serialize(
+                    new RotateProviderProfileKeyRequest(saved.ProfileId, TestKeyBeta),
+                    ReviteerJsonContext.Default.RotateProviderProfileKeyRequest)),
+                ct);
+            Assert.True(rotateResp.Ok);
+            Assert.DoesNotContain(TestKeyBeta, rotateResp.PayloadJson!, StringComparison.Ordinal);
+
+            var pinResp = await handlers["ai.jobs.pinProvider"].HandleAsync(
+                new IpcRequestEnvelope("4", "ai.jobs.pinProvider", JsonSerializer.Serialize(
+                    new PinJobProviderRequest("ipc-job-1", AiProviderKind.PersonalDeepSeek, saved.ProfileId, "deepseek-chat"),
+                    ReviteerJsonContext.Default.PinJobProviderRequest)),
+                ct);
+            Assert.True(pinResp.Ok);
+            Assert.DoesNotContain(TestKeyBeta, pinResp.PayloadJson!, StringComparison.Ordinal);
+
+            var removeResp = await handlers["ai.profiles.remove"].HandleAsync(
+                new IpcRequestEnvelope("5", "ai.profiles.remove", JsonSerializer.Serialize(
+                    new RemoveProviderProfileRequest(saved.ProfileId),
+                    ReviteerJsonContext.Default.RemoveProviderProfileRequest)),
+                ct);
+            Assert.True(removeResp.Ok);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) =>
+        new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, string?, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        public StubHttpMessageHandler(Func<HttpRequestMessage, string?, CancellationToken, HttpResponseMessage> syncResponder)
+            : this((req, body, token) => Task.FromResult(syncResponder(req, body, token)))
+        {
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return await responder(request, body, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class FakeToolExecutor(Func<AiToolCall, string> handler) : IAiToolExecutor
+    {
+        public Task<string> ExecuteToolAsync(string jobId, AiToolCall toolCall, CancellationToken cancellationToken) =>
+            Task.FromResult(handler(toolCall));
+    }
+
+    private sealed class FakeManagedSessionProvider(string token, string hwHash) : IManagedSessionCredentialProvider
+    {
+        public Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<ManagedSessionCredential?>(new ManagedSessionCredential(token, hwHash));
+    }
+}
