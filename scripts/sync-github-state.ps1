@@ -1,4 +1,7 @@
-﻿param([switch]$DryRun)
+﻿param(
+    [switch]$DryRun,
+    [int[]]$UpdateRequirementsFor = @()
+)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 function GhJson([string[]]$arguments) {
@@ -32,6 +35,46 @@ function LockText($value) {
 }
 function IssueLink($issue) { return ('[#{0}]({1})' -f $issue.number, $issue.html_url) }
 function ShortPaths($value) { return (Cell ((@(([string]$value -split ',') | ForEach-Object { $_.Trim().Trim('`') -replace '^src/Reviteer\.Desktop\.UI/src/','UI/' -replace '^src/','' })) -join ', ')) }
+
+function Get-QueueRequirements([string]$queuePath) {
+    $requirements = @{}
+    if (Test-Path -LiteralPath $queuePath -PathType Leaf) {
+        foreach ($line in Get-Content -LiteralPath $queuePath -Encoding UTF8) {
+            if ($line -notmatch '^\|\s*\[#(\d+)\]') { continue }
+            $issueNumber = [int]$Matches[1]
+            $cells = $line.Split('|')
+            if ($cells.Count -ne 9 -or $requirements.ContainsKey($issueNumber)) {
+                throw "Cannot verify the existing Req cell for #$issueNumber. Fix the queue row before syncing."
+            }
+            $requirements[$issueNumber] = $cells[5].Trim()
+        }
+        if ($requirements.Count -eq 0) { throw 'Cannot verify Req cells in the existing agent queue.' }
+    }
+    return $requirements
+}
+
+function Confirm-QueueRequirements($rows, [hashtable]$existing, [int[]]$approvedUpdates) {
+    $idPattern = '(?i)\b(?:FR|NFR|SEC)-\d+\b'
+    $seen = @{}
+    $conflicts = foreach ($row in $rows) {
+        $number = [int]$row.Issue.number
+        $seen[$number] = $true
+        $ids = @([regex]::Matches($row.Requirements, $idPattern) | ForEach-Object { $_.Value })
+        $row.RequirementCell = $ids -join ', '
+        $hasExisting = $existing.ContainsKey($number)
+        if ($hasExisting -and $existing[$number] -ceq $row.RequirementCell) { continue }
+        if ($row.Requirements -notmatch "^$idPattern(?:\s*,\s*$idPattern)*$") {
+            "#$number must list valid, comma-separated requirement IDs in GitHub."
+        } elseif ($hasExisting -and $number -notin $approvedUpdates) {
+            "#$number Req would change from '$($existing[$number])' to '$($row.RequirementCell)'. Use -UpdateRequirementsFor $number for an intentional change."
+        }
+    }
+    $missing = foreach ($number in $existing.Keys) {
+        if (!$seen.ContainsKey($number)) { "#$number disappeared from the GitHub story list. Its queue row would be removed." }
+    }
+    $problems = @($conflicts) + @($missing)
+    if ($problems.Count -gt 0) { throw "Req safeguard stopped the sync before writing either output.`n$($problems -join "`n")" }
+}
 try {
     if (!(Get-Command gh -ErrorAction SilentlyContinue)) { if ($DryRun) { Write-Host 'Dry run: gh unavailable; no remote data or files changed.'; exit 0 }; throw 'gh CLI is required.' }
     $ErrorActionPreference = 'Continue'
@@ -53,8 +96,10 @@ try {
         $deps = Field $story.body 'Depends on'
         $blocked = @([regex]::Matches($deps, '#(\d+)') | ForEach-Object { [int]$_.Groups[1].Value } | Where-Object { !$byNumber.ContainsKey($_) -or $byNumber[$_].state -ne 'closed' })
         $status = if ($story.state -eq 'closed') { 'DONE' } elseif ($labels -contains 'needs:figma-link' -and $labels -notcontains 'design:approved') { 'NEEDS FIGMA' } elseif (!$deps) { 'BLOCKED (missing Depends on)' } elseif ($blocked.Count) { 'BLOCKED (' + (($blocked | ForEach-Object { "#$_" }) -join ', ') + ')' } else { 'READY' }
-        [pscustomobject]@{ Issue=$story; Sprint=(Sprint $story); Status=$status; Model=(Meta $story); Requirements=(Field $story.body 'Requirements'); Owned=(Field $story.body 'Owned Paths'); Conflict=(Field $story.body 'Do NOT Run Concurrently With'); Grep=(Field $story.body 'Grep Command') }
+        [pscustomobject]@{ Issue=$story; Sprint=(Sprint $story); Status=$status; Model=(Meta $story); Requirements=(Field $story.body 'Requirements'); RequirementCell=''; Owned=(Field $story.body 'Owned Paths'); Conflict=(Field $story.body 'Do NOT Run Concurrently With'); Grep=(Field $story.body 'Grep Command') }
     }
+    $queuePath = Join-Path (Get-Location) 'AGENT_QUEUE.md'
+    Confirm-QueueRequirements $rows (Get-QueueRequirements $queuePath) $UpdateRequirementsFor
     $sprintNames = @(@($milestones | ForEach-Object title) + @($rows | ForEach-Object Sprint) + @($epics | ForEach-Object { Sprint $_ }) | Sort-Object -Unique)
     $open = @($rows | Where-Object { $_.Issue.state -eq 'open' } | Sort-Object Sprint, @{Expression={$_.Issue.number}})
     $ready = @($open | Where-Object Status -eq 'READY')
@@ -72,8 +117,7 @@ try {
         $q.Add(''); $q.Add("## $(Cell $sprint) — Epic $epicLinks ($done/$($sprintStories.Count) Done)"); $q.Add('')
         $q.Add('| Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |'); $q.Add('| --- | --- | --- | --- | --- | --- | --- |')
         foreach ($r in $sprintStories) {
-            $req = @([regex]::Matches($r.Requirements, '(?i)\b(?:FR|NFR|SEC)-\d+\b') | ForEach-Object { $_.Value }) -join ', '
-            $q.Add("| $(IssueLink $r.Issue) | $(Cell $r.Issue.title) | $(Cell $r.Status) | $(Cell $r.Model) | $req | $(Cell (LockText $r.Conflict)) | $(ShortPaths $r.Owned) |")
+            $q.Add("| $(IssueLink $r.Issue) | $(Cell $r.Issue.title) | $(Cell $r.Status) | $(Cell $r.Model) | $($r.RequirementCell) | $(Cell (LockText $r.Conflict)) | $(ShortPaths $r.Owned) |")
         }
     }
     $q.Add(''); $q.Add('Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`')
@@ -110,7 +154,7 @@ try {
     # Update the remote first; never overwrite the local queue on a failed remote update.
     $temp = [IO.Path]::GetTempFileName()
     try { [IO.File]::WriteAllText($temp, ($m -join "`n"), (New-Object System.Text.UTF8Encoding($false))); & gh issue edit $masters[0].number --repo $repo --body-file $temp; if ($LASTEXITCODE -ne 0) { throw 'MASTER issue update failed.' } } finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
-    [IO.File]::WriteAllText((Join-Path (Get-Location) 'AGENT_QUEUE.md'), ($q -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($queuePath, ($q -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "Updated MASTER #$($masters[0].number) and AGENT_QUEUE.md for $repo."
     exit 0
 } catch { Write-Host "GitHub sync failed: $_" -ForegroundColor Red; exit 1 }

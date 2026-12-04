@@ -1,21 +1,21 @@
 # Agent Queue
-Updated UTC: 2026-12-04 18:27:58 | Active: None | Ready: 0 | Figma Gate: 0 | Blocked: 0 | Done: 53/53
+Updated UTC: 2026-12-04 19:25:06 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pilot | Ready: 1 | Figma Gate: 2 | Blocked: 6 | Done: 53/62
 
 ## No milestone — Epic None (11/11 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
 | [#60](https://github.com/Yousef-Hegazy/Reviteer/issues/60) | Implement CAD TEXT/MTEXT/ATTRIB end-to-end: 2D labels, entity dispositions, room matching, and Revit TextNotes | DONE | Gemini · High |  | Unknown |  |
-| [#61](https://github.com/Yousef-Hegazy/Reviteer/issues/61) | Verify live Revit 2027 TextNote export and saved/reopened RVT round-trip | DONE | — · Med |  | Unknown |  |
-| [#62](https://github.com/Yousef-Hegazy/Reviteer/issues/62) | Add legacy xarb.shx Arabic SHX cipher transliteration during CAD text normalization | DONE | — · Med |  | Unknown |  |
+| [#61](https://github.com/Yousef-Hegazy/Reviteer/issues/61) | Verify live Revit 2027 TextNote export and saved/reopened RVT round-trip | DONE | Codex · Med |  | Unknown |  |
+| [#62](https://github.com/Yousef-Hegazy/Reviteer/issues/62) | Add legacy xarb.shx Arabic SHX cipher transliteration during CAD text normalization | DONE | Codex · Med |  | Unknown |  |
 | [#63](https://github.com/Yousef-Hegazy/Reviteer/issues/63) | Fix CAD coordination intake: roles, units, known-distance check, trusted XREFs, namespaces, and Revit shared coordinates | DONE | Gemini · High | FR-01, FR-04, NFR-01, NFR-07, SEC-03 | Unknown |  |
-| [#64](https://github.com/Yousef-Hegazy/Reviteer/issues/64) | Verify live Revit 2027 shared coordinates and control-point round-trip after RevitBridge reload | DONE | — · Med |  | Unknown |  |
-| [#69](https://github.com/Yousef-Hegazy/Reviteer/issues/69) | Coordination Handoff: RVT Linking at Validated Coordinates & Revised DWG Diff/Preservation | DONE | — · Med | FR-16, NFR-04, NFR-07 | Unknown |  |
-| [#70](https://github.com/Yousef-Hegazy/Reviteer/issues/70) | Classify sheet regions by title and geometry, distinguish role exclusions, and stack TextNotes/rooms per level | DONE | — | FR-01, FR-02, FR-05, FR-06, FR-11, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
-| [#71](https://github.com/Yousef-Hegazy/Reviteer/issues/71) | Verify reopened RVT per-level TextNote ownership, wall-aligned positions, and visible annex floor plan after RevitBridge reload | DONE | — | FR-02, FR-05, FR-06, FR-12 | Unknown |  |
-| [#73](https://github.com/Yousef-Hegazy/Reviteer/issues/73) | Fix Units & Alignment coordination drawer scrolling, visible triggers, warning actions, and focus return | DONE | — |  | Unknown |  |
+| [#64](https://github.com/Yousef-Hegazy/Reviteer/issues/64) | Verify live Revit 2027 shared coordinates and control-point round-trip after RevitBridge reload | DONE | Codex · Med |  | Unknown |  |
+| [#69](https://github.com/Yousef-Hegazy/Reviteer/issues/69) | Coordination Handoff: RVT Linking at Validated Coordinates & Revised DWG Diff/Preservation | DONE | Codex · Med | FR-16, NFR-04, NFR-07 | Unknown |  |
+| [#70](https://github.com/Yousef-Hegazy/Reviteer/issues/70) | Classify sheet regions by title and geometry, distinguish role exclusions, and stack TextNotes/rooms per level | DONE | Codex | FR-01, FR-02, FR-05, FR-06, FR-11, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
+| [#71](https://github.com/Yousef-Hegazy/Reviteer/issues/71) | Verify reopened RVT per-level TextNote ownership, wall-aligned positions, and visible annex floor plan after RevitBridge reload | DONE | Codex | FR-02, FR-05, FR-06, FR-12 | Unknown |  |
+| [#73](https://github.com/Yousef-Hegazy/Reviteer/issues/73) | Fix Units & Alignment coordination drawer scrolling, visible triggers, warning actions, and focus return | DONE | Gemini |  | Unknown |  |
 | [#74](https://github.com/Yousef-Hegazy/Reviteer/issues/74) | Fix Pre-Flight Exceptions layout, layer-grouped text dispositions with SHX grouping & undo, Region 4 reachability, and Partial export status | DONE | Gemini · Med | FR-01, FR-04, FR-12, NFR-01, NFR-07, NFR-09 | Unknown |  |
-| [#75](https://github.com/Yousef-Hegazy/Reviteer/issues/75) | Extract DWG stair core across storeys, place native Revit stairs, and verify per-storey parity and views | DONE | — | FR-06, FR-07, FR-14, FR-16, NFR-04, NFR-07 | Unknown |  |
+| [#75](https://github.com/Yousef-Hegazy/Reviteer/issues/75) | Extract DWG stair core across storeys, place native Revit stairs, and verify per-storey parity and views | DONE | Codex | FR-06, FR-07, FR-14, FR-16, NFR-04, NFR-07 | Unknown |  |
 
 ## Sprint 0: Foundation & De-Risking Spikes — Epic [#2](https://github.com/Yousef-Hegazy/Reviteer/issues/2) (10/10 Done)
 
@@ -65,10 +65,10 @@ Updated UTC: 2026-12-04 18:27:58 | Active: None | Ready: 0 | Figma Gate: 0 | Blo
 | [#32](https://github.com/Yousef-Hegazy/Reviteer/issues/32) | S3-04 / Async PDF Standards Importer (PdfPig + RapidOcrNet + Conditional Cloud OCR Proxy Seam) | DONE | Codex · Med | FR-10, NFR-01, SEC-01, SEC-04 | None | Reviteer.Standards/Features/PdfImporter/ |
 | [#33](https://github.com/Yousef-Hegazy/Reviteer/issues/33) | S3-05 / Standards Profile Manager & Human-in-the-Loop PDF Rule Confirmation UI Slice | DONE | Gemini · Med | FR-08, FR-10, NFR-01, NFR-09 | None | UI/features/standards-profiles/ |
 | [#45](https://github.com/Yousef-Hegazy/Reviteer/issues/45) | S3-06: Desktop Host Standards Profile Save, PDF Importer & Multi-Story IPC Wiring | DONE | Codex · Med | FR-06, FR-07, FR-08, FR-10, NFR-01, SEC-03 | #44 | Reviteer.Desktop/Features/ConversionPipeline/, Reviteer.Desktop/Features/StandardsIpc/ |
-| [#65](https://github.com/Yousef-Hegazy/Reviteer/issues/65) | Extract hosted doors/windows from blocks, attributes, and linework candidates with uncertain/unhosted review | DONE | — · Med | FR-06, FR-07, NFR-01, NFR-07 | Unknown |  |
-| [#66](https://github.com/Yousef-Hegazy/Reviteer/issues/66) | Support ARC and polyline bulge geometry and detect silently dropped source entities | DONE | — · Med | FR-06, NFR-07, NFR-08 | Unknown |  |
-| [#67](https://github.com/Yousef-Hegazy/Reviteer/issues/67) | Wire supported slabs, shafts, and roofs through preview and Revit creation with explicit review for missing evidence | DONE | — · Med | FR-06, FR-07, FR-13, NFR-07 | Unknown |  |
-| [#68](https://github.com/Yousef-Hegazy/Reviteer/issues/68) | S3-06b: Desktop Host Standards Profile Save, PDF Importer & Presets IPC Wiring | DONE | — · Med | FR-08, FR-10, NFR-01, SEC-03 | Unknown | Reviteer.Desktop/Features/StandardsIpc/ |
+| [#65](https://github.com/Yousef-Hegazy/Reviteer/issues/65) | Extract hosted doors/windows from blocks, attributes, and linework candidates with uncertain/unhosted review | DONE | Codex · Med | FR-06, FR-07, NFR-01, NFR-07 | Unknown |  |
+| [#66](https://github.com/Yousef-Hegazy/Reviteer/issues/66) | Support ARC and polyline bulge geometry and detect silently dropped source entities | DONE | Codex · Med | FR-06, NFR-07, NFR-08 | Unknown |  |
+| [#67](https://github.com/Yousef-Hegazy/Reviteer/issues/67) | Wire supported slabs, shafts, and roofs through preview and Revit creation with explicit review for missing evidence | DONE | Codex · Med | FR-06, FR-07, FR-13, NFR-07 | Unknown |  |
+| [#68](https://github.com/Yousef-Hegazy/Reviteer/issues/68) | S3-06b: Desktop Host Standards Profile Save, PDF Importer & Presets IPC Wiring | DONE | Codex · Med | FR-08, FR-10, NFR-01, SEC-03 | Unknown | Reviteer.Desktop/Features/StandardsIpc/ |
 
 ## Sprint 4: Automated Documentation & Sheet Packaging — Epic [#6](https://github.com/Yousef-Hegazy/Reviteer/issues/6) (5/5 Done)
 
@@ -88,6 +88,20 @@ Updated UTC: 2026-12-04 18:27:58 | Active: None | Ready: 0 | Figma Gate: 0 | Blo
 | [#40](https://github.com/Yousef-Hegazy/Reviteer/issues/40) | S5-02 / Zero-Admin Per-User Installer (Inno Setup) with Revit 2025-2027 .NET 8/.NET 10 Auto-Detection | DONE | Codex · Med | NFR-04, NFR-05, NFR-06 | None | installer/ |
 | [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | DONE | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
 | [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | DONE | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
+
+## Sprint 6: AI-Assisted CAD-to-Revit Pilot — Epic [#76](https://github.com/Yousef-Hegazy/Reviteer/issues/76) (0/9 Done)
+
+| Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
+| --- | --- | --- | --- | --- | --- | --- |
+| [#77](https://github.com/Yousef-Hegazy/Reviteer/issues/77) | S6-01 / AI privacy and Revit readiness contract | READY | Codex · Med | FR-13, FR-16, FR-17, FR-18, FR-19, NFR-07, NFR-11, NFR-12, NFR-13, NFR-14, NFR-15, SEC-01, SEC-02, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | docs/, Reviteer.Contracts/ |
+| [#78](https://github.com/Yousef-Hegazy/Reviteer/issues/78) | S6-02 / Free and Pro allowance decision | BLOCKED (#77) | Codex · Med | FR-16, FR-22, FR-23, NFR-12, NFR-15, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | docs/ |
+| [#79](https://github.com/Yousef-Hegazy/Reviteer/issues/79) | S6-03 / Scoped local MCP tools for build and QA | BLOCKED (#77) | Codex · Med | FR-06, FR-13, FR-16, FR-18, FR-20, NFR-01, NFR-07, NFR-13, NFR-14, SEC-02, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Desktop/Features/, Reviteer.Contracts/ |
+| [#80](https://github.com/Yousef-Hegazy/Reviteer/issues/80) | S6-04 / DeepSeek and user-owned provider profiles | BLOCKED (#77) | Codex · Med | FR-22, NFR-01, NFR-11, NFR-13, NFR-14, SEC-01, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Desktop/Features/, Reviteer.Contracts/ |
+| [#81](https://github.com/Yousef-Hegazy/Reviteer/issues/81) | S6-05 / Managed AI budget admission and accounting | BLOCKED (#78, #80) | Codex · Med | FR-18, FR-23, NFR-01, NFR-07, NFR-12, NFR-13, NFR-14, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Desktop/Features/, Reviteer.Contracts/ |
+| [#82](https://github.com/Yousef-Hegazy/Reviteer/issues/82) | S6-06 / Evidence-based Civil/BIM conversion skills | BLOCKED (#79, #80) | Codex · Med | FR-06, FR-08, FR-12, FR-16, FR-19, FR-20, NFR-07, NFR-11, NFR-12, NFR-13, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Enrichment/, Reviteer.Desktop/Features/ |
+| [#83](https://github.com/Yousef-Hegazy/Reviteer/issues/83) | S6-07 / Template picker and OCR-assisted standards review | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, FR-12, FR-21, NFR-01, NFR-09, NFR-11, NFR-14, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/standards/, Reviteer.Desktop/Features/ |
+| [#84](https://github.com/Yousef-Hegazy/Reviteer/issues/84) | S6-08 / Simplified chat and Advanced mode handoff | NEEDS FIGMA | Gemini · Med | FR-08, FR-12, FR-13, FR-16, FR-17, FR-18, FR-20, FR-21, FR-22, FR-23, NFR-01, NFR-09, NFR-11, NFR-13, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/, UI/shared/ |
+| [#85](https://github.com/Yousef-Hegazy/Reviteer/issues/85) | S6-09 / Packaged end-to-end and private engineering pilot | BLOCKED (#81, #82, #83, #84) | Codex · Med | FR-13, FR-16, FR-17, FR-18, FR-20, FR-23, NFR-01, NFR-07, NFR-09, NFR-11, NFR-12, NFR-13, NFR-14, NFR-15, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | scripts/, tests/, docs/ |
 
 Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`
 Playbook Prompts: See AGENT_PLAYBOOK.md
