@@ -731,6 +731,7 @@
     "warning": "Warning"
   },
   "guided": {
+    "managedUnconfigured": "Managed DeepSeek is not configured in this build. Choose a personal API key profile or run a DEBUG build.",
     "reviewCompleteNoQuestions": "AI review complete — no follow-up questions needed. Click Review conversion to inspect and build.",
     "prepareFailed": "Could not prepare the drawing for AI review. Check your drawing inputs and try again.",
     "selectProfileOrOutput": "Select a firm profile and output path to enable Send.",

@@ -56,6 +56,9 @@ export function GuidedProviderFields({ t, locked, pinned, onSelection }: {
           ))}
         </SelectContent>
       </Select>
+      {connection === MANAGED && !data.managedInferenceConfigured && (
+        <p className="text-xs text-destructive">{t('guided.managedUnconfigured')}</p>
+      )}
       {profile && <p className="text-sm text-muted-foreground"><bdi>{profile.maskedApiKey}</bdi></p>}
       <Label htmlFor="guided-model">{t('guided.model')}</Label>
       <Select value={modelId ?? ''} onValueChange={setModel} disabled={locked || models.length === 0}>

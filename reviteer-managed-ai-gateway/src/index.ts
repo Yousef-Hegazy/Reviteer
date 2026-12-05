@@ -6,7 +6,7 @@ import { BudgetError, Ledger } from './ledger'
 import { cost, readRate } from './pricing'
 import { completeDeepSeek, providerPayload } from './provider'
 import { recognizePage, decodePage } from './ocr'
-import { isSuperAdminEmail, mockChatCompletion } from './super-admin'
+import { isDevMockEnabled, isSuperAdminEmail, mockChatCompletion } from './super-admin'
 
 type Bindings = {
   DATABASE_URL?: string
@@ -34,10 +34,7 @@ function connection(env: Bindings) {
 }
 
 function mockEnabled(env: Bindings) {
-  return env.MANAGED_AI_DEV_MOCK === '1'
-    && new URL(env.BETTER_AUTH_URL ?? 'https://invalid.invalid').hostname === '127.0.0.1'
-    && new URL(env.DATABASE_URL ?? 'postgres://invalid.invalid').hostname === '127.0.0.1'
-    && !env.HYPERDRIVE
+  return isDevMockEnabled(env)
 }
 
 async function withAuth<T>(env: Bindings, action: (auth: ReturnType<typeof createGatewayAuth>) => Promise<T>) {
