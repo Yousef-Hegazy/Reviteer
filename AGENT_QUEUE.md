@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-12-05 09:43:02 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pilot | Ready: 2 | Figma Gate: 0 | Blocked: 0 | Done: 61/63
+Updated UTC: 2026-12-05 09:57:28 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pilot | Ready: 1 | Figma Gate: 0 | Blocked: 0 | Done: 62/63
 
 ## No milestone — Epic None (11/11 Done)
 
@@ -89,7 +89,7 @@ Updated UTC: 2026-12-05 09:43:02 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pi
 | [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | DONE | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
 | [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | DONE | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
 
-## Sprint 6: AI-Assisted CAD-to-Revit Pilot — Epic [#76](https://github.com/Yousef-Hegazy/Reviteer/issues/76) (8/10 Done)
+## Sprint 6: AI-Assisted CAD-to-Revit Pilot — Epic [#76](https://github.com/Yousef-Hegazy/Reviteer/issues/76) (9/10 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ Updated UTC: 2026-12-05 09:43:02 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pi
 | [#83](https://github.com/Yousef-Hegazy/Reviteer/issues/83) | S6-07 / Template picker and OCR-assisted standards review | DONE | Gemini · Med | FR-08, FR-10, FR-12, FR-21, NFR-01, NFR-09, NFR-11, NFR-14, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/standards/, Reviteer.Desktop/Features/ |
 | [#84](https://github.com/Yousef-Hegazy/Reviteer/issues/84) | S6-08 / Simplified chat and Advanced mode handoff | DONE | Gemini · Med | FR-08, FR-12, FR-13, FR-16, FR-17, FR-18, FR-20, FR-21, FR-22, FR-23, NFR-01, NFR-09, NFR-11, NFR-13, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/, UI/shared/ |
 | [#85](https://github.com/Yousef-Hegazy/Reviteer/issues/85) | S6-09 / Packaged end-to-end and private engineering pilot | READY | Codex · Med | FR-13, FR-16, FR-17, FR-18, FR-20, FR-23, NFR-01, NFR-07, NFR-09, NFR-11, NFR-12, NFR-13, NFR-14, NFR-15, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | scripts/, tests/, docs/ |
-| [#86](https://github.com/Yousef-Hegazy/Reviteer/issues/86) | S6-10 / In-app Better Auth sign-in, device entitlement, and one-step Simplified Send | READY | — · Med | FR-22, FR-23, FR-24, NFR-11, NFR-12, NFR-13, NFR-14, SEC-01, SEC-03 | Unknown | reviteer-managed-ai-gateway/src/, Reviteer.Contracts/, Reviteer.Desktop/Features/AiProviders/, UI/features/guided-conversion/, UI/features/health-shell/ |
+| [#86](https://github.com/Yousef-Hegazy/Reviteer/issues/86) | S6-10 / In-app Better Auth sign-in, device entitlement, and one-step Simplified Send | DONE | — · Med | FR-22, FR-23, FR-24, NFR-11, NFR-12, NFR-13, NFR-14, SEC-01, SEC-03 | Unknown | reviteer-managed-ai-gateway/src/, Reviteer.Contracts/, Reviteer.Desktop/Features/AiProviders/, UI/features/guided-conversion/, UI/features/health-shell/ |
 
 Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`
 Playbook Prompts: See AGENT_PLAYBOOK.md
