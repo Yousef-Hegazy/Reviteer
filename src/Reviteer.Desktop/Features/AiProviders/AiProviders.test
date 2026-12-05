@@ -871,6 +871,93 @@ public sealed class AiProvidersTests
         }
     }
 
+    [Fact]
+    public async Task PrepareGuidedBudget_ThenExecute_ReservesOnlyOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("reviteer-ai-guided-reserve-");
+        try
+        {
+            var cadPath = Path.Combine(dir.FullName, "plan.dxf");
+            var profilePath = Path.Combine(dir.FullName, "profile.json");
+            var outputPath = Path.Combine(dir.FullName, "out.rvt");
+            await File.WriteAllTextAsync(cadPath, "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [dir.FullName],
+                [PipelineFileRole.Profile] = [dir.FullName],
+                [PipelineFileRole.Output] = [dir.FullName],
+            });
+            var previewSession = new PreviewSession(new ConversionPipelineFacade(guard, new StubConversionStages()));
+            var request = new ConversionRequest([cadPath], profilePath, null, outputPath);
+            await previewSession.ValidateAsync(request, ct);
+            using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+
+            var reserveCalls = 0;
+            using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref reserveCalls);
+                    return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
+                }
+                if (req.RequestUri.AbsolutePath.Contains("chat/completions", StringComparison.Ordinal))
+                {
+                    return JsonResponse(HttpStatusCode.OK, """{"choices":[{"message":{"role":"assistant","content":"{\"version\":1,\"questions\":[]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""");
+                }
+                if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/close", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                }
+                return JsonResponse(HttpStatusCode.InternalServerError, "{}");
+            });
+
+            using var managedClient = new ManagedDeepSeekGatewayClient(
+                new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [managedClient],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                readinessService: readiness);
+            using var guidedService = new GuidedQuestionService(previewSession, readiness, orchestrator);
+            var guidedHandler = new GuidedQuestionHandler(guidedService);
+            var intentId = Guid.NewGuid().ToString("D");
+
+            var prepareResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "prep-1",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind = AiProviderKind.ManagedDeepSeek, modelId = "deepseek-chat" }
+                })), ct);
+            Assert.True(prepareResp.Ok);
+
+            var runResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "run-1",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "run",
+                    intentId,
+                    locale = "en",
+                    sharingApproved = true
+                })), ct);
+            Assert.True(runResp.Ok);
+            Assert.Equal(1, Volatile.Read(ref reserveCalls));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 

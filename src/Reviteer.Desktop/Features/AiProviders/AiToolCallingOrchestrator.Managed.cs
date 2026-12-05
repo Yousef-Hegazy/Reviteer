@@ -8,6 +8,8 @@ namespace Reviteer.Desktop.Features.AiProviders;
 [SupportedOSPlatform("windows")]
 public sealed partial class AiToolCallingOrchestrator
 {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ManagedBudgetSummary> guidedReservations = new(StringComparer.Ordinal);
+
     internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> PrepareGuidedBudgetAsync(
         string intentId, bool close, CancellationToken cancellationToken)
     {
@@ -31,8 +33,13 @@ public sealed partial class AiToolCallingOrchestrator
             committed["maxAttempts"] = GuidedQuestionService.AttemptLimit;
         }
 
-        return await gateway.SendBudgetAsync(close ? "close" : "reserve", committed, context, cancellationToken)
+        var result = await gateway.SendBudgetAsync(close ? "close" : "reserve", committed, context, cancellationToken)
             .ConfigureAwait(false);
+        if (close)
+            guidedReservations.TryRemove(intentId, out _);
+        else if (result.Succeeded)
+            guidedReservations[intentId] = result.Summary;
+        return result;
     }
 
     private async Task<AiOrchestrationResult> RunManagedJobAsync(
@@ -49,16 +56,24 @@ public sealed partial class AiToolCallingOrchestrator
             return Denied(AiProviderErrorCode.ValidationError, new(null, null, "managed_readiness_or_consent_required"));
         }
 
-        var reservation = new JsonObject
+        (bool Succeeded, ManagedBudgetSummary Summary) admission;
+        if (request.ConversionQuestions is not null && guidedReservations.TryGetValue(request.JobId, out var existing))
         {
-            ["jobId"] = request.JobId,
-            ["maxInputTokens"] = 32_768,
-            ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, 16_384),
-            ["maxAttempts"] = request.ConversionQuestions is { } questions
-                ? Math.Clamp(questions.MaxAttempts, 1, 24)
-                : Math.Clamp(request.MaxToolRounds, 1, 12)
-        };
-        var admission = await gateway.SendBudgetAsync("reserve", reservation, context, cancellationToken).ConfigureAwait(false);
+            admission = (true, existing);
+        }
+        else
+        {
+            var reservation = new JsonObject
+            {
+                ["jobId"] = request.JobId,
+                ["maxInputTokens"] = 32_768,
+                ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, 16_384),
+                ["maxAttempts"] = request.ConversionQuestions is { } questions
+                    ? Math.Clamp(questions.MaxAttempts, 1, 24)
+                    : Math.Clamp(request.MaxToolRounds, 1, 12)
+            };
+            admission = await gateway.SendBudgetAsync("reserve", reservation, context, cancellationToken).ConfigureAwait(false);
+        }
         request.ManagedBudgetProgress?.Report(admission.Summary);
         if (!admission.Succeeded)
         {
