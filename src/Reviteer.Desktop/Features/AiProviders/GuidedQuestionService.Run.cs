@@ -1,0 +1,154 @@
+using Reviteer.Contracts;
+using Reviteer.Enrichment.Features.ConversionSkills;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+
+namespace Reviteer.Desktop.Features.AiProviders;
+
+public sealed partial class GuidedQuestionService
+{
+    private async Task<GuidedIntentSnapshot> RunAsync(
+        Intent intent,
+        GuidedQuestionCommand payload,
+        Action<GuidedIntentSnapshot> progress,
+        CancellationToken token)
+    {
+        if (!IsCurrent(intent, payload.IntentId))
+            return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.PreviewChanged,
+                GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
+        if (!(await readiness.CheckAsync(token).ConfigureAwait(false)).Ready)
+            return PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.ProviderFailure,
+                GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: true);
+        var locale = payload.Locale ?? intent.Locale;
+        if (locale is not ("en" or "ar") || payload.Note is { Length: > 600 } || preview.Current is not { } current)
+            return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.InvalidProviderResponse,
+                GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
+        lock (intent.Sync) intent.Locale = locale;
+
+        PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
+            GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
+
+        if (intent.Session.RequiresAdvancedReview || intent.Session.QuestionLimitExceeded)
+        {
+            var reason = intent.Session.QuestionLimitExceeded
+                ? GuidedIntentReason.QuestionLimitReached
+                : intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.DecisionDeferred;
+            await CloseBudgetAsync(intent, token).ConfigureAwait(false);
+            return PublishState(intent, GuidedIntentState.AdvancedRequired, reason,
+                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+        }
+        if (intent.Session.GetAvailableQuestions().Count > 0)
+            return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
+                GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
+        if (!intent.Session.HasQueuedQuestions && !intent.Session.HasVerificationPending)
+        {
+            if (intent.Session.GetQuestionRecords().Count > 0)
+            {
+                await CloseBudgetAsync(intent, token).ConfigureAwait(false);
+                return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
+                    GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
+            }
+        }
+
+        var entityLayers = current.RawCadGraph.Entities
+            .GroupBy(entity => entity.Id, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Layer, StringComparer.Ordinal);
+        var groups = current.Diagnostics
+            .Where(item => item.Severity == PreflightSeverity.Amber)
+            .GroupBy(item => (
+                item.ReasonCode,
+                CadLayer: entityLayers.GetValueOrDefault(item.ElementId, item.ElementId),
+                SuggestedCategory: item.SuggestedRemappings.Count > 0 ? item.SuggestedRemappings[0].Category : null,
+                Decision: Classify(item)))
+            .OrderBy(group => group.Key.Decision)
+            .ThenBy(group => group.Key.ReasonCode, StringComparer.Ordinal)
+            .ThenBy(group => group.Key.CadLayer, StringComparer.Ordinal)
+            .ToArray();
+
+        var evidence = groups.Take(31).Select((group, index) =>
+        {
+            var count = group.Count();
+            var layerPart = string.IsNullOrWhiteSpace(group.Key.CadLayer) ? group.Key.ReasonCode : $"Layer '{group.Key.CadLayer}'";
+            var suggestedPart = string.IsNullOrWhiteSpace(group.Key.SuggestedCategory) ? "" : $", suggested: {group.Key.SuggestedCategory}";
+            var fact = $"{layerPart} ({count} element{(count == 1 ? "" : "s")}{suggestedPart}) — {group.Key.ReasonCode}";
+            if (fact.Length > 300) fact = fact[..300];
+            return new ConversionEvidence($"preflight-{index + 1}", group.Key.Decision, fact);
+        }).ToList();
+        if (groups.Length > 31)
+            evidence.Add(new ConversionEvidence("preflight-truncated", ConversionDecision.WallsAndFamilies,
+                $"{groups.Length - 31} additional diagnostic groups are not included in the guided evidence summary."));
+
+        if (evidence.Count == 0 && string.IsNullOrWhiteSpace(payload.Note) &&
+            !intent.Session.HasVerificationPending && !intent.Session.HasQueuedQuestions)
+        {
+            return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
+                GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
+        }
+
+        var request = preview.ActiveRequest;
+        var approvedRules = await LoadApprovedRulesAsync(request.ProfilePath, token).ConfigureAwait(false);
+        var levelNames = current.SemanticModel.Levels.Select(level => level.Name)
+            .Where(name => !string.IsNullOrWhiteSpace(name)).Take(12).ToArray();
+        var levelSummary = levelNames.Length > 0
+            ? $"Levels ({levelNames.Length}): {string.Join(", ", levelNames)}"
+            : $"Levels: {current.SemanticModel.Levels.Count}";
+        var readScope = intent.FileScopeId is { } scopeId
+            ? new McpReadScopeContext(scopeId, intent.PreviewRevision, levelSummary)
+            : null;
+        var context = new ConversionQuestionContext(
+            locale,
+            evidence,
+            approvedRules,
+            intent.Session,
+            Progress: new QuestionProgress(() => PublishQuestionProgress(intent, progress)),
+            MaxAttempts: AttemptLimit,
+            UserNote: payload.Note?.Trim(),
+            McpScope: readScope);
+        var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
+            intent.Id,
+            intent.Provider.ProviderKind,
+            intent.Provider.ProfileId,
+            intent.Provider.ModelId,
+            [],
+            MaxOutputTokens: OutputLimit,
+            ManagedSharingApproved: true,
+            ConversionQuestions: context), token).ConfigureAwait(false);
+
+        if (token.IsCancellationRequested || result.ErrorCode == AiProviderErrorCode.Cancelled)
+        {
+            lock (intent.Sync)
+            {
+                if (intent.State == GuidedIntentState.Cancelled && intent.Reason == GuidedIntentReason.Cancelled)
+                    return Snapshot(intent.Id);
+            }
+            return PublishState(intent, GuidedIntentState.Cancelled, GuidedIntentReason.Cancelled,
+                GuidedNextAction.None, progress, AiProviderErrorCode.Cancelled, retryable: false);
+        }
+        if (!result.Succeeded)
+        {
+            var retryable = IsRetryable(result.ErrorCode);
+            return PublishState(intent, retryable ? GuidedIntentState.Retryable : GuidedIntentState.Failed,
+                ReasonFor(result.ErrorCode), GuidedNextAction.Retry, progress, result.ErrorCode, retryable);
+        }
+
+        var available = intent.Session.GetAvailableQuestions();
+        var unresolved = intent.Session.GetUnresolvedDecisions();
+        if (intent.Session.QuestionLimitExceeded || intent.Session.RequiresAdvancedReview ||
+            (available.Count == 0 && unresolved.Count > 0))
+        {
+            var reason = intent.Session.QuestionLimitExceeded
+                ? GuidedIntentReason.QuestionLimitReached
+                : unresolved.FirstOrDefault()?.Reason ?? GuidedIntentReason.DecisionDeferred;
+            await CloseBudgetAsync(intent, token).ConfigureAwait(false);
+            return PublishState(intent, GuidedIntentState.AdvancedRequired, reason,
+                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+        }
+        if (available.Count > 0)
+            return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
+                GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
+
+        await CloseBudgetAsync(intent, token).ConfigureAwait(false);
+        return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
+            GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
+    }
+
+}

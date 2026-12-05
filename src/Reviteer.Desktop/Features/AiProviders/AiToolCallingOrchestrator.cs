@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ScopedMcp;
 
@@ -19,159 +22,6 @@ public sealed partial class AiToolCallingOrchestrator(
 {
     private readonly IReadOnlyList<IAiProviderClient> clients = clients.ToArray();
 
-    public async Task<ProviderConnectionTestResult> TestConnectionAsync(
-        TestProviderProfileConnectionRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        if (!string.IsNullOrWhiteSpace(request.ProfileId))
-        {
-            try
-            {
-                var result = await profileStore.WithDecryptedCredentialAsync(
-                    request.ProfileId,
-                    async credential =>
-                    {
-                        var modelId = string.IsNullOrWhiteSpace(request.ModelId)
-                            ? credential.ModelId
-                            : AiProviderCatalog.ValidateModelId(credential.ProviderKind, request.ModelId);
-                        var client = ResolveClient(credential.ProviderKind);
-                        var context = new AiProviderExecutionContext(
-                            credential.ProviderKind,
-                            CredentialCustodyMode.UserDpapi,
-                            credential.EndpointBaseUrl,
-                            credential.ProfileId,
-                            credential.KeyVersion,
-                            apiKey: credential.ApiKey);
-                        return await client.TestConnectionAsync(context, modelId, cancellationToken).ConfigureAwait(false);
-                    },
-                    cancellationToken).ConfigureAwait(false);
-
-                await profileStore.RecordTestResultAsync(request.ProfileId, result, cancellationToken).ConfigureAwait(false);
-                return result;
-            }
-            catch (AiProviderValidationException ex)
-            {
-                return BuildFailedTestResult(
-                    request.ProviderKind ?? AiProviderKind.PersonalDeepSeek,
-                    request.ModelId ?? AiProviderCatalog.DefaultDeepSeekChatModelId,
-                    ex.ErrorCode,
-                    ex.Message);
-            }
-        }
-
-        var kind = request.ProviderKind ?? AiProviderKind.ManagedDeepSeek;
-        try
-        {
-            var modelId = AiProviderCatalog.ValidateModelId(
-                kind,
-                string.IsNullOrWhiteSpace(request.ModelId) ? AiProviderCatalog.DefaultDeepSeekChatModelId : request.ModelId);
-            var client = ResolveClient(kind);
-
-            if (kind == AiProviderKind.ManagedDeepSeek)
-            {
-                var session = await managedSessions.GetSessionCredentialAsync(cancellationToken).ConfigureAwait(false);
-                var context = new AiProviderExecutionContext(
-                    AiProviderKind.ManagedDeepSeek,
-                    CredentialCustodyMode.ServerCustody,
-                    string.Empty,
-                    managedSessionToken: session?.SessionToken,
-                    hardwareFingerprintHash: session?.HardwareFingerprintHash);
-                return await client.TestConnectionAsync(context, modelId, cancellationToken).ConfigureAwait(false);
-            }
-
-            var endpoint = AiProviderCatalog.ResolveAndValidateEndpointBaseUrl(kind, request.EndpointBaseUrl);
-            var rawKey = AiCredentialProtector.ValidateRawApiKey(request.EphemeralApiKey);
-            var personalContext = new AiProviderExecutionContext(
-                kind,
-                CredentialCustodyMode.UserDpapi,
-                endpoint,
-                apiKey: rawKey);
-            return await client.TestConnectionAsync(personalContext, modelId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (AiProviderValidationException ex)
-        {
-            return BuildFailedTestResult(
-                kind,
-                request.ModelId ?? AiProviderCatalog.DefaultDeepSeekChatModelId,
-                ex.ErrorCode,
-                ex.Message);
-        }
-    }
-
-    private async Task<AiOrchestrationResult> ExecuteCoreAsync(
-        AiOrchestrationRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var stopwatch = Stopwatch.StartNew();
-
-        AiJobProviderSelection pinned;
-        try
-        {
-            pinned = await jobPinRegistry.PinOrVerifyAsync(
-                new PinJobProviderRequest(request.JobId, request.ProviderKind, request.ProfileId, request.ModelId),
-                cancellationToken).ConfigureAwait(false);
-            pinned = await jobPinRegistry.VerifyCurrentProfileKeyAsync(request.JobId, cancellationToken).ConfigureAwait(false);
-        }
-        catch (AiProviderValidationException ex)
-        {
-            stopwatch.Stop();
-            return BuildFailedOrchestration(
-                request.JobId,
-                request.ProviderKind,
-                request.ProfileId,
-                request.ModelId,
-                AiProviderCatalog.GetCustodyMode(request.ProviderKind),
-                null,
-                [],
-                new AiTokenUsageSummary(0, 0, 0, 0),
-                stopwatch.ElapsedMilliseconds,
-                ex.ErrorCode,
-                ex.Message);
-        }
-
-        // Strict no-fallback dispatch: resolve ONLY the pinned provider client.
-        var client = ResolveClient(pinned.ProviderKind);
-
-        if (pinned.CustodyMode == CredentialCustodyMode.ServerCustody)
-        {
-            var session = await managedSessions.GetSessionCredentialAsync(cancellationToken).ConfigureAwait(false);
-            var managedContext = new AiProviderExecutionContext(
-                AiProviderKind.ManagedDeepSeek,
-                CredentialCustodyMode.ServerCustody,
-                string.Empty,
-                managedSessionToken: session?.SessionToken,
-                hardwareFingerprintHash: session?.HardwareFingerprintHash);
-            if (client is ManagedDeepSeekGatewayClient { IsConfigured: true } gateway
-                && !string.IsNullOrWhiteSpace(managedContext.ManagedSessionToken)
-                && !string.IsNullOrWhiteSpace(managedContext.HardwareFingerprintHash))
-            {
-                return await RunManagedJobAsync(request, pinned, gateway, managedContext, stopwatch, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            return await RunToolLoopAsync(request, pinned, client, managedContext, stopwatch, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return await profileStore.WithDecryptedCredentialAsync(
-            pinned.ProfileId!,
-            credential =>
-            {
-                var personalContext = new AiProviderExecutionContext(
-                    credential.ProviderKind,
-                    CredentialCustodyMode.UserDpapi,
-                    credential.EndpointBaseUrl,
-                    credential.ProfileId,
-                    credential.KeyVersion,
-                    apiKey: credential.ApiKey);
-                return RunToolLoopAsync(request, pinned, client, personalContext, stopwatch, cancellationToken);
-            },
-            cancellationToken).ConfigureAwait(false);
-    }
-
     private async Task<AiOrchestrationResult> RunToolLoopAsync(
         AiOrchestrationRequest request,
         AiJobProviderSelection pinned,
@@ -187,6 +37,7 @@ public sealed partial class AiToolCallingOrchestrator(
         var totalTokens = 0;
         var cachedTokens = 0;
         var maxRounds = Math.Clamp(request.MaxToolRounds, 1, 16);
+        var noChangeRounds = new HashSet<string>(StringComparer.Ordinal);
 
         try
         {
@@ -195,9 +46,36 @@ public sealed partial class AiToolCallingOrchestrator(
                 cancellationToken.ThrowIfCancellationRequested();
                 await jobPinRegistry.VerifyCurrentProfileKeyAsync(request.JobId, cancellationToken).ConfigureAwait(false);
 
+                var inputEstimate = EstimateDispatchTokens(messages, request.Tools);
+                var outputLimit = Math.Clamp(request.MaxOutputTokens, 1, 16384);
+                var dispatchNumber = round + 1;
+                var questions = request.ConversionQuestions;
+                if (questions is not null && !questions.Session.TryBeginDispatch(
+                    inputEstimate,
+                    outputLimit,
+                    questions.InputTokenBudget,
+                    questions.OutputTokenBudget,
+                    Math.Clamp(questions.MaxAttempts, 1, 24),
+                    out dispatchNumber))
+                {
+                    stopwatch.Stop();
+                    return BuildFailedOrchestration(
+                        request.JobId,
+                        pinned.ProviderKind,
+                        pinned.ProfileId,
+                        pinned.ModelId,
+                        pinned.CustodyMode,
+                        pinned,
+                        traces,
+                        new AiTokenUsageSummary(promptTokens, completionTokens, totalTokens, cachedTokens),
+                        stopwatch.ElapsedMilliseconds,
+                        AiProviderErrorCode.QuotaExhausted,
+                        "Conversion question dispatch budget exhausted before provider call.");
+                }
+
                 var attemptId = request.AttemptId is null
-                    ? round.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : round == 0 ? request.AttemptId : $"{request.AttemptId}-r{round}";
+                    ? dispatchNumber.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : $"{request.AttemptId}-d{dispatchNumber}";
 
                 var completionRequest = new AiChatCompletionRequest(
                     JobId: request.JobId,
@@ -211,6 +89,13 @@ public sealed partial class AiToolCallingOrchestrator(
 
                 var completion = await CompleteTurnAsync(client, completionRequest, context, request.ConversionQuestions, cancellationToken)
                     .ConfigureAwait(false);
+
+                questions?.Session.CompleteDispatch(
+                    questions.Locale,
+                    IsNativeQuestionStream(request, client) ? "stream" : "batch",
+                    completion.Usage,
+                    inputEstimate,
+                    outputLimit);
 
                 promptTokens += completion.Usage.PromptTokens;
                 completionTokens += completion.Usage.CompletionTokens;
@@ -236,10 +121,38 @@ public sealed partial class AiToolCallingOrchestrator(
                         AiCredentialProtector.Redact(completion.ErrorMessage, context.ApiKey, context.ManagedSessionToken));
                 }
 
+                if (completion.FinishReason.Equals("length", StringComparison.OrdinalIgnoreCase))
+                {
+                    stopwatch.Stop();
+                    return BuildFailedOrchestration(
+                        request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                        traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.IncompleteResponse,
+                        "Provider response reached the output limit before completing the guided result.");
+                }
+                if (completion.FinishReason.Equals("content_filter", StringComparison.OrdinalIgnoreCase) ||
+                    completion.FinishReason.Equals("safety", StringComparison.OrdinalIgnoreCase))
+                {
+                    stopwatch.Stop();
+                    return BuildFailedOrchestration(
+                        request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                        traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ProviderContentFiltered,
+                        "Provider withheld the response due to its content policy.");
+                }
+
                 messages.Add(completion.Message);
                 var calls = completion.Message.ToolCalls;
                 if (calls is null || calls.Count == 0)
                 {
+                    if (completion.FinishReason.Equals("tool_calls", StringComparison.OrdinalIgnoreCase) ||
+                        (questions is not null && string.IsNullOrWhiteSpace(completion.Message.Content)))
+                    {
+                        stopwatch.Stop();
+                        return BuildFailedOrchestration(
+                            request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                            traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ToolResultMissing,
+                            "Provider indicated a tool or guided result but no complete result was present.");
+                    }
+
                     stopwatch.Stop();
                     var telemetry = new AiExecutionTelemetryRecord(
                         request.JobId,
@@ -281,23 +194,93 @@ public sealed partial class AiToolCallingOrchestrator(
                         "No tool executor is configured for model tool calls.");
                 }
 
+                if (!completion.FinishReason.Equals("tool_calls", StringComparison.OrdinalIgnoreCase) &&
+                    !completion.FinishReason.Equals("function_call", StringComparison.OrdinalIgnoreCase))
+                {
+                    stopwatch.Stop();
+                    return BuildFailedOrchestration(
+                        request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                        traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ToolResultMissing,
+                        "Provider returned tool calls with a contradictory finish status.");
+                }
+
+                var roundSignature = new StringBuilder();
+                var roundChanged = false;
+                var seenCallIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var call in calls)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var toolOutput = await toolExecutor.ExecuteToolAsync(request.JobId, call, cancellationToken)
-                        .ConfigureAwait(false);
-                    var scrubbedOutput = AiCredentialProtector.Redact(toolOutput, context.ApiKey, context.ManagedSessionToken);
-                    if (call.ToolName is "reviteer.mapping.apply" or "reviteer_mapping_apply"
-                        && request.ConversionQuestions?.RefreshBuildApproval is { } refreshApproval)
+                    if (string.IsNullOrWhiteSpace(call.CallId) || !seenCallIds.Add(call.CallId) ||
+                        string.IsNullOrWhiteSpace(call.ToolName) || !IsToolCallAllowed(request.Tools, call.ToolName))
                     {
-                        scrubbedOutput = TryAttachRefreshedApproval(scrubbedOutput, refreshApproval);
+                        stopwatch.Stop();
+                        return BuildFailedOrchestration(
+                            request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                            traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ToolBlocked,
+                            "Provider requested an unknown or unavailable tool.");
                     }
-                    traces.Add(new AiExecutedToolTrace(call.CallId, call.ToolName, Succeeded: true));
+
+                    try
+                    {
+                        using var args = JsonDocument.Parse(call.ArgumentsJson);
+                        if (args.RootElement.ValueKind != JsonValueKind.Object)
+                            throw new JsonException("Tool arguments must be an object.");
+                    }
+                    catch (JsonException)
+                    {
+                        stopwatch.Stop();
+                        return BuildFailedOrchestration(
+                            request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                            traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ToolResultMissing,
+                            "Provider returned malformed tool arguments.");
+                    }
+
+                    var outcome = await toolExecutor.ExecuteWithOutcomeAsync(request.JobId, call, cancellationToken)
+                        .ConfigureAwait(false);
+                    traces.Add(new AiExecutedToolTrace(
+                        call.CallId,
+                        call.ToolName,
+                        outcome.Succeeded,
+                        AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode),
+                        Math.Clamp(outcome.DurationMs, 0, 600_000),
+                        attemptId));
+
+                    if (!outcome.Succeeded || string.IsNullOrWhiteSpace(outcome.Content))
+                    {
+                        stopwatch.Stop();
+                        var toolError = outcome.ResultCode switch
+                        {
+                            "missing_result" => AiProviderErrorCode.ToolResultMissing,
+                            "malformed_result" or "contradictory_tool_result" => AiProviderErrorCode.ToolResultMissing,
+                            "blocked" or "tool_blocked" => AiProviderErrorCode.ToolBlocked,
+                            _ => AiProviderErrorCode.ToolExecutionFailed
+                        };
+                        return BuildFailedOrchestration(
+                            request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                            traces, usageSoFar, stopwatch.ElapsedMilliseconds, toolError,
+                            $"Tool '{call.ToolName}' returned {AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode)}.");
+                    }
+
+                    var scrubbedOutput = AiCredentialProtector.Redact(outcome.Content, context.ApiKey, context.ManagedSessionToken);
+                    roundSignature.Append(call.ToolName).Append('\n')
+                        .Append(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(call.ArgumentsJson)))).Append('\n')
+                        .Append(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scrubbedOutput)))).Append('\n');
+                    roundChanged |= outcome.Changed;
                     messages.Add(new AiChatMessage(
                         Role: AiMessageRole.Tool,
                         Content: scrubbedOutput,
                         ToolCallId: call.CallId,
                         ToolName: call.ToolName));
+                }
+
+                var roundKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(roundSignature.ToString())));
+                if (!roundChanged && !noChangeRounds.Add(roundKey))
+                {
+                    stopwatch.Stop();
+                    return BuildFailedOrchestration(
+                        request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                        traces, usageSoFar, stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ToolLoopDetected,
+                        "Provider repeated the same no-change tool round.");
                 }
             }
 
@@ -312,7 +295,7 @@ public sealed partial class AiToolCallingOrchestrator(
                 traces,
                 new AiTokenUsageSummary(promptTokens, completionTokens, totalTokens, cachedTokens),
                 stopwatch.ElapsedMilliseconds,
-                AiProviderErrorCode.ValidationError,
+                AiProviderErrorCode.ToolLoopDetected,
                 $"Tool-calling loop exceeded the maximum of {maxRounds} rounds.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -348,6 +331,42 @@ public sealed partial class AiToolCallingOrchestrator(
                 ex.Message);
         }
     }
+
+    private static int EstimateDispatchTokens(IReadOnlyList<AiChatMessage> messages, IReadOnlyList<AiToolDefinition>? tools)
+    {
+        long bytes = 0;
+        foreach (var message in messages)
+        {
+            bytes += Encoding.UTF8.GetByteCount(message.Role.ToString());
+            bytes += Encoding.UTF8.GetByteCount(message.Content ?? "");
+            if (message.ToolCalls is null) continue;
+            foreach (var call in message.ToolCalls)
+            {
+                bytes += Encoding.UTF8.GetByteCount(call.ToolName ?? "");
+                bytes += Encoding.UTF8.GetByteCount(call.ArgumentsJson ?? "");
+            }
+        }
+        if (tools is not null)
+        {
+            foreach (var tool in tools)
+            {
+                bytes += Encoding.UTF8.GetByteCount(tool.Name);
+                bytes += Encoding.UTF8.GetByteCount(tool.Description);
+                bytes += Encoding.UTF8.GetByteCount(tool.ParametersSchema.GetRawText());
+            }
+        }
+
+        return (int)Math.Clamp((bytes + 3) / 4 + 64, 64, int.MaxValue);
+    }
+
+    private static bool IsNativeQuestionStream(AiOrchestrationRequest request, IAiProviderClient client) =>
+        request.ConversionQuestions is { PreferStreaming: true } &&
+        request.Tools is not { Count: > 0 } &&
+        request.ProviderKind != AiProviderKind.ManagedDeepSeek &&
+        client is OpenAiCompatibleProviderClient;
+
+    private static bool IsToolCallAllowed(IReadOnlyList<AiToolDefinition>? tools, string toolName) =>
+        tools is { Count: > 0 } && tools.Any(tool => string.Equals(tool.Name, toolName, StringComparison.Ordinal));
 
     private IAiProviderClient ResolveClient(AiProviderKind kind) =>
         clients.FirstOrDefault(c => c.CanHandle(kind))

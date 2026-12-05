@@ -1,0 +1,354 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+
+namespace Reviteer.Desktop.Features.AiProviders;
+
+public sealed partial class ConversionQuestionSession
+{
+    private const int QuestionPayloadLimit = 65536;
+
+    public IReadOnlyList<ConversionQuestion> Accept(string json, bool incremental, IReadOnlySet<string>? evidenceIds = null)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > QuestionPayloadLimit)
+            throw new JsonException("Question payload is empty or too large.");
+
+        var normalized = ExtractBatchJson(json);
+        var parsedQuestions = ParseQuestions(normalized, incremental);
+        var allowedEvidence = evidenceIds ?? new HashSet<string>(StringComparer.Ordinal);
+
+        if (parsedQuestions.Any(question => question.EvidenceIds.Any(evidenceId => !allowedEvidence.Contains(evidenceId))))
+            throw new JsonException("Question payload references evidence outside the current snapshot.");
+
+        lock (sync)
+        {
+            var stagedQuestions = new Dictionary<string, ConversionQuestion>(questions, StringComparer.Ordinal);
+            var stagedDecisionIds = new Dictionary<string, string>(questionByDecisionId, StringComparer.Ordinal);
+            var stagedStatuses = new Dictionary<string, GuidedDecisionStatus>(statuses, StringComparer.Ordinal);
+            var stagedSelectedOptions = new Dictionary<string, string>(selectedOptions, StringComparer.Ordinal);
+            var stagedRevalidation = new HashSet<string>(requiresRevalidation, StringComparer.Ordinal);
+            var added = new List<ConversionQuestion>();
+            var revalidated = new HashSet<string>(StringComparer.Ordinal);
+            var questionIds = new HashSet<string>(StringComparer.Ordinal);
+            var decisionIds = new HashSet<string>(StringComparer.Ordinal);
+            var incomingByDecisionId = parsedQuestions
+                .GroupBy(question => question.DecisionId!, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            var overflow = false;
+            var lastOrder = stagedQuestions.Count == 0 ? 0 : stagedQuestions.Values.Max(question => question.Order);
+
+            foreach (var rawQuestion in parsedQuestions.OrderBy(question => question.Order))
+            {
+                if (!questionIds.Add(rawQuestion.Id))
+                    throw new JsonException("Question batch contains a duplicate question ID.");
+                if (!decisionIds.Add(rawQuestion.DecisionId!))
+                    continue;
+
+                var previousQuestionId = stagedDecisionIds.GetValueOrDefault(rawQuestion.DecisionId!);
+                var isRevalidation = previousQuestionId == rawQuestion.Id && stagedRevalidation.Contains(rawQuestion.Id);
+                if (previousQuestionId is not null && !isRevalidation)
+                    continue;
+
+                var assignedOrder = isRevalidation
+                    ? stagedQuestions[rawQuestion.Id].Order
+                    : rawQuestion.Order > lastOrder ? rawQuestion.Order : lastOrder + 1;
+                ValidateDependencies(rawQuestion, assignedOrder, stagedQuestions, stagedDecisionIds, incomingByDecisionId);
+
+                if (isRevalidation)
+                {
+                    var previous = stagedQuestions[rawQuestion.Id];
+                    if (!previous.DependencyIds.SequenceEqual(rawQuestion.DependencyIds, StringComparer.Ordinal))
+                        throw new JsonException("Revalidated question changed its prerequisite decisions.");
+
+                    var updated = rawQuestion with { Order = assignedOrder, CardRevision = previous.CardRevision + 1 };
+                    stagedQuestions[updated.Id] = updated;
+                    stagedStatuses[updated.Id] = GuidedDecisionStatus.Open;
+                    stagedSelectedOptions.Remove(updated.Id);
+                    stagedRevalidation.Remove(updated.Id);
+                    revalidated.Add(updated.Id);
+                    added.Add(updated);
+                    continue;
+                }
+
+                if (stagedDecisionIds.Count >= 5)
+                {
+                    overflow = true;
+                    continue;
+                }
+
+                var accepted = rawQuestion with { Order = assignedOrder, CardRevision = 1 };
+                lastOrder = assignedOrder;
+                stagedQuestions.Add(accepted.Id, accepted);
+                stagedDecisionIds.Add(accepted.DecisionId!, accepted.Id);
+                stagedStatuses.Add(accepted.Id, GuidedDecisionStatus.Open);
+                added.Add(accepted);
+            }
+
+            questions.Clear();
+            foreach (var (id, question) in stagedQuestions)
+                questions.Add(id, question);
+            questionByDecisionId.Clear();
+            foreach (var (id, questionId) in stagedDecisionIds)
+                questionByDecisionId.Add(id, questionId);
+            statuses.Clear();
+            foreach (var (id, status) in stagedStatuses)
+                statuses.Add(id, status);
+            selectedOptions.Clear();
+            foreach (var (id, optionId) in stagedSelectedOptions)
+                selectedOptions.Add(id, optionId);
+            requiresRevalidation.Clear();
+            requiresRevalidation.UnionWith(stagedRevalidation);
+            questionLimitExceeded |= overflow;
+            requiresAdvancedReview |= overflow;
+
+            return added.Where(question =>
+                    statuses[question.Id] == GuidedDecisionStatus.Open &&
+                    !requiresRevalidation.Contains(question.Id) &&
+                    DependenciesResolved(question))
+                .OrderBy(question => question.Order)
+                .ToArray();
+        }
+    }
+
+    private static void ValidateDependencies(
+        ConversionQuestion question,
+        int assignedOrder,
+        IReadOnlyDictionary<string, ConversionQuestion> existingQuestions,
+        IReadOnlyDictionary<string, string> existingDecisionIds,
+        IReadOnlyDictionary<string, ConversionQuestion> incomingQuestions)
+    {
+        foreach (var dependencyId in question.DependencyIds)
+        {
+            if (dependencyId == question.DecisionId)
+                throw new JsonException("A question cannot depend on itself.");
+
+            if (existingDecisionIds.TryGetValue(dependencyId, out var existingQuestionId))
+            {
+                if (existingQuestions[existingQuestionId].Order >= assignedOrder)
+                    throw new JsonException("Question dependency must precede the dependent question.");
+                continue;
+            }
+
+            if (!incomingQuestions.TryGetValue(dependencyId, out var incomingDependency))
+                throw new JsonException("Question batch contains a dangling dependency.");
+            if (incomingDependency.Order >= assignedOrder)
+                throw new JsonException("Question dependency must precede the dependent question.");
+        }
+    }
+
+    private static List<ConversionQuestion> ParseQuestions(string json, bool incremental)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (incremental)
+            return [ParseQuestion(root)];
+
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("version", out var version) ||
+            version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var batchVersion) ||
+            batchVersion != ProtocolVersion)
+        {
+            throw new JsonException("Unsupported or missing conversion question batch version.");
+        }
+
+        if (root.TryGetProperty("buildJobScopeId", out _))
+            throw new JsonException("Provider responses cannot claim a local build job.");
+        if (!root.TryGetProperty("questions", out var questionsElement) || questionsElement.ValueKind != JsonValueKind.Array)
+            throw new JsonException("Missing questions array.");
+        if (questionsElement.GetArrayLength() > 32)
+            throw new JsonException("Question batch exceeds the accepted item bound.");
+
+        var questions = new List<ConversionQuestion>(questionsElement.GetArrayLength());
+        foreach (var item in questionsElement.EnumerateArray())
+            questions.Add(ParseQuestion(item));
+        return questions;
+    }
+
+    private static ConversionQuestion ParseQuestion(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty("version", out var version) ||
+            version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var questionVersion) ||
+            questionVersion != ProtocolVersion)
+        {
+            throw new JsonException("Unsupported or missing question version.");
+        }
+
+        var order = ReadPositiveInteger(element, "order");
+        var id = ReadSlug(element, "id");
+        var decisionId = ReadSlug(element, "decisionId");
+        var prompt = NormalizeText(ReadRequiredString(element, "prompt"), 600);
+        if (prompt.Length == 0)
+            throw new JsonException("Question prompt is empty.");
+
+        var optionsElement = ReadArray(element, "options");
+        if (optionsElement.GetArrayLength() is < 2 or > 4)
+            throw new JsonException("Question must provide between 2 and 4 options.");
+        var options = new List<ConversionQuestionOption>(optionsElement.GetArrayLength());
+        var optionIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var optionElement in optionsElement.EnumerateArray())
+        {
+            if (optionElement.ValueKind != JsonValueKind.Object)
+                throw new JsonException("Question option must be an object.");
+            var optionId = ReadSlug(optionElement, "id");
+            if (!optionIds.Add(optionId))
+                throw new JsonException("Question contains duplicate option IDs.");
+            var label = NormalizeText(ReadRequiredString(optionElement, "label"), 240);
+            if (label.Length == 0)
+                throw new JsonException("Question option label is empty.");
+
+            var action = ParseAction(optionElement, optionId);
+            var verificationTask = ReadOptionalString(optionElement, "verificationTask");
+            if (verificationTask is { Length: > 240 })
+                verificationTask = verificationTask[..240];
+            if (action == GuidedQuestionAction.Verify && string.IsNullOrWhiteSpace(verificationTask))
+                throw new JsonException("Verification options require a bounded verification task.");
+            options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask));
+        }
+
+        var recommendedOptionId = ReadSlug(element, "recommendedOptionId");
+        if (!optionIds.Contains(recommendedOptionId))
+            throw new JsonException("Recommended option must match one supplied option.");
+
+        var dependencies = ReadStringArray(element, "dependencyIds", maxCount: 4)
+            .Select(value => SanitizeSlug(value, ""))
+            .ToArray();
+        if (dependencies.Distinct(StringComparer.Ordinal).Count() != dependencies.Length)
+            throw new JsonException("Question contains duplicate dependency IDs.");
+
+        var evidence = ReadStringArray(element, "evidenceIds", maxCount: 12)
+            .Select(value => NormalizeText(value, 160))
+            .ToArray();
+        if (evidence.Distinct(StringComparer.Ordinal).Count() != evidence.Length)
+            throw new JsonException("Question contains duplicate evidence IDs.");
+
+        var rationale = NormalizeText(ReadRequiredString(element, "rationale"), 600);
+        if (rationale.Length == 0)
+            throw new JsonException("Question rationale is empty.");
+        var uncertainty = ReadOptionalString(element, "uncertainty");
+        if (uncertainty is { Length: > 600 })
+            uncertainty = uncertainty[..600];
+
+        return new ConversionQuestion(
+            ProtocolVersion,
+            id,
+            order,
+            dependencies,
+            prompt,
+            options,
+            recommendedOptionId,
+            rationale,
+            evidence,
+            string.IsNullOrWhiteSpace(uncertainty) ? null : NormalizeText(uncertainty, 600),
+            decisionId,
+            1);
+    }
+
+    private static GuidedQuestionAction ParseAction(JsonElement option, string optionId)
+    {
+        if (!option.TryGetProperty("action", out var actionElement))
+        {
+            return optionId switch
+            {
+                "verify" => GuidedQuestionAction.Verify,
+                "defer" => GuidedQuestionAction.Defer,
+                _ => GuidedQuestionAction.Resolve
+            };
+        }
+
+        if (actionElement.ValueKind != JsonValueKind.String ||
+            !Enum.TryParse<GuidedQuestionAction>(actionElement.GetString(), ignoreCase: true, out var action) ||
+            !Enum.IsDefined(action))
+        {
+            throw new JsonException("Question option action is unsupported.");
+        }
+        return action;
+    }
+
+    private static int ReadPositiveInteger(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt32(out var number) || number <= 0)
+            throw new JsonException($"Question {name} must be a positive integer.");
+        return number;
+    }
+
+    private static string ReadSlug(JsonElement element, string name)
+    {
+        var raw = ReadRequiredString(element, name).Trim();
+        if (raw.Length is 0 or > 80 || !char.IsAsciiLetterOrDigit(raw[0]) ||
+            raw.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_' or ':' or '.')))
+            throw new JsonException($"Question {name} must be a stable ASCII identifier.");
+        return raw;
+    }
+
+    private static JsonElement ReadArray(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Array)
+            throw new JsonException($"Question {name} must be an array.");
+        return value;
+    }
+
+    private static string[] ReadStringArray(JsonElement element, string name, int maxCount)
+    {
+        var values = ReadArray(element, name);
+        if (values.GetArrayLength() > maxCount)
+            throw new JsonException($"Question {name} exceeds its item bound.");
+        var result = new List<string>(values.GetArrayLength());
+        foreach (var item in values.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+                throw new JsonException($"Question {name} must contain non-empty strings.");
+            result.Add(item.GetString()!);
+        }
+        return result.ToArray();
+    }
+
+    private static string ReadRequiredString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
+            ? text
+            : throw new JsonException($"Question {name} is required.");
+
+    private static string? ReadOptionalString(JsonElement element, string name) =>
+        !element.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null
+            ? null
+            : value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : throw new JsonException($"Question {name} must be a string or null.");
+
+    private static string NormalizeText(string value, int maxLength)
+    {
+        var filtered = new string(value.Trim().Where(character => !char.IsControl(character) || character is '\r' or '\n' or '\t').ToArray());
+        if (string.IsNullOrWhiteSpace(filtered)) return string.Empty;
+        return filtered.Length <= maxLength ? filtered : filtered[..maxLength];
+    }
+
+    private static string SanitizeSlug(string? raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        var chars = raw.Trim().Select(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or ':' or '.' ? character : '-').ToArray();
+        var slug = new string(chars).Trim('-');
+        if (slug.Length == 0) return fallback;
+        return slug.Length <= 80 ? slug : slug[..80];
+    }
+
+    private static string ExtractBatchJson(string raw)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstNewline = trimmed.IndexOf('\n');
+            var lastFence = trimmed.LastIndexOf("```", StringComparison.Ordinal);
+            if (firstNewline >= 0 && lastFence > firstNewline)
+                trimmed = trimmed[(firstNewline + 1)..lastFence].Trim();
+        }
+
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+            return trimmed;
+
+        var firstBrace = trimmed.IndexOf('{');
+        var lastBrace = trimmed.LastIndexOf('}');
+        return firstBrace >= 0 && lastBrace > firstBrace
+            ? trimmed[firstBrace..(lastBrace + 1)]
+            : trimmed;
+    }
+}

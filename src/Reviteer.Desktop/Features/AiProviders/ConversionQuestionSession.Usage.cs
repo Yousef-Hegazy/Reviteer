@@ -4,7 +4,8 @@ namespace Reviteer.Desktop.Features.AiProviders;
 
 public sealed partial class ConversionQuestionSession
 {
-    private int attempt;
+    private int turn;
+    private int dispatchCount;
     private long chargedInput;
     private long chargedOutput;
 
@@ -12,17 +13,37 @@ public sealed partial class ConversionQuestionSession
 
     internal SemaphoreSlim ExecutionGate { get; } = new(1, 1);
 
-    internal int NextAttempt() => ++attempt;
+    internal int NextAttempt()
+    {
+        lock (sync) return ++turn;
+    }
 
-    internal bool CanDispatch(int input, int output, int inputBudget, int outputBudget, int maxAttempts) =>
-        attempt < maxAttempts && chargedInput + input <= inputBudget && chargedOutput + output <= outputBudget;
-
-    internal void RecordUsage(string locale, string delivery, AiTokenUsageSummary actual, int inputEstimate, int outputLimit)
+    internal bool TryBeginDispatch(int input, int output, int inputBudget, int outputBudget, int maxAttempts, out int dispatchNumber)
     {
         lock (sync)
         {
-            chargedInput += actual.PromptTokens > 0 ? actual.PromptTokens : inputEstimate;
-            chargedOutput += actual.CompletionTokens > 0 ? actual.CompletionTokens : outputLimit;
+            dispatchNumber = dispatchCount;
+            if (dispatchCount >= maxAttempts || chargedInput + input > inputBudget || chargedOutput + output > outputBudget)
+                return false;
+
+            dispatchNumber = ++dispatchCount;
+            chargedInput += input;
+            chargedOutput += output;
+            return true;
+        }
+    }
+
+    internal void CompleteDispatch(
+        string locale,
+        string delivery,
+        AiTokenUsageSummary actual,
+        int inputEstimate,
+        int outputLimit)
+    {
+        lock (sync)
+        {
+            chargedInput = Math.Max(0, chargedInput - inputEstimate) + (actual.PromptTokens > 0 ? actual.PromptTokens : inputEstimate);
+            chargedOutput = Math.Max(0, chargedOutput - outputLimit) + (actual.CompletionTokens > 0 ? actual.CompletionTokens : outputLimit);
             var key = (locale, delivery);
             var prior = usage.GetValueOrDefault(key) ?? new AiTokenUsageSummary(0, 0, 0, 0);
             usage[key] = new AiTokenUsageSummary(

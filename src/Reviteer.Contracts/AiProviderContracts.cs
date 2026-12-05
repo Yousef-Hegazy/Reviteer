@@ -50,7 +50,13 @@ public enum AiProviderErrorCode
     NetworkError,
     MalformedResponse,
     ProfileNotFound,
-    ValidationError
+    ValidationError,
+    ToolExecutionFailed,
+    ToolResultMissing,
+    ToolBlocked,
+    ToolLoopDetected,
+    IncompleteResponse,
+    ProviderContentFiltered
 }
 
 public sealed record AiModelDescriptor(

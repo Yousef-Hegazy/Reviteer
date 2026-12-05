@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ScopedMcp;
@@ -10,6 +11,61 @@ public interface IAiToolExecutor
         string jobId,
         AiToolCall toolCall,
         CancellationToken cancellationToken);
+
+    async Task<AiToolExecutionOutcome> ExecuteWithOutcomeAsync(
+        string jobId,
+        AiToolCall toolCall,
+        CancellationToken cancellationToken)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var content = await ExecuteToolAsync(jobId, toolCall, cancellationToken).ConfigureAwait(false);
+        stopwatch.Stop();
+        return AiToolExecutionOutcome.FromContent(content, stopwatch.ElapsedMilliseconds);
+    }
+}
+
+public sealed record AiToolExecutionOutcome(
+    bool Succeeded,
+    string ResultCode,
+    string? Content,
+    long DurationMs,
+    bool Changed = false,
+    bool IsTerminal = false)
+{
+    internal static AiToolExecutionOutcome FromContent(string? content, long durationMs)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return new(false, "missing_result", null, durationMs);
+
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("ok", out var ok) &&
+                ok.ValueKind == JsonValueKind.False)
+            {
+                var code = document.RootElement.TryGetProperty("errorCode", out var errorCode) && errorCode.ValueKind == JsonValueKind.String
+                    ? SanitizeCode(errorCode.GetString())
+                    : "tool_error";
+                return new(false, code, content, durationMs);
+            }
+
+            var changed = document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("changed", out var changedNode) && changedNode.ValueKind == JsonValueKind.True;
+            return new(true, "ok", content, durationMs, changed);
+        }
+        catch (JsonException)
+        {
+            return new(false, "malformed_result", content, durationMs);
+        }
+    }
+
+    internal static string SanitizeCode(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "tool_error";
+        var code = new string(value.Where(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.').Take(64).ToArray());
+        return code.Length == 0 ? "tool_error" : code;
+    }
 }
 
 /// <summary>
@@ -26,7 +82,17 @@ public sealed class ScopedMcpAiToolExecutor(ScopedMcpToolHost toolHost) : IAiToo
         AiToolCall toolCall,
         CancellationToken cancellationToken)
     {
+        var outcome = await ExecuteWithOutcomeAsync(jobId, toolCall, cancellationToken).ConfigureAwait(false);
+        return outcome.Content ?? "";
+    }
+
+    public async Task<AiToolExecutionOutcome> ExecuteWithOutcomeAsync(
+        string jobId,
+        AiToolCall toolCall,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(toolCall);
+        var stopwatch = Stopwatch.StartNew();
         var resolvedName = toolHost.ListTools()
             .FirstOrDefault(t => string.Equals(t.Name, toolCall.ToolName, StringComparison.Ordinal)
                 || string.Equals(ToWireToolName(t.Name), toolCall.ToolName, StringComparison.Ordinal))
@@ -40,18 +106,23 @@ public sealed class ScopedMcpAiToolExecutor(ScopedMcpToolHost toolHost) : IAiToo
         var response = await toolHost.InvokeAsync(
             new McpToolCallRequest(resolvedName, toolCall.ArgumentsJson, idempotencyKey),
             cancellationToken).ConfigureAwait(false);
+        stopwatch.Stop();
 
         if (response.Ok)
         {
-            return response.PayloadJson ?? "{}";
+            if (string.IsNullOrWhiteSpace(response.PayloadJson))
+                return new(false, "missing_result", null, stopwatch.ElapsedMilliseconds);
+            var outcome = AiToolExecutionOutcome.FromContent(response.PayloadJson, stopwatch.ElapsedMilliseconds);
+            return outcome.Succeeded ? outcome : outcome with { ResultCode = "contradictory_tool_result" };
         }
 
-        return JsonSerializer.Serialize(new
+        var content = JsonSerializer.Serialize(new
         {
             ok = false,
             errorCode = response.ErrorCode,
             errorMessage = response.ErrorMessage
         });
+        return new(false, AiToolExecutionOutcome.SanitizeCode(response.ErrorCode), content, stopwatch.ElapsedMilliseconds);
     }
 }
 
@@ -74,7 +145,10 @@ public sealed record AiOrchestrationRequest(
 public sealed record AiExecutedToolTrace(
     string CallId,
     string ToolName,
-    bool Succeeded);
+    bool Succeeded,
+    string ResultCode = "ok",
+    long DurationMs = 0,
+    string? AttemptId = null);
 
 public sealed record AiOrchestrationResult(
     bool Succeeded,

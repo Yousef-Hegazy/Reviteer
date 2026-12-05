@@ -1,11 +1,19 @@
+using System.Text.Json.Serialization;
+
 namespace Reviteer.Contracts;
 
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedQuestionAction>))]
 public enum GuidedQuestionAction { Resolve, Verify, Defer }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedDecisionStatus>))]
 public enum GuidedDecisionStatus { Open, VerificationPending, Resolved, Deferred, Blocked }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentState>))]
 public enum GuidedIntentState { Preparing, AwaitingAnswer, Checking, ReadyForApproval, AdvancedRequired, Building, Completed, Retryable, Failed, Cancelled }
-public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentReason>))]
+public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedNextAction>))]
 public enum GuidedNextAction { None, AnswerQuestion, ContinueCheck, ReviewInAdvanced, ApproveBuild, MonitorBuild, Retry }
-public enum GuidedDeliveryMode { NativeEvents, Snapshot }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedDeliveryMode>))]
+public enum GuidedDeliveryMode { NativeEvents, AppManagedBatch }
 
 public sealed record ConversionQuestionOption(
     string Id,
@@ -58,7 +66,9 @@ public sealed record GuidedIntentSnapshot(
     IReadOnlyList<GuidedUnresolvedDecision> UnresolvedDecisions,
     string? AcceptedBuildJobId = null,
     bool Current = true,
-    bool HasNewerState = false);
+    bool HasNewerState = false,
+    AiProviderErrorCode ErrorCode = AiProviderErrorCode.None,
+    bool Retryable = false);
 
 public sealed record GuidedQuestionAnswerRequest(
     string IntentId,
@@ -76,6 +86,11 @@ public sealed record GuidedQuestionAnswerResponse(
 
 public sealed record GuidedQuestionSnapshotRequest(string IntentId, long SinceSequence);
 
+public sealed record GuidedQuestionProviderSelection(
+    AiProviderKind ProviderKind,
+    string? ProfileId,
+    string ModelId);
+
 public sealed record GuidedQuestionCommand(
     string Operation,
     string IntentId,
@@ -85,8 +100,6 @@ public sealed record GuidedQuestionCommand(
     long? CardRevision = null,
     string? OperationId = null,
     long? SinceSequence = null,
-    string? ProviderKind = null,
-    string? ProfileId = null,
-    string? ModelId = null,
+    GuidedQuestionProviderSelection? Provider = null,
     bool SharingApproved = false,
     string? Note = null);

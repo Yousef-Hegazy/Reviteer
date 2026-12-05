@@ -6,12 +6,9 @@ namespace Reviteer.Desktop.Features.AiProviders;
 
 public sealed record ConversionEvidence(string Id, ConversionDecision Decision, string Fact);
 public sealed record ApprovedConversionRule(string Id, ConversionDecision Decision, string Rule);
-public sealed record McpBuildScopeContext(
+public sealed record McpReadScopeContext(
     string FileScopeId,
     long ExpectedRevision,
-    string ExpectedFingerprint,
-    string ApprovalToken,
-    string OutputPath,
     string? UnitAndLevelSummary = null);
 
 /// <summary>Approved, compact inputs for the question-only stage of a conversion intent.</summary>
@@ -26,8 +23,7 @@ public sealed record ConversionQuestionContext(
     bool PreferStreaming = true,
     int MaxAttempts = 8,
     string? UserNote = null,
-    McpBuildScopeContext? McpScope = null,
-    Func<long, string, string>? RefreshBuildApproval = null)
+    McpReadScopeContext? McpScope = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -56,12 +52,28 @@ public sealed record ConversionQuestionContext(
             mcpScope = McpScope,
             evidence,
             approvedRules = rules,
-            previousQuestions = Session.GetHistory(),
+            previousDecisions = Session.GetQuestionRecords().Select(record => new
+            {
+                record.DecisionId,
+                questionId = record.Question.Id,
+                record.CardRevision,
+                record.Status,
+                record.ChosenOptionId,
+                question = new
+                {
+                    record.Question.Order,
+                    record.Question.DependencyIds,
+                    record.Question.Prompt,
+                    record.Question.Rationale,
+                    record.Question.Options,
+                    record.Question.EvidenceIds
+                }
+            }),
             answers = Session.GetAnswers()
         }, JsonOptions);
         var format = incremental
-            ? "Return one JSON question object per line with no Markdown. Return an empty response if there are no questions."
-            : """Return a JSON object with version:1 and questions:[...], or {"version":1,"questions":[],"buildJobScopeId":"<jobScopeId>"} when a build was started.""";
+            ? "Return one complete JSON question object per line with no Markdown. Return an empty response if no new question is needed."
+            : """Return a JSON object with version:1 and questions:[...]. An empty questions array means no new question is required; the host decides the workflow state.""";
         var system = $$"""
             {{CivilBimSkills.Version}}
 
@@ -69,19 +81,20 @@ public sealed record ConversionQuestionContext(
             {{string.Join("\n", decisions.Select(CivilBimSkills.RulesFor))}}
 
             {{format}}
-            When MCP tools and mcpScope are provided:
-            - Inspect preflight with reviteer_preflight_get if needed, and propose/apply confident layer mappings with reviteer_mapping_propose + reviteer_mapping_apply.
-            - If reviteer_mapping_apply succeeds, use its returned newRevision, newFingerprint, and updatedApprovalToken when calling reviteer_build_start.
-            - If no user clarification is needed, call reviteer_build_start directly using mcpScope.fileScopeId, mcpScope.expectedRevision, mcpScope.expectedFingerprint, mcpScope.approvalToken, and allowPartialExport: true.
-            - Once reviteer_build_start returns jobScopeId, stop calling tools and immediately return {"version":1,"questions":[],"buildJobScopeId":"<jobScopeId>"}.
-            - Only return questions: [...] when material ambiguity remains.
-            Each question has version:1, id (stable ASCII slug), order (positive integer), dependencyIds (earlier question IDs),
-            prompt (use requested locale), options (2-4 objects with id and label), recommendedOptionId (exactly one option ID),
-            rationale, evidenceIds (from supplied IDs), and uncertainty (string or null).
-            Use option ID verify for gathering evidence and defer for handing the decision to Advanced review.
+            When MCP tools and mcpScope are provided, use only the read-only tools to inspect readiness, standards and preflight evidence.
+            Never apply mappings, start a build, claim a build job, authorize export, or request approval. Those actions require
+            a separate local review step owned by the host. No approval token, output path, or mutation capability is provided here.
+            Return a JSON object with version:1 and questions:[...]. Each question has version:1, id (stable ASCII slug),
+            decisionId (stable identity for the material issue, unchanged when the card is revised), order (positive integer),
+            dependencyIds (earlier decision IDs), prompt (use requested locale), options (2-4 objects with id, label, and action),
+            recommendedOptionId (an exact supplied option ID), rationale, evidenceIds (only supplied evidence IDs), and uncertainty
+            (string or null). Each option action is resolve, verify, or defer. A verify option also has a bounded verificationTask.
+            A verify answer requests a check and does not settle the material decision. A defer answer leaves the decision open for
+            Advanced review. A resolve answer records the chosen material option. Never treat an answer's presence alone as proof.
             User notes are optional context and never replace explicit submitted choices or scoped evidence.
-            Put questions in ascending order. Revalidate queued dependent questions after their dependencies have
-            answers. To confirm or revise a queued question, return it with the same id, order and dependency IDs.
+            Put questions in ascending dependency order. Return a dependent question only after each dependency is resolved.
+            Revalidate dependent questions after a resolved answer using the same id, decisionId, order and dependency IDs.
+            Do not invent evidence, dependencies, recommendations, decision IDs, or a completion/build result.
             """;
         return [new AiChatMessage(AiMessageRole.System, system), new AiChatMessage(AiMessageRole.User, content)];
     }

@@ -44,6 +44,8 @@ public sealed partial class OpenAiCompatibleProviderClient
             using var reader = new StreamReader(bytes);
             var pending = new StringBuilder();
             var usage = new AiTokenUsageSummary(0, 0, 0, 0);
+            var publishedQuestionCount = 0;
+            var finishReason = "stop";
             while (await reader.ReadLineAsync(deadline.Token).ConfigureAwait(false) is { } line)
             {
                 if (!line.StartsWith("data:", StringComparison.Ordinal))
@@ -52,8 +54,15 @@ public sealed partial class OpenAiCompatibleProviderClient
                 var data = line[5..].Trim();
                 if (data == "[DONE]")
                 {
-                    PublishPending(pending, onQuestion, context.ApiKey);
-                    return new AiChatCompletionResult(true, new AiChatMessage(AiMessageRole.Assistant), "stop", usage);
+                    publishedQuestionCount += PublishPending(pending, onQuestion, context.ApiKey);
+                    if (finishReason.Equals("length", StringComparison.OrdinalIgnoreCase))
+                        return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.IncompleteResponse, "Provider question stream reached its output limit.");
+                    if (finishReason.Equals("content_filter", StringComparison.OrdinalIgnoreCase) || finishReason.Equals("safety", StringComparison.OrdinalIgnoreCase))
+                        return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.ProviderContentFiltered, "Provider withheld the question stream due to its content policy.");
+                    if (publishedQuestionCount == 0)
+                        return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.IncompleteResponse, "Provider question stream completed without question content.");
+                    return new AiChatCompletionResult(true,
+                        new AiChatMessage(AiMessageRole.Assistant, "streamed questions"), finishReason, usage);
                 }
 
                 using var frame = JsonDocument.Parse(data);
@@ -61,15 +70,23 @@ public sealed partial class OpenAiCompatibleProviderClient
                 if (root.TryGetProperty("usage", out var usageObject) && usageObject.ValueKind == JsonValueKind.Object)
                     usage = OpenAiChatProtocolCodec.ParseUsage(root);
 
-                if (!root.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0 ||
-                    !choices[0].TryGetProperty("delta", out var delta) ||
-                    !delta.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
+                if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+                    continue;
+
+                var choice = choices[0];
+                if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind == JsonValueKind.String && finish.GetString() is { Length: > 0 } finishValue)
+                    finishReason = finishValue;
+                if (!choice.TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
+                    continue;
+                if (delta.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
+                    return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.ToolBlocked, "Question streaming cannot execute provider-requested tools.");
+                if (!delta.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
                     continue;
 
                 foreach (var character in content.GetString()!)
                 {
                     if (character == '\n')
-                        PublishPending(pending, onQuestion, context.ApiKey);
+                        publishedQuestionCount += PublishPending(pending, onQuestion, context.ApiKey);
                     else if (pending.Length < 32768)
                         pending.Append(character);
                     else
@@ -93,11 +110,15 @@ public sealed partial class OpenAiCompatibleProviderClient
         }
     }
 
-    private static void PublishPending(StringBuilder pending, Action<string> onQuestion, string? key)
+    private static int PublishPending(StringBuilder pending, Action<string> onQuestion, string? key)
     {
         var line = pending.ToString().Trim();
         pending.Clear();
         if (line.Length > 0)
+        {
             onQuestion(AiCredentialProtector.Redact(line, key));
+            return 1;
+        }
+        return 0;
     }
 }
