@@ -731,6 +731,8 @@
     "warning": "Warning"
   },
   "guided": {
+    "prepareFailed": "Could not prepare the drawing for AI review. Check your drawing inputs and try again.",
+    "selectProfileOrOutput": "Select a firm profile and output path to enable Send.",
     "clarifications": "Clarifications",
     "useAppLanguage": "Use app language ({{language}})",
     "mode": "Conversion mode",

@@ -23,7 +23,7 @@ interface GuidedReviewProps {
   canPrepare: boolean;
   preparing: boolean;
   hasDrawing: boolean;
-  prepare: () => Promise<number | null>;
+  prepare: () => Promise<{ ok: true; revision: number } | { ok: false; error?: string }>;
   onReview: () => void;
 }
 
@@ -35,6 +35,7 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
   const account = useAccountSession();
   const setAccountOpen = useAccountSheetStore((s) => s.setOpen);
   const [note, setNote] = useState('');
+  const [prepareError, setPrepareError] = useState<string | null>(null);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
   const { snapshot, mutation, answer } = useGuidedQuestions(intent);
@@ -47,7 +48,8 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
   const needsAdvanced = snapshot.data?.advanced || intent?.advanced || mutation.error?.message === 'advanced';
   const canRun = connected && ready && current && !active && !intent?.complete && !needsAdvanced;
   const busy = mutation.isPending || preparing;
-  const canSend = intent ? canRun : canPrepare && (connected ? Boolean(provider) : !ready);
+  const authPending = provider?.providerKind === 'ManagedDeepSeek' && account.isLoading && account.data === undefined;
+  const canSend = intent ? canRun : canPrepare && (connected ? Boolean(provider) && !authPending : !ready);
 
   function send() {
     if (busy || !canSend) return;
@@ -67,13 +69,18 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
 
   async function allowReview() {
     setPermissionOpen(false);
+    setPrepareError(null);
     if (!provider || !connected) return;
     if (provider.providerKind === 'ManagedDeepSeek' && !account.data?.signedIn) {
       setAccountOpen(true);
       return;
     }
-    const preparedRevision = await prepare();
-    if (preparedRevision === null) return;
+    const prep = await prepare();
+    if (!prep.ok) {
+      setPrepareError(prep.error ?? t('guided.prepareFailed'));
+      return;
+    }
+    const preparedRevision = prep.revision;
     try {
       await mutation.mutateAsync({
         kind: 'prepare',
@@ -171,12 +178,15 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
           {!hasDrawing && <p className="text-xs text-muted-foreground">{t('guided.addDrawing')}</p>}
           {hasDrawing && !connected && <p className="text-xs text-muted-foreground">{t('guided.localSendHelp')}</p>}
           {hasDrawing && connected && !provider && <p className="text-xs text-muted-foreground">{t('guided.chooseAi')}</p>}
+          {hasDrawing && connected && provider && !canPrepare && <p className="text-xs text-muted-foreground">{t('guided.selectProfileOrOutput')}</p>}
           {intent?.budget && connected && <p className="text-xs text-muted-foreground">{t('guided.sendEstimateHelp')}</p>}
         </form>
       )}
-      {(stale || needsAdvanced || mutation.isError || answer.isError) && (
+      {(stale || needsAdvanced || Boolean(prepareError) || mutation.isError || answer.isError) && (
         <Alert><AlertDescription>
-          {mutation.error?.message?.startsWith('inference:')
+          {prepareError
+            ? prepareError
+            : mutation.error?.message?.startsWith('inference:')
             ? mutation.error.message.slice('inference:'.length)
             : t(stale ? 'guided.stale' : needsAdvanced ? 'guided.needsAdvanced' :
               mutation.error?.message === 'budget:entitlement_required' ? 'guided.budgetEntitlement' :

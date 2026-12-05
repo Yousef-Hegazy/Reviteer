@@ -45,6 +45,7 @@ export function useAccountSession() {
 
   return {
     data: statusQuery.data,
+    isLoading: statusQuery.isLoading,
     signIn: signInMutation,
     signOut: signOutMutation,
   };

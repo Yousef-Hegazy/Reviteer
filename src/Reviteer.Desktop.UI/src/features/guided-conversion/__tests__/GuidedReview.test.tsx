@@ -20,7 +20,11 @@ vi.mock('@/features/guided-conversion/components/GuidedProviderFields', () => ({
 
 const budget = { estimatedMicroUsd: 1500, remainingJobs: 2 };
 
-function renderReview(connected: boolean, prepare: () => Promise<number | null>, ready = false) {
+function renderReview(
+  connected: boolean,
+  prepare: () => Promise<{ ok: true; revision: number } | { ok: false; error?: string }>,
+  ready = false,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -38,7 +42,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 it('chains prepare and run in one step after Allow AI review when signed in', async () => {
-  const prepare = vi.fn().mockResolvedValue(4);
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
@@ -68,7 +72,7 @@ it('chains prepare and run in one step after Allow AI review when signed in', as
 });
 
 it('opens AccountSheet without calling ai.guidedQuestions when ManagedDeepSeek is selected while signed out', async () => {
-  const prepare = vi.fn().mockResolvedValue(4);
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
     if (method === 'auth.status') {
       return { signedIn: false, entitled: false, deviceHashPrefix: 'a1b2c3d4e5f6' };
@@ -77,7 +81,7 @@ it('opens AccountSheet without calling ai.guidedQuestions when ManagedDeepSeek i
   });
   renderReview(true, prepare);
 
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
   expect(useAccountSheetStore.getState().open).toBe(true);
@@ -86,7 +90,7 @@ it('opens AccountSheet without calling ai.guidedQuestions when ManagedDeepSeek i
 });
 
 it('does not call run and shows budget refusal alert when prepare returns reason budget', async () => {
-  const prepare = vi.fn().mockResolvedValue(4);
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 0, deviceHashPrefix: 'a1b2c3d4e5f6' };
@@ -113,7 +117,7 @@ it('does not call run and shows budget refusal alert when prepare returns reason
 });
 
 it('surfaces the backend inference error message when run fails', async () => {
-  const prepare = vi.fn().mockResolvedValue(4);
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
@@ -136,7 +140,7 @@ it('surfaces the backend inference error message when run fails', async () => {
 });
 
 it('uses Send for local preparation while Revit is disconnected', async () => {
-  const prepare = vi.fn().mockResolvedValue(4);
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   const invoke = vi.spyOn(photinoBridge, 'invoke');
   renderReview(false, prepare);
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -166,7 +170,7 @@ it('makes a complete streamed question actionable before the turn ends', async (
     provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
   });
 
-  renderReview(true, vi.fn().mockResolvedValue(4), true);
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(resolveRun).toBeDefined());
@@ -244,7 +248,7 @@ it('labels ManagedDeepSeek batch delivery as app-managed and caps at 5 unique ca
     budget,
   });
 
-  renderReview(true, vi.fn().mockResolvedValue(4));
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
   expect(await screen.findByText('Questions queued by Reviteer')).toBeInTheDocument();
   expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
 });
@@ -283,7 +287,7 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   const { rerender } = render(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected revision={4} ready canPrepare
-        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
     </QueryClientProvider>,
   );
 
@@ -295,7 +299,7 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   rerender(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('ar')} language="ar" connected revision={4} ready canPrepare
-        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
     </QueryClientProvider>,
   );
 
@@ -342,7 +346,7 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit 
     <div dir="ltr" lang="en">
       <QueryClientProvider client={client}>
         <GuidedReview t={i18n.getFixedT('en')} language="en" connected revision={4} ready canPrepare
-          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
       </QueryClientProvider>
     </div>,
   );
@@ -360,7 +364,7 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit 
     <div dir="rtl" lang="ar">
       <QueryClientProvider client={client}>
         <GuidedReview t={i18n.getFixedT('ar')} language="ar" connected revision={4} ready canPrepare
-          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
       </QueryClientProvider>
     </div>,
   );
@@ -369,4 +373,33 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit 
   fireEvent.click(screen.getByRole('radio', { name: /Use 200 mm/ }));
   expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeEnabled();
   document.documentElement.classList.remove('dark');
+});
+
+it('surfaces an error alert when prepare() fails instead of failing silently', async () => {
+  const prepare = vi.fn().mockResolvedValue({ ok: false, error: 'Coordination decision required before AI review.' });
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    return { ok: true };
+  });
+  renderReview(true, prepare);
+
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Coordination decision required before AI review.');
+});
+
+it('keeps Send disabled while auth.status is still loading for ManagedDeepSeek', () => {
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(() => new Promise(() => {}));
+  renderReview(true, prepare);
+
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(useAccountSheetStore.getState().open).toBe(false);
 });

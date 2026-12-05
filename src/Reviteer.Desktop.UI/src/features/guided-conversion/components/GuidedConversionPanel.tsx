@@ -50,16 +50,22 @@ export function GuidedConversionPanel() {
   const blocked = revit.isError || revit.data?.connected === false;
   const canValidate = Boolean(request && files.length && !busy);
 
-  async function prepare(): Promise<number | null> {
-    if (!request || !canValidate) return null;
-    if (hasValidatedCurrentInputs) return revision;
+  async function prepare(): Promise<{ ok: true; revision: number } | { ok: false; error?: string }> {
+    if (!request || !canValidate) {
+      return { ok: false, error: t('guided.selectProfileOrOutput') };
+    }
+    if (hasValidatedCurrentInputs) {
+      return { ok: true, revision };
+    }
     try {
       const result = await validate.mutateAsync(request);
       const state = useProjectImportStore.getState();
-      return result.valid && state.validatedInputKey === inputKey && state.validationRevision === revision + 1
-        ? state.validationRevision : null;
-    } catch {
-      return null;
+      if (result.valid && state.validatedInputKey === inputKey && state.validationRevision === revision + 1) {
+        return { ok: true, revision: state.validationRevision };
+      }
+      return { ok: false, error: result.error ?? t('guided.prepareFailed') };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : t('guided.prepareFailed') };
     }
   }
 
