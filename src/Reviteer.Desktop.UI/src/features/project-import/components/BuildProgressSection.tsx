@@ -22,8 +22,10 @@ import {
   useCancelValidationMutation,
   useOpenInRevitMutation,
 } from '@/features/project-import/api/useConversionPipeline';
+import { useCancelLocalBuildMutation, useReopenLocalBuildQaMutation } from '@/features/project-import/api/useBuildAuthority';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import { Badge } from '@/shared/ui/badge';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { isNativeHost } from '@/shared/bridge/photinoBridge';
@@ -91,8 +93,14 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
   const jobRevitAvailability = useProjectImportStore((s) => s.revitAvailability);
   const elapsedMs = useProjectImportStore((s) => s.elapsedMs);
   const lastResult = useProjectImportStore((s) => s.lastResult);
+  const localBuildStatus = useBuildAuthorityStore((s) => s.status);
+  const localBuildReview = useBuildAuthorityStore((s) => s.review);
+  const acceptedLocalBuild = useBuildAuthorityStore((s) => s.accepted);
 
-  const cancelMutation = useCancelConversionMutation();
+  const localCancelMutation = useCancelLocalBuildMutation();
+  const reopenQaMutation = useReopenLocalBuildQaMutation();
+  const legacyCancelMutation = useCancelConversionMutation();
+  const cancelMutation = acceptedLocalBuild?.jobId === jobId ? localCancelMutation : legacyCancelMutation;
   const cancelValidationMutation = useCancelValidationMutation();
   const openInRevitMutation = useOpenInRevitMutation();
   const browseOutputMutation = useBrowseOutputMutation();
@@ -119,19 +127,27 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
   const isValidationMode =
     runMode === 'validation' || jobStatus === 'validating' || jobStatus === 'validated';
 
-  const passes = lastResult?.build.passes ?? [];
+  const passes = lastResult?.build.passes ?? (localBuildStatus?.committedCounts ?? []).map((count) => ({
+    passName: count.passName,
+    plannedCount: count.plannedCount,
+    createdCount: count.createdCount,
+    skippedCount: count.skippedCount,
+  }));
   const activePasses = passes.filter(
     (p) => p.plannedCount > 0 || p.createdCount > 0 || p.skippedCount > 0,
   );
+  const localOutcome = localBuildStatus?.outcomeKind.toLowerCase() ?? '';
+  const localSucceeded = Boolean(localBuildStatus) && jobStatus === 'completed' && !/fail|error/.test(localOutcome);
+  const buildSucceeded = Boolean(lastResult?.build.succeeded) || localSucceeded;
   const isPartialBuild =
     jobStatus === 'completed' &&
-    Boolean(lastResult?.build.succeeded) &&
-    (lastResult?.build.outcome === 'Partial' ||
+    buildSucceeded &&
+    (lastResult?.build.outcome === 'Partial' || localOutcome.includes('partial') || (localBuildStatus?.totalSkipped ?? 0) > 0 ||
       passes.some((p) => p.skippedCount > 0) ||
       unmapped.length > 0 ||
       unhostedOpenings.length > 0);
   const isUsableBuild =
-    jobStatus === 'completed' && Boolean(lastResult?.build.succeeded) && !isPartialBuild;
+    jobStatus === 'completed' && buildSucceeded && !isPartialBuild;
 
   const statusDotClass =
     isUsableBuild
@@ -234,7 +250,17 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
           {t('projectImport.validationCompleteStatus')}
         </p>
       )}
-      {jobStatus === 'completed' && lastResult?.build.succeeded && (
+      {jobStatus === 'validated' && localBuildReview?.hasPartialContent && (
+        <Alert className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          <AlertDescription className="min-w-0 text-xs text-status-amber">
+            {t('projectImport.partialExportApprovalRequired', {
+              defaultValue: 'Some content is unresolved. Accept & Build will explicitly approve a partial export for this reviewed revision.',
+            })}
+          </AlertDescription>
+        </Alert>
+      )}
+      {jobStatus === 'completed' && buildSucceeded && (
         <div className="space-y-1.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <p className={cn('font-medium', isPartialBuild ? 'text-status-amber' : 'text-status-green')}>
@@ -250,22 +276,25 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
               </Badge>
             )}
           </div>
-          {lastResult.build.outputRvtPath && (
+          {(lastResult?.build.outputRvtPath || localBuildStatus?.outputAvailable) && (
             <div className="space-y-1.5">
-              <p className="truncate font-mono text-xs text-muted-foreground" title={lastResult.build.outputRvtPath}>
-                {t('projectImport.buildOutputPath', { path: lastResult.build.outputRvtPath })}
+              <p className="truncate font-mono text-xs text-muted-foreground" title={lastResult?.build.outputRvtPath ?? outputPath}>
+                {t('projectImport.buildOutputPath', { path: lastResult?.build.outputRvtPath ?? outputPath })}
               </p>
               <Button
                 type="button"
                 variant="outline"
                 size="xs"
                 className="w-full justify-center gap-1.5 text-xs"
-                disabled={openInRevitMutation.isPending}
-                onClick={() => openInRevitMutation.mutate(lastResult.build.outputRvtPath!)}
+                disabled={openInRevitMutation.isPending || reopenQaMutation.isPending}
+                onClick={() => {
+                  if (acceptedLocalBuild?.jobId === jobId) reopenQaMutation.mutate();
+                  else if (lastResult?.build.outputRvtPath) openInRevitMutation.mutate(lastResult.build.outputRvtPath);
+                }}
               >
                 <ExternalLink className="size-3" aria-hidden="true" />
                 <span>
-                  {openInRevitMutation.isPending
+                  {reopenQaMutation.isPending || openInRevitMutation.isPending
                     ? t('projectImport.openingInRevit')
                     : t('projectImport.openInRevit')}
                 </span>
@@ -280,6 +309,20 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
                   {openInRevitMutation.error instanceof Error
                     ? openInRevitMutation.error.message
                     : t('projectImport.openInRevitFailed')}
+                </p>
+              )}
+              {reopenQaMutation.isSuccess && (
+                <p className="text-xs text-status-green">
+                  {reopenQaMutation.data.opened
+                    ? t('qaReport.reopenedStatus', { defaultValue: 'The saved model was reopened and checked.' })
+                    : t('qaReport.reopenUnavailable', { defaultValue: 'The saved model could not be reopened for QA.' })}
+                </p>
+              )}
+              {reopenQaMutation.isError && (
+                <p role="alert" className="text-xs text-status-red">
+                  {reopenQaMutation.error instanceof Error
+                    ? reopenQaMutation.error.message
+                    : t('qaReport.reopenUnavailable', { defaultValue: 'Reopened QA is unavailable.' })}
                 </p>
               )}
             </div>

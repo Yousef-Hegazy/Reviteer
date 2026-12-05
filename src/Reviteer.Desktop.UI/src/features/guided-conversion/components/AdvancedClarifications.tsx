@@ -1,9 +1,11 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useGuidedQuestions, useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
+import { useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { QuestionCard } from '@/features/guided-conversion/components/QuestionCard';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
+import { useAdvancedHandoffSnapshot } from '@/features/project-import/api/useAdvancedHandoffSnapshot';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { Button } from '@/shared/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore';
@@ -12,26 +14,23 @@ export function AdvancedClarifications() {
   const { i18n } = useTranslation();
   const uiLanguage = useShellStore((s) => s.locale);
   const language = useConversionMode((s) => s.language) ?? uiLanguage;
-  const revision = useProjectImportStore((s) => s.validationRevision);
+  const previewRevision = useProjectImportStore((s) => s.hostPreviewRevision);
   const intent = useGuidedSession((s) => s.intent);
   const selections = useGuidedSession((s) => s.selections);
   const select = useGuidedSession((s) => s.select);
-  const { snapshot, answer } = useGuidedQuestions(intent?.revision === revision ? intent : null);
-  const { questions, answers } = snapshot.data ?? {};
-  if (!questions?.length) return null;
+  const { snapshot, answer } = useAdvancedHandoffSnapshot(intent?.id ?? null);
+  const handoff = snapshot.data;
+  const records = handoff?.questions ?? [];
+  if (!records.length) return null;
   const t = i18n.getFixedT(language);
-  const orderedQuestions = [...questions].sort((left, right) => left.order - right.order);
-  const isUnresolved = (questionId: string) => {
-    const savedAnswer = answers?.[questionId];
-    return !savedAnswer || savedAnswer === 'verify' || savedAnswer === 'defer';
-  };
-  const unresolved = orderedQuestions.filter((question) => isUnresolved(question.id));
-  const completed = orderedQuestions.filter((question) => !isUnresolved(question.id));
-  const next = orderedQuestions.find((question) => !answers?.[question.id]);
+  const unresolvedDecisionIds = new Set((handoff?.unresolvedDecisions ?? []).map((decision) => decision.decisionId));
+  const orderedRecords = [...records].sort((left, right) => left.question.order - right.question.order);
+  const unresolved = orderedRecords.filter((record) => unresolvedDecisionIds.has(record.decisionId));
+  const completed = orderedRecords.filter((record) => record.status === 'Resolved');
+  const currentPreview = Boolean(handoff?.current && handoff.previewRevision === previewRevision);
   const isArabic = language.startsWith('ar');
-  const reviewLabel = (prompt: string) => t('guided.reviewDecision', {
-    prompt,
-    defaultValue: isArabic ? `مراجعة القرار: ${prompt}` : `Review decision: ${prompt}`,
+  const reviewDecisionLabel = t('guided.reviewDecision', {
+    defaultValue: isArabic ? 'مراجعة القرار:' : 'Review decision:',
   });
 
   return (
@@ -49,23 +48,33 @@ export function AdvancedClarifications() {
             })}
           </h4>
           <ul className="space-y-1.5">
-            {unresolved.map((question) => (
-              <li key={question.id}>
+              {unresolved.map((record) => (
+              <li key={record.decisionId}>
                 <Button
                   type="button"
                   variant="outline"
                   className="h-auto w-full justify-start gap-2 whitespace-normal px-2.5 py-2 text-start"
                   onClick={() => {
-                    const target = document.getElementById(`advanced-question-${question.id}`);
+                    if (record.status !== 'Open') {
+                      const preflight = usePreflightStore.getState();
+                      preflight.setActiveTier('tier1');
+                      preflight.setReasonFilter('all');
+                      preflight.setSearchQuery(record.question.evidenceIds[0] ?? '');
+                      preflight.setDrawerOpen(true);
+                      return;
+                    }
+                    const target = document.getElementById(`advanced-question-${record.question.id}`);
                     target?.scrollIntoView?.({ block: 'center' });
                     target?.focus();
                   }}
                 >
                   <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="block break-words text-xs"><bdi dir="auto">{reviewLabel(question.prompt)}</bdi></span>
-                    {question.evidenceIds.length > 0 && (
+                    <span className="block break-words text-xs">
+                      <span>{reviewDecisionLabel} </span><bdi dir="auto">{record.question.prompt}</bdi>
+                    </span>
+                    {record.question.evidenceIds.length > 0 && (
                       <span className="block break-words text-[11px] text-muted-foreground">
-                        {question.evidenceIds.map((evidence, index) => (
+                        {record.question.evidenceIds.map((evidence, index) => (
                           <span key={evidence}>
                             {index > 0 ? ' · ' : ''}<bdi dir="auto">{evidence}</bdi>
                           </span>
@@ -80,17 +89,21 @@ export function AdvancedClarifications() {
           </ul>
         </div>
       )}
-      {unresolved.map((question) => (
+      {unresolved.map((record) => (
         <div
-          key={question.id}
-          id={`advanced-question-${question.id}`}
+          key={record.decisionId}
+          id={`advanced-question-${record.question.id}`}
           tabIndex={-1}
           className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <QuestionCard question={question} selected={selections[question.id]} answer={answers?.[question.id]}
-            disabled={answer.isPending || next?.id !== question.id} t={t}
-            onSelect={(optionId) => select(question.id, optionId)}
-            onSubmit={(optionId) => answer.mutate({ questionId: question.id, optionId })} />
+          <QuestionCard question={record.question} selected={selections[record.question.id]} answer={record.chosenOptionId ?? undefined}
+            disabled={!currentPreview || answer.isPending || record.status !== 'Open'} t={t}
+            onSelect={(optionId) => select(record.question.id, optionId)}
+            onSubmit={(optionId) => answer.mutate({
+              questionId: record.question.id,
+              cardRevision: record.cardRevision,
+              optionId,
+            })} />
         </div>
       ))}
       {completed.length > 0 && (
@@ -107,16 +120,16 @@ export function AdvancedClarifications() {
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-2 border-t border-border p-2">
-            {completed.map((question) => (
-              <div key={question.id} id={`advanced-question-${question.id}`}>
-                <QuestionCard question={question} selected={selections[question.id]} answer={answers?.[question.id]}
+            {completed.map((record) => (
+              <div key={record.decisionId} id={`advanced-question-${record.question.id}`}>
+                <QuestionCard question={record.question} selected={selections[record.question.id]} answer={record.chosenOptionId ?? undefined}
                   disabled t={t} onSelect={() => undefined} onSubmit={() => undefined} />
               </div>
             ))}
           </CollapsibleContent>
         </Collapsible>
       )}
-      {answer.isError && <p role="alert" className="text-sm text-status-red">{t('guided.failed')}</p>}
+      {(answer.isError || answer.data?.accepted === false) && <p role="alert" className="text-sm text-status-red">{t('guided.failed')}</p>}
     </section>
   );
 }

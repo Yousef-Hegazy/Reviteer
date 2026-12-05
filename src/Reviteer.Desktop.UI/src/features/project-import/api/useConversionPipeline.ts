@@ -19,6 +19,7 @@ import { useFirmProfilesQuery } from '@/features/project-import/api/useFirmProfi
 import { PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import type { ConversionStartRequest } from '@/features/project-import/types';
 import { VIEWPORT_PREVIEW_QUERY_KEY } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { queryKeys } from '@/shared/query/queryClient';
@@ -47,6 +48,7 @@ export function useCurrentConversionRequest() {
 }
 
 export function useCadCoordinationQuery() {
+  const { selectedProfile } = useCurrentConversionRequest();
   const files = useProjectImportStore((s) => s.files);
   const requireCoordinateAlignment = useProjectImportStore((s) => s.requireCoordinateAlignment);
   const setCoordinationDecision = useProjectImportStore((s) => s.setCoordinationDecision);
@@ -58,6 +60,7 @@ export function useCadCoordinationQuery() {
     overrides: overrides ?? null,
     arabicCadNormalization,
     requireCoordinateAlignment,
+    profilePath: selectedProfile?.path ?? null,
   };
 
   const query = useQuery({
@@ -246,6 +249,8 @@ export function useConversionPollQuery() {
   const queryClient = useQueryClient();
   const jobId = useProjectImportStore((s) => s.jobId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const localAccepted = useBuildAuthorityStore((s) => s.accepted);
+  const isLocalBuild = Boolean(localAccepted && localAccepted.jobId === jobId);
   const applyPollSnapshot = useProjectImportStore((s) => s.applyPollSnapshot);
   const tickElapsed = useProjectImportStore((s) => s.tickElapsed);
 
@@ -261,8 +266,8 @@ export function useConversionPollQuery() {
 
   return useQuery({
     queryKey: queryKeys.projectImport.poll(jobId),
-    enabled: Boolean(jobId) && jobStatus === 'running',
-    refetchInterval: jobStatus === 'running' ? 350 : false,
+    enabled: Boolean(jobId) && jobStatus === 'running' && !isLocalBuild,
+    refetchInterval: jobStatus === 'running' && !isLocalBuild ? 350 : false,
     queryFn: async () => {
       if (!jobId) {
         throw new Error('Conversion job ID is required.');

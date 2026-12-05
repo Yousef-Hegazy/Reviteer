@@ -656,6 +656,7 @@ export interface InspectCadCoordinationRequest {
   readonly overrides?: ReadonlyArray<CadFileCoordinationOverride> | null;
   readonly arabicCadNormalization: boolean;
   readonly requireCoordinateAlignment: boolean;
+  readonly profilePath?: string | null;
 }
 
 export interface IpcRequestEnvelope {
@@ -695,6 +696,106 @@ export interface LevelStackPreviewItem {
   readonly alignmentResidualMm: number;
   readonly isAmbiguousAlignment: boolean;
   readonly alignmentEvidence?: string | null;
+}
+
+export interface LocalBuildApprovalRequest {
+  readonly intentId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+  readonly overwriteExisting: boolean;
+}
+
+export interface LocalBuildApprovalResult {
+  readonly intentId: string;
+  readonly approvedRevision: number;
+  readonly approvedFingerprint: string;
+  readonly overwriteApproved: boolean;
+  readonly partialExportApproved: boolean;
+}
+
+export interface LocalBuildCancelResult {
+  readonly jobId: string;
+  readonly status: string;
+  readonly cancelled: boolean;
+}
+
+export interface LocalBuildJobRequest {
+  readonly intentId: string;
+  readonly approvedRevision: number;
+  readonly approvedFingerprint: string;
+}
+
+export interface LocalBuildReview {
+  readonly intentId: string;
+  readonly revision: number;
+  readonly fingerprint: string;
+  readonly hasPartialContent: boolean;
+  readonly outputExists: boolean;
+  readonly hasBuildApproval: boolean;
+  readonly overwriteApproved: boolean;
+  readonly partialExportApproved: boolean;
+}
+
+export interface LocalBuildReviewRequest {
+  readonly intentId: string;
+}
+
+export interface LocalBuildStartRequest {
+  readonly intentId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+}
+
+export interface LocalBuildStartResult {
+  readonly intentId: string;
+  readonly jobId: string;
+  readonly status: string;
+  readonly approvedRevision: number;
+  readonly approvedFingerprint: string;
+  readonly deduplicated: boolean;
+}
+
+export interface LocalBuildStatusResult {
+  readonly jobId: string;
+  readonly status: string;
+  readonly outcomeKind: string;
+  readonly progressPercent: number;
+  readonly currentStage?: string | null;
+  readonly totalPlanned: number;
+  readonly totalCreated: number;
+  readonly totalSkipped: number;
+  readonly committedCounts: ReadonlyArray<McpPassCommittedCount>;
+  readonly outputAvailable: boolean;
+  readonly outputFileExistsOnDisk?: boolean | null;
+  readonly warnings: ReadonlyArray<string>;
+  readonly errors: ReadonlyArray<string>;
+  readonly warningsTruncated: boolean;
+  readonly errorsTruncated: boolean;
+}
+
+export interface LocalMappingApplyRequest {
+  readonly intentId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+  readonly proposals: ReadonlyArray<McpMappingProposalInput>;
+}
+
+export interface LocalMappingApplyResult {
+  readonly intentId: string;
+  readonly previousRevision: number;
+  readonly newRevision: number;
+  readonly newFingerprint: string;
+  readonly appliedCount: number;
+  readonly affectedElementCount: number;
+  readonly deduplicated: boolean;
+  readonly warnings: ReadonlyArray<string>;
+}
+
+export interface LocalPartialExportConsentRequest {
+  readonly intentId: string;
+  readonly expectedRevision: number;
+  readonly expectedFingerprint: string;
+  readonly allowPartialExport: boolean;
 }
 
 export interface McpApplyMappingsRequest {
@@ -891,6 +992,11 @@ export interface McpReopenCountCheck {
   readonly delta: number;
 }
 
+export interface McpReopenLevelEvidence {
+  readonly name: string;
+  readonly elevationMm: number;
+}
+
 export interface McpReopenQaRequest {
   readonly jobScopeId: string;
 }
@@ -916,6 +1022,7 @@ export interface McpReopenQaResponse {
   readonly countChecks: ReadonlyArray<McpReopenCountCheck>;
   readonly discrepancies: ReadonlyArray<string>;
   readonly message?: string | null;
+  readonly reopenedLevels?: ReadonlyArray<McpReopenLevelEvidence> | null;
 }
 
 export interface McpRevitReadinessResult {

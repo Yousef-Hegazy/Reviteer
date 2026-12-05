@@ -13,6 +13,7 @@ import { usePreflightStore } from '@/features/preflight-exceptions/store/usePref
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import { buildConversionRequest, getConversionInputKey } from '@/features/project-import/api/projectImportIpc';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { createQueryClient } from '@/shared/query/queryClient';
@@ -47,6 +48,64 @@ function renderPreflight(locale: 'en' | 'ar' = 'en', includeFurniture = false) {
   );
 }
 
+function localBuildReply(method: string, payload: unknown, jobId = 'job-preflight', partial = false) {
+  const request = (payload ?? {}) as Record<string, unknown>;
+  const intentId = String(request.intentId ?? 'intent-preflight');
+  const revision = 11;
+  const fingerprint = 'preflight-fingerprint-11';
+
+  if (method === 'conversion.build.review') {
+    return {
+      intentId,
+      revision,
+      fingerprint,
+      hasPartialContent: partial,
+      outputExists: false,
+      hasBuildApproval: false,
+      overwriteApproved: false,
+      partialExportApproved: false,
+    };
+  }
+  if (method === 'conversion.build.approve' || method === 'conversion.build.partialExportConsent') {
+    return {
+      intentId,
+      approvedRevision: revision,
+      approvedFingerprint: fingerprint,
+      overwriteApproved: request.overwriteExisting === true,
+      partialExportApproved: method === 'conversion.build.partialExportConsent',
+    };
+  }
+  if (method === 'conversion.build.startApproved') {
+    return {
+      intentId,
+      jobId,
+      status: 'Accepted',
+      approvedRevision: revision,
+      approvedFingerprint: fingerprint,
+      deduplicated: false,
+    };
+  }
+  if (method === 'conversion.build.status') {
+    return {
+      jobId,
+      status: 'Completed',
+      outcomeKind: partial ? 'Partial' : 'Succeeded',
+      progressPercent: 100,
+      currentStage: 'Complete',
+      totalPlanned: 12,
+      totalCreated: partial ? 11 : 12,
+      totalSkipped: partial ? 1 : 0,
+      committedCounts: [],
+      outputAvailable: true,
+      warnings: [],
+      errors: [],
+      warningsTruncated: false,
+      errorsTruncated: false,
+    };
+  }
+  return undefined;
+}
+
 describe('PreflightExceptions', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en');
@@ -69,6 +128,7 @@ describe('PreflightExceptions', () => {
     useViewportStore.setState({ selected: null, highlights: {}, ambiguousLayers: [] });
     useConversionMode.setState({ mode: 'advanced' });
     useGuidedSession.setState({ intent: null, selections: {} });
+    useBuildAuthorityStore.getState().reset();
     vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('browser fallback'));
   });
 
@@ -150,7 +210,7 @@ describe('PreflightExceptions', () => {
   });
 
   it('reports current semantic model counts across supported categories, keeps ambiguous layers highlighted, and allows intentional partial output', async () => {
-    const startSpy = vi.fn(() => ({ id: 'job-partial' }));
+    const startSpy = vi.fn<(payload: unknown) => void>();
     const initialSnapshot = buildFallbackPreflightSnapshot();
     initialSnapshot.items.push({
       ...initialSnapshot.items[0],
@@ -161,24 +221,14 @@ describe('PreflightExceptions', () => {
     });
     initialSnapshot.amberCount += 1;
 
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
       if (method === 'preflight.getDiagnostics') return initialSnapshot;
-      if (method === 'conversion.start') return startSpy();
-      if (method === 'conversion.poll') {
-        return {
-          id: 'job-partial',
-          status: 'completed',
-          progress: [{ stage: 'Complete', percent: 100 }],
-          result: {
-            build: { succeeded: true, outputRvtPath: 'output/Partial.rvt', passes: [], warnings: [], errors: [], elapsedMs: 60, outcome: 'Partial' },
-            warnings: [],
-          },
-          error: null,
-        };
-      }
+      if (method === 'conversion.build.startApproved') startSpy(payload);
+      const buildReply = localBuildReply(method, payload, 'job-partial', true);
+      if (buildReply !== undefined) return buildReply;
       throw new Error('browser fallback');
     });
 
@@ -339,7 +389,7 @@ describe('PreflightExceptions', () => {
   it('supports 4-region isolate/restore scope, separates focus from inclusion, preserves manual mappings, and blocks build until host ack', async () => {
     let resolveRestore: ((value: boolean) => void) | undefined;
     let restoreCalls = 0;
-    const startSpy = vi.fn(() => ({ id: 'job-multi-region' }));
+    const startSpy = vi.fn<(payload: unknown) => void>();
     let hostSnapshot: ReturnType<typeof buildFallbackPreflightSnapshot> | undefined;
 
     const makeSnapshot = (excludedRegionIds: Set<string>, manualMappedIds: Set<string>) => {
@@ -405,7 +455,9 @@ describe('PreflightExceptions', () => {
         hostSnapshot = makeSnapshot(excludedRegions, manualMappedIds);
         return true;
       }
-      if (method === 'conversion.start') return startSpy();
+      if (method === 'conversion.build.startApproved') startSpy(payload);
+      const buildReply = localBuildReply(method, payload, 'job-multi-region');
+      if (buildReply !== undefined) return buildReply;
       throw new Error('browser fallback');
     });
 
@@ -648,7 +700,7 @@ describe('PreflightExceptions', () => {
     const req = buildConversionRequest(files, DEFAULT_FIRM_PROFILES, 'riyadh-villa-sbc1101', 'D:/cad/Drawing-.rvt', true);
     const inputKey = getConversionInputKey(req);
 
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'preflight.getDiagnostics') {
         return {
           ...buildFallbackPreflightSnapshot(),
@@ -667,10 +719,11 @@ describe('PreflightExceptions', () => {
           resolveSecondRevitCheck = resolve;
         });
       }
-      if (method === 'conversion.start') {
+      if (method === 'conversion.build.startApproved') {
         startSpy();
-        return { id: 'job-1' };
       }
+      const buildReply = localBuildReply(method, payload, 'job-1');
+      if (buildReply !== undefined) return buildReply;
       throw new Error('browser fallback');
     });
 

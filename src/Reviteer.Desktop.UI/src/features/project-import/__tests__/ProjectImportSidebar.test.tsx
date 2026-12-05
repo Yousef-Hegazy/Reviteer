@@ -10,6 +10,7 @@ import { PreflightStatusTrigger } from '@/features/preflight-exceptions/componen
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
 import { useViewportModelQuery } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
@@ -52,6 +53,71 @@ function renderSidebar(withDrawer = false, client = createQueryClient()) {
   };
 }
 
+function localBuildReply(
+  method: string,
+  payload: unknown,
+  jobId = 'job-local-sidebar',
+  warnings: string[] = [],
+  partial = false,
+) {
+  const request = (payload ?? {}) as Record<string, unknown>;
+  const intentId = String(request.intentId ?? 'intent-local-sidebar');
+  const revision = 11;
+  const fingerprint = 'sidebar-fingerprint-11';
+
+  if (method === 'conversion.build.review') {
+    return {
+      intentId,
+      revision,
+      fingerprint,
+      hasPartialContent: partial,
+      outputExists: false,
+      hasBuildApproval: false,
+      overwriteApproved: false,
+      partialExportApproved: false,
+    };
+  }
+  if (method === 'conversion.build.approve' || method === 'conversion.build.partialExportConsent') {
+    return {
+      intentId,
+      approvedRevision: revision,
+      approvedFingerprint: fingerprint,
+      overwriteApproved: request.overwriteExisting === true,
+      partialExportApproved: method === 'conversion.build.partialExportConsent',
+    };
+  }
+  if (method === 'conversion.build.startApproved') {
+    return {
+      intentId,
+      jobId,
+      status: 'Accepted',
+      approvedRevision: revision,
+      approvedFingerprint: fingerprint,
+      deduplicated: false,
+    };
+  }
+  if (method === 'conversion.build.status') {
+    return {
+      jobId,
+      status: 'Completed',
+      outcomeKind: partial ? 'Partial' : 'Succeeded',
+      progressPercent: 100,
+      currentStage: 'Complete',
+      totalPlanned: 2,
+      totalCreated: partial ? 1 : 2,
+      totalSkipped: partial ? 1 : 0,
+      committedCounts: [],
+      outputAvailable: true,
+      outputFileExistsOnDisk: true,
+      warnings,
+      errors: [],
+      warningsTruncated: false,
+      errorsTruncated: false,
+    };
+  }
+  return undefined;
+}
+
 describe('ProjectImportSidebar', () => {
   beforeEach(() => {
     usePreflightStore.getState().resetAll();
@@ -65,6 +131,7 @@ describe('ProjectImportSidebar', () => {
       outputPath: 'output/Reviteer_Model.rvt',
     });
     useProjectImportStore.getState().resetProgress();
+    useBuildAuthorityStore.getState().reset();
     useGuidedSession.setState({ intent: null, selections: {} });
     useConversionMode.setState({ mode: 'advanced', language: 'en' });
   });
@@ -81,19 +148,23 @@ describe('ProjectImportSidebar', () => {
       dependencyIds: [],
       prompt: `Clarification ${index + 1}`,
       options: [
-        { id: 'accept', label: 'Use the detected value' },
-        { id: 'verify', label: 'Verify the source' },
-        { id: 'defer', label: 'Review in Advanced' },
+        { id: 'accept', label: 'Use the detected value', action: 'Resolve' },
+        { id: 'verify', label: 'Verify the source', action: 'Verify' },
+        { id: 'defer', label: 'Review in Advanced', action: 'Defer' },
       ],
       recommendedOptionId: 'accept',
       rationale: 'CAD evidence supports this choice.',
       evidenceIds: [`region-${index + 1}`],
+      cardRevision: index + 1,
     }));
-    const answers = Object.fromEntries(questions.map((question, index) => [
-      question.id,
-      index === 4 ? 'verify' : 'accept',
-    ]));
-    useProjectImportStore.setState({ validationRevision: 5 });
+    const records = questions.map((question, index) => ({
+      question,
+      decisionId: `decision-${index + 1}`,
+      cardRevision: index + 1,
+      status: index === 4 ? 'VerificationPending' : 'Resolved',
+      chosenOptionId: index === 4 ? 'verify' : 'accept',
+    }));
+    useProjectImportStore.setState({ validationRevision: 5, hostPreviewRevision: 5 });
     useGuidedSession.getState().setIntent({
       id: 'intent-sidebar-dock',
       revision: 5,
@@ -103,7 +174,25 @@ describe('ProjectImportSidebar', () => {
     });
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
       if (method === 'ai.guidedQuestions') {
-        return { current: true, questions, answers };
+        return {
+          version: 1,
+          intentId: 'intent-sidebar-dock',
+          sequence: 5,
+          previewRevision: 5,
+          state: 'AdvancedRequired',
+          reason: 'VerificationRequired',
+          nextAction: 'ReviewInAdvanced',
+          deliveryMode: 'Snapshot',
+          questions: records,
+          unresolvedDecisions: [{
+            decisionId: 'decision-5',
+            questionId: 'question-5',
+            status: 'VerificationPending',
+            reason: 'VerificationRequired',
+          }],
+          current: true,
+          hasNewerState: false,
+        };
       }
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
@@ -162,32 +251,18 @@ describe('ProjectImportSidebar', () => {
   });
 
   it('accepts dropped DWG/DXF files, shows status badges, and starts conversion', async () => {
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
-      if (method === 'conversion.start') {
-        return { id: 'job-ui-1' };
+      if (method === 'conversion.validate') {
+        return { valid: true, warnings: [], errors: [], revision: 11, fingerprint: 'sidebar-fingerprint-11' };
       }
-      if (method === 'conversion.poll') {
-        return {
-          id: 'job-ui-1',
-          status: 'completed',
-          progress: [{ stage: 'Complete', percent: 100 }],
-          result: {
-            build: {
-              succeeded: true,
-              outputRvtPath: 'output/Ground_Floor_Plan.rvt',
-              passes: [],
-              warnings: [],
-              errors: [],
-              elapsedMs: 150,
-            },
-            warnings: ['2 CAD hatch layers defaulted'],
-          },
-          error: null,
-        };
+      if (method === 'preflight.getDiagnostics') {
+        return { readyCount: 2, amberCount: 0, redCount: 0, items: [] };
       }
+      const buildReply = localBuildReply(method, payload, 'job-ui-1', ['2 CAD hatch layers defaulted']);
+      if (buildReply !== undefined) return buildReply;
       return true;
     });
 
@@ -213,6 +288,10 @@ describe('ProjectImportSidebar', () => {
     expect(screen.getByText('Starter_Metric.rte')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    await waitFor(() => expect(useProjectImportStore.getState().jobStatus).toBe('validated'));
+    fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    expect(await screen.findByRole('button', { name: 'Accept & Build in Revit' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
 
     await waitFor(() => expect(screen.getByText('100%')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Warnings (1)' }));
@@ -244,10 +323,12 @@ describe('ProjectImportSidebar', () => {
       valid: true,
       warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP', 'Unmapped layer: S-COLM'],
       errors: [],
+      revision: 11,
+      fingerprint: 'sidebar-fingerprint-11',
     }));
-    const startSpy = vi.fn(() => ({ id: 'job-unlocked' }));
+    const startSpy = vi.fn();
 
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
@@ -326,21 +407,11 @@ describe('ProjectImportSidebar', () => {
         mapped = true;
         return true;
       }
-      if (method === 'conversion.start') {
-        return startSpy();
+      if (method === 'conversion.build.startApproved') {
+        startSpy(payload);
       }
-      if (method === 'conversion.poll') {
-        return {
-          id: 'job-unlocked',
-          status: 'completed',
-          progress: [{ stage: 'Complete', percent: 100 }],
-          result: {
-            build: { succeeded: true, outputRvtPath: 'output/test.rvt', passes: [], warnings: [], errors: [], elapsedMs: 50 },
-            warnings: [],
-          },
-          error: null,
-        };
-      }
+      const buildReply = localBuildReply(method, payload, 'job-unlocked');
+      if (buildReply !== undefined) return buildReply;
       return true;
     });
 
@@ -395,7 +466,18 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    await waitFor(() => {
+      expect(
+        useBuildAuthorityStore.getState().review || useProjectImportStore.getState().jobStatus === 'validated',
+      ).toBeTruthy();
+    });
+    if (!useBuildAuthorityStore.getState().review) {
+      fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+    }
+    const acceptBuild = await screen.findByRole('button', { name: 'Accept & Build in Revit' });
+    fireEvent.click(acceptBuild);
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(useProjectImportStore.getState().jobStatus).toBe('completed'));
   });
 
   it('collapses repeated Unhosted opening warnings into a single summary line', () => {
@@ -581,14 +663,14 @@ describe('ProjectImportSidebar', () => {
   });
 
   it('handles a genuinely clean validation result and builds from Accept & Build', async () => {
-    const startSpy = vi.fn(() => ({ id: 'job-clean' }));
+    const startSpy = vi.fn();
 
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
       if (method === 'conversion.validate') {
-        return { valid: true, warnings: [], errors: [] };
+        return { valid: true, warnings: [], errors: [], revision: 11, fingerprint: 'sidebar-fingerprint-11' };
       }
       if (method === 'conversion.getPreview') {
         return previewFixture;
@@ -614,28 +696,9 @@ describe('ProjectImportSidebar', () => {
           ],
         };
       }
-      if (method === 'conversion.start') {
-        return startSpy();
-      }
-      if (method === 'conversion.poll') {
-        return {
-          id: 'job-clean',
-          status: 'completed',
-          progress: [{ stage: 'Complete', percent: 100 }],
-          result: {
-            build: {
-              succeeded: true,
-              outputRvtPath: 'output/Clean.rvt',
-              passes: [],
-              warnings: [],
-              errors: [],
-              elapsedMs: 75,
-            },
-            warnings: [],
-          },
-          error: null,
-        };
-      }
+      if (method === 'conversion.build.startApproved') startSpy(payload);
+      const buildReply = localBuildReply(method, payload, 'job-clean');
+      if (buildReply !== undefined) return buildReply;
       return true;
     });
 
@@ -663,13 +726,14 @@ describe('ProjectImportSidebar', () => {
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Revit build succeeded')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
   });
 
   it('blocks Accept & Build with zero buildable elements, keeps review usable, and submits once after mapping', async () => {
     let mapped = false;
-    const startSpy = vi.fn(() => ({ id: 'job-mapped-once' }));
+    const startSpy = vi.fn();
 
-    const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
@@ -678,6 +742,8 @@ describe('ProjectImportSidebar', () => {
           valid: true,
           warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
           errors: [],
+          revision: 11,
+          fingerprint: 'sidebar-fingerprint-11',
         };
       }
       if (method === 'conversion.getPreview') {
@@ -728,28 +794,9 @@ describe('ProjectImportSidebar', () => {
         mapped = true;
         return true;
       }
-      if (method === 'conversion.start') {
-        return startSpy();
-      }
-      if (method === 'conversion.poll') {
-        return {
-          id: 'job-mapped-once',
-          status: 'completed',
-          progress: [{ stage: 'Complete', percent: 100 }],
-          result: {
-            build: {
-              succeeded: true,
-              outputRvtPath: 'output/Mapped.rvt',
-              passes: [],
-              warnings: [],
-              errors: [],
-              elapsedMs: 90,
-            },
-            warnings: [],
-          },
-          error: null,
-        };
-      }
+      if (method === 'conversion.build.startApproved') startSpy(payload);
+      const buildReply = localBuildReply(method, payload, 'job-mapped-once');
+      if (buildReply !== undefined) return buildReply;
       return true;
     });
 
@@ -790,13 +837,14 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(acceptBuildBtn);
 
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
-    expect(invokeSpy).toHaveBeenCalledWith('conversion.start', {
-      cadPaths: ['Mapped.dwg'],
-      profilePath: 'profiles/riyadh-villa-sbc1101.json',
-      templatePath: 'templates/Starter_Metric.rte',
-      outputPath: 'output/Mapped.rvt',
-      arabicCadNormalization: true,
-    });
+    const authorityCalls = invokeSpy.mock.calls.filter(([method]) => String(method).startsWith('conversion.build.'));
+    expect(authorityCalls.map(([method]) => method)).toEqual([
+      'conversion.build.review',
+      'conversion.build.approve',
+      'conversion.build.startApproved',
+      'conversion.build.status',
+    ]);
+    expect(authorityCalls.every(([, payload]) => !('outputPath' in (payload as Record<string, unknown>)))).toBe(true);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Revit build succeeded')).toBeInTheDocument();
   });
@@ -1074,9 +1122,9 @@ describe('ProjectImportSidebar', () => {
   });
 
   it('opens the review drawer when partial unknowns remain on Convert & Build and allows intentional partial build', async () => {
-    const startSpy = vi.fn(() => ({ id: 'job-partial-sidebar' }));
+    const startSpy = vi.fn();
 
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
@@ -1158,21 +1206,9 @@ describe('ProjectImportSidebar', () => {
           ],
         };
       }
-      if (method === 'conversion.start') {
-        return startSpy();
-      }
-      if (method === 'conversion.poll') {
-        return {
-          id: 'job-partial-sidebar',
-          status: 'completed',
-          progress: [{ stage: 'Complete', percent: 100 }],
-          result: {
-            build: { succeeded: true, outputRvtPath: 'output/Partial.rvt', passes: [], warnings: [], errors: [], elapsedMs: 80, outcome: 'Partial' },
-            warnings: [],
-          },
-          error: null,
-        };
-      }
+      if (method === 'conversion.build.startApproved') startSpy(payload);
+      const buildReply = localBuildReply(method, payload, 'job-partial-sidebar', [], true);
+      if (buildReply !== undefined) return buildReply;
       return true;
     });
 
@@ -1225,11 +1261,11 @@ describe('ProjectImportSidebar', () => {
     window.external.sendMessage = vi.fn();
 
     let browseCall = 0;
-    const startSpy = vi.fn(() => ({ id: 'job-custom-output' }));
+    const startSpy = vi.fn();
     const initialOutput = 'D:/Downloads/Documents/Reviteer/Drawing-.rvt';
     const pickedOutput = 'D:/Folder With Spaces/مجلد عربي/Selected_Out.rvt';
 
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    const invokeSpy = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
@@ -1240,7 +1276,15 @@ describe('ProjectImportSidebar', () => {
         if (browseCall === 3) return { path: pickedOutput, exists: false }; // Retry succeeds in intake
         throw new Error('Retryable build-section picker failure'); // Failure in BuildProgressSection
       }
-      if (method === 'conversion.start') return startSpy();
+      if (method === 'conversion.validate') {
+        return { valid: true, warnings: [], errors: [], revision: 11, fingerprint: 'sidebar-fingerprint-11' };
+      }
+      if (method === 'preflight.getDiagnostics') {
+        return { readyCount: 2, amberCount: 0, redCount: 0, items: [] };
+      }
+      if (method === 'conversion.build.startApproved') startSpy(payload);
+      const buildReply = localBuildReply(method, payload, 'job-custom-output');
+      if (buildReply !== undefined) return buildReply;
       throw new Error('browser fallback');
     });
 
@@ -1283,11 +1327,20 @@ describe('ProjectImportSidebar', () => {
 
       // 4. Subsequent build uses the newly selected output path
       fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+      await waitFor(() => expect(useProjectImportStore.getState().jobStatus).toBe('validated'));
+      fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
+      await waitFor(() => expect(useBuildAuthorityStore.getState().review).not.toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
       await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
-      expect(photinoBridge.invoke).toHaveBeenCalledWith(
-        'conversion.start',
-        expect.objectContaining({ outputPath: pickedOutput }),
-      );
+      const authorityCalls = invokeSpy.mock.calls.filter(([method]) => String(method).startsWith('conversion.build.'));
+      expect(authorityCalls.map(([method]) => method)).toEqual([
+        'conversion.build.review',
+        'conversion.build.review',
+        'conversion.build.approve',
+        'conversion.build.startApproved',
+        'conversion.build.status',
+      ]);
+      expect(authorityCalls.every(([, payload]) => !('outputPath' in (payload as Record<string, unknown>)))).toBe(true);
 
       // 5. BuildProgressSection Change button also renders localized retryable error on failure
       act(() => {

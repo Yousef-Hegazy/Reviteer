@@ -1,7 +1,7 @@
 import i18n from '@/shared/i18n/i18n';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
@@ -110,12 +110,14 @@ describe('CAD coordination pre-build UI', () => {
   });
 
   it('shows blocking unit/alignment decision before Build and unblocks once known-distance scale is applied', async () => {
+    const inspectRequests: InspectCadCoordinationRequest[] = [];
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
       if (method === 'profiles.list') {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
       if (method === 'coordination.inspect') {
         const req = payload as InspectCadCoordinationRequest;
+        inspectRequests.push(req);
         const ov = req.overrides?.[0];
         const resolvedScale =
           ov?.explicitMillimetersPerUnit ??
@@ -154,6 +156,7 @@ describe('CAD coordination pre-build UI', () => {
     fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 
     expect(await screen.findByTestId('coordination-decision-card')).toBeInTheDocument();
+    await waitFor(() => expect(inspectRequests.at(-1)?.profilePath).toBe('profiles/riyadh-villa-sbc1101.json'));
     expect(await screen.findByText('Alignment Blocked')).toBeInTheDocument();
     expect(screen.getByText(/Unitless drawing requires explicit scale confirmation/i)).toBeInTheDocument();
 
@@ -176,6 +179,9 @@ describe('CAD coordination pre-build UI', () => {
     expect(screen.getByText(/Shared Origin: E 467500000/i)).toBeInTheDocument();
     expect(screen.getByText(/True North: -15.00°/i)).toBeInTheDocument();
     expect(buildButton).not.toBeDisabled();
+
+    act(() => useProjectImportStore.getState().selectProfile('ksa-commercial-metric'));
+    await waitFor(() => expect(inspectRequests.at(-1)?.profilePath).toBe('profiles/ksa-commercial-metric.json'));
   });
 
   it('previews level assignments, datum sources, and allows region role overrides in the coordination sheet', async () => {
