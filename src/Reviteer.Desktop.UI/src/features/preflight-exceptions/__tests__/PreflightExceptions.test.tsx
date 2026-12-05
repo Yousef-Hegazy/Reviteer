@@ -5,6 +5,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
+import { useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
+import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import { buildFallbackPreflightSnapshot, PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
@@ -65,6 +67,8 @@ describe('PreflightExceptions', () => {
     usePreflightStore.getState().resetAll();
     usePreflightStore.setState({ drawerOpen: false, activeTier: 'tier1' });
     useViewportStore.setState({ selected: null, highlights: {}, ambiguousLayers: [] });
+    useConversionMode.setState({ mode: 'advanced' });
+    useGuidedSession.setState({ intent: null, selections: {} });
     vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('browser fallback'));
   });
 
@@ -615,5 +619,112 @@ describe('PreflightExceptions', () => {
     fireEvent.click(editButtons[0]);
     expect(useProjectImportStore.getState().editingCoordinationFileId).toBe('cad-1');
     expect(usePreflightStore.getState().drawerOpen).toBe(false);
+  });
+
+  it('rejects simplified build when inputs change during readiness check after clicking approval', async () => {
+    const startSpy = vi.fn();
+    let revitCalls = 0;
+    let resolveSecondRevitCheck: ((value: { connected: boolean }) => void) | undefined;
+    const prevExternal = window.external;
+    Object.defineProperty(window, 'external', {
+      configurable: true,
+      value: { sendMessage: vi.fn() },
+    });
+
+    try {
+
+    const files = [
+      {
+        id: 'cad-1',
+        name: 'Drawing-.dwg',
+        path: 'D:/cad/Drawing-.dwg',
+        sizeBytes: 1,
+        kind: 'dwg' as const,
+        role: 'primary' as const,
+        cadRole: 'PrimaryPlan' as const,
+        status: 'ready' as const,
+      },
+    ];
+    const req = buildConversionRequest(files, DEFAULT_FIRM_PROFILES, 'riyadh-villa-sbc1101', 'D:/cad/Drawing-.rvt', true);
+    const inputKey = getConversionInputKey(req);
+
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'preflight.getDiagnostics') {
+        return {
+          ...buildFallbackPreflightSnapshot(),
+          amberCount: 0,
+          redCount: 0,
+          readyCount: 2,
+          items: buildFallbackPreflightSnapshot().items.slice(0, 2).map((item) => ({ ...item, severity: 'green' as const, reasonCode: 'READY' as const })),
+        };
+      }
+      if (method === 'revit.status') {
+        revitCalls += 1;
+        if (revitCalls === 1) {
+          return { connected: true, state: 'connected' };
+        }
+        return await new Promise<{ connected: boolean }>((resolve) => {
+          resolveSecondRevitCheck = resolve;
+        });
+      }
+      if (method === 'conversion.start') {
+        startSpy();
+        return { id: 'job-1' };
+      }
+      throw new Error('browser fallback');
+    });
+
+    useProjectImportStore.setState({
+      files,
+      selectedProfileId: 'riyadh-villa-sbc1101',
+      outputPath: 'D:/cad/Drawing-.rvt',
+      validationRevision: 3,
+      importRevision: 3,
+      validatedInputKey: inputKey,
+      reviewedFingerprint: 'fp-approved-3',
+      jobStatus: 'validated',
+    });
+    useConversionMode.setState({ mode: 'simplified' });
+    useGuidedSession.setState({
+      intent: {
+        id: '00000000-0000-0000-0000-000000000084',
+        revision: 3,
+        provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
+        complete: true,
+      },
+    });
+
+    usePreflightStore.setState({ drawerOpen: true });
+    renderPreflight('en');
+
+    const buildBtn = await screen.findByRole('button', { name: 'Accept & Build in Revit' });
+    await waitFor(() => expect(buildBtn).not.toBeDisabled());
+    fireEvent.click(buildBtn);
+
+    await waitFor(() => expect(resolveSecondRevitCheck).toBeDefined());
+
+    // Simulate editing the template/profile while the post-click readiness check is in flight
+    act(() => {
+      useProjectImportStore.getState().selectTemplate('D:/templates/Edited.rte');
+    });
+
+    await act(async () => {
+      resolveSecondRevitCheck?.({ connected: true });
+    });
+
+    expect(startSpy).not.toHaveBeenCalled();
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert');
+      expect(alerts).toHaveLength(2);
+      for (const alert of alerts) {
+        expect(alert).toHaveTextContent('Validate the current CAD inputs and profile to inspect diagnostics.');
+      }
+    });
+    } finally {
+      Object.defineProperty(window, 'external', {
+        configurable: true,
+        value: prevExternal,
+      });
+    }
   });
 });

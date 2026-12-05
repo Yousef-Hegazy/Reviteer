@@ -5,8 +5,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.ScopedMcp;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.Standards.Features.ProfileLoader;
 using Xunit;
 
 namespace Reviteer.Desktop.Features.AiProviders.Tests;
@@ -613,6 +616,113 @@ public sealed class AiProvidersTests
         }
     }
 
+    [Theory]
+    [InlineData(AiProviderKind.ManagedDeepSeek)]
+    [InlineData(AiProviderKind.PersonalDeepSeek)]
+    public async Task GuidedQuestionDisconnectAfterEstimateYieldsZeroPaidCallsWhileLocalValidationWorks(AiProviderKind providerKind)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cadPath = Path.Combine(dir.FullName, "plan.dxf");
+            var profilePath = Path.Combine(dir.FullName, "profile.json");
+            var outputPath = Path.Combine(dir.FullName, "out.rvt");
+            await File.WriteAllTextAsync(cadPath, "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [dir.FullName],
+                [PipelineFileRole.Profile] = [dir.FullName],
+                [PipelineFileRole.Output] = [dir.FullName],
+            });
+            var previewSession = new PreviewSession(new ConversionPipelineFacade(guard, new StubConversionStages()));
+            var request = new ConversionRequest([cadPath], profilePath, null, outputPath);
+            await previewSession.ValidateAsync(request, ct);
+
+            using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+            string? profileId = null;
+            if (providerKind == AiProviderKind.PersonalDeepSeek)
+            {
+                var profile = await store.SavePersonalProfileAsync(
+                    new SavePersonalProviderProfileRequest(null, "Test Personal", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+                profileId = profile.ProfileId;
+            }
+
+            var paidInferenceCalls = 0;
+            using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                {
+                    return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
+                }
+                if (req.RequestUri.AbsolutePath.Contains("chat/completions", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref paidInferenceCalls);
+                }
+                return JsonResponse(HttpStatusCode.InternalServerError, "{}");
+            });
+
+            using var personalClient = new OpenAiCompatibleProviderClient(httpHandler);
+            using var managedClient = new ManagedDeepSeekGatewayClient(
+                new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [personalClient, managedClient],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                readinessService: readiness);
+            using var guidedService = new GuidedQuestionService(previewSession, readiness, orchestrator);
+            var guidedHandler = new GuidedQuestionHandler(guidedService);
+            var intentId = Guid.NewGuid().ToString("D");
+
+            var prepareResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "prep-1",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind, profileId, modelId = "deepseek-chat" }
+                })), ct);
+            Assert.True(prepareResp.Ok);
+            using var prepareDoc = JsonDocument.Parse(prepareResp.PayloadJson!);
+            Assert.True(prepareDoc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal(0, Volatile.Read(ref paidInferenceCalls));
+
+            // Revit disconnects between estimate (prepare) and Send (run)
+            readiness.Ready = false;
+            var runResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "run-1",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "run",
+                    intentId,
+                    locale = "en",
+                    sharingApproved = true
+                })), ct);
+            Assert.True(runResp.Ok);
+            using var runDoc = JsonDocument.Parse(runResp.PayloadJson!);
+            Assert.False(runDoc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("revit", runDoc.RootElement.GetProperty("reason").GetString());
+            Assert.Equal(0, Volatile.Read(ref paidInferenceCalls));
+
+            // Local validation still works while Revit is disconnected
+            var revalidated = await previewSession.ValidateAsync(request, ct);
+            Assert.NotNull(revalidated.Fingerprint);
+            Assert.Equal(0, Volatile.Read(ref paidInferenceCalls));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
@@ -641,5 +751,39 @@ public sealed class AiProvidersTests
     {
         public Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken) =>
             Task.FromResult<ManagedSessionCredential?>(new ManagedSessionCredential(token, hwHash));
+    }
+
+    private sealed class ToggleReadinessService : IRevitReadinessService
+    {
+        public bool Ready { get; set; } = true;
+
+        public Task<McpRevitReadinessResult> CheckAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new McpRevitReadinessResult(
+                Ready: Ready,
+                Connected: Ready,
+                State: Ready ? "connected" : "revit_not_running",
+                RevitVersion: Ready ? "2027" : null,
+                BridgeVersion: Ready ? "1.0.0" : null,
+                ProtocolVersion: Ready ? "1.0" : null,
+                SupportsBuild: Ready,
+                SupportsOpenDocument: Ready,
+                Capabilities: Ready ? ["ping", "buildModel", "openDocument"] : [],
+                BlockingReasons: Ready ? [] : ["Revit is disconnected."],
+                CheckedAtUtc: DateTimeOffset.UtcNow.ToString("O")));
+    }
+
+    private sealed class StubConversionStages : IConversionStages
+    {
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph()]);
+
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(
+            IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>(
+                (new SemanticBuildingModel(), [], [new PreflightDiagnostic("w1", PreflightSeverity.Amber, "UNMAPPED_LAYER", [])]));
+
+        public Task<BuildRevitModelResponse> BuildRevitAsync(
+            SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
     }
 }

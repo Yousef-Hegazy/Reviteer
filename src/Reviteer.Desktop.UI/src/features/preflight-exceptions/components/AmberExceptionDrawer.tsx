@@ -331,9 +331,15 @@ export function AmberExceptionDrawer() {
         return;
       }
       const checked = await revit.refetch();
-      if (checked.isError || checked.data?.connected !== true ||
-        useProjectImportStore.getState().validationRevision !== validationRevision) {
+      if (checked.isError || checked.data?.connected !== true) {
         setBlockedReason(t('guided.disconnected'));
+        return;
+      }
+      if (
+        useProjectImportStore.getState().validationRevision !== validationRevision ||
+        useGuidedSession.getState().intent?.revision !== validationRevision
+      ) {
+        setBlockedReason(t('preflight.validationRequired'));
         return;
       }
     }
