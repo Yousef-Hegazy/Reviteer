@@ -5,6 +5,7 @@ import { createGatewayAuth } from './auth'
 import { BudgetError, Ledger } from './ledger'
 import { cost, readRate } from './pricing'
 import { completeDeepSeek, providerPayload } from './provider'
+import { recognizePage, decodePage } from './ocr'
 
 type Bindings = {
   DATABASE_URL?: string
@@ -22,7 +23,9 @@ type Bindings = {
 const app = new Hono<{ Bindings: Bindings }>()
 app.get('/health', (c) => c.json({ status: 'ok' }))
 app.use('/api/auth/*', bodyLimit({ maxSize: 16_384 }))
-app.use('/v1/ai/*', bodyLimit({ maxSize: 131_072 }))
+const standardBody = bodyLimit({ maxSize: 131_072 })
+const ocrBody = bodyLimit({ maxSize: 5_600_000 })
+app.use('/v1/ai/*', (c, next) => (c.req.path === '/v1/ai/ocr' ? ocrBody : standardBody)(c, next))
 
 function connection(env: Bindings) {
   return env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL
@@ -67,7 +70,7 @@ function id(value: unknown) {
 
 budgetApi.post('/:operation', async (c) => {
   const operation = c.req.param('operation')
-  if (!['status', 'reserve', 'close', 'chat'].includes(operation)) return c.notFound()
+  if (!['status', 'reserve', 'close', 'chat', 'ocr'].includes(operation)) return c.notFound()
   const env = c.env
   const url = connection(env)
   const rate = readRate(env.MANAGED_AI_RATE)
@@ -120,6 +123,24 @@ budgetApi.post('/:operation', async (c) => {
       && env.BETTER_AUTH_URL?.startsWith('https://') ? env.DEEPSEEK_API_KEY : undefined
     if (!mock && !liveKey) return c.json({ reason: 'provider_unavailable' }, 503)
     const attemptId = id(body.attemptId)
+    if (operation === 'ocr') {
+      // DeepSeek bills this endpoint per recognized image. Refuse a live rate table below its published unit price.
+      if (!mock && rate.ocr < 225) return c.json({ reason: 'ocr_rate_unavailable' }, 503)
+      const image = decodePage(body)
+      const pageCount = bounded(body.pageCount, 1, 20)
+      const reservation = await ledger.reserve(identity, { jobId, maxInput: 0, maxOutput: 0, maxAttempts: pageCount, ocrPages: pageCount })
+      const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, 0, 0, true)
+      try {
+        const result = mock ? { text: 'Local mock OCR result' } : await recognizePage(liveKey!, image)
+        await ledger.settle(identity, jobId, attemptId, ceiling)
+        return c.json({ ...result, remainingJobs: reservation.remainingJobs })
+      } catch {
+        // A timed-out upload can still be billed upstream. Keep the reserved page charged.
+        await ledger.settle(identity, jobId, attemptId, ceiling)
+        return c.json({ reason: 'provider_usage_unconfirmed' }, 502)
+      }
+    }
+
     const output = bounded(body.maxOutputTokens, 1, 16_384)
     const outbound = providerPayload(body, rate.model, output)
     const input = new TextEncoder().encode(JSON.stringify(outbound)).length

@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Reviteer.Desktop.Features.AiProviders;
 using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Standards.Features.KsaPresets;
@@ -22,6 +24,9 @@ public static class StandardsIpcRegistration
                 ? new RapidOcrBenchmark(models)
                 : new UnavailableLocalOcr();
         });
+        if (OperatingSystem.IsWindows())
+            services.TryAddSingleton<ICloudOcrProxy, ManagedCloudOcrProxy>();
+
         services.AddSingleton(sp => new PdfStandardsImporter(
             sp.GetRequiredService<IBenchmarkOcr>(),
             sp.GetService<ICloudOcrProxy>()));

@@ -72,10 +72,10 @@ public sealed class PdfStandardsImporterTests
     private sealed class Proxy : ICloudOcrProxy
     {
         public int Calls { get; private set; }
-        public Task<OcrText> RecognizePageAsync(string pdfPath, int pageNumber, CancellationToken cancellationToken)
+        public Task<CloudOcrPageResult> RecognizePageAsync(byte[] png, string jobId, int pageCount, int pageNumber, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult(new OcrText("cloud", 0.95));
+            return Task.FromResult(new CloudOcrPageResult("cloud"));
         }
     }
 }

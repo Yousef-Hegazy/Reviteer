@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
+using Reviteer.Standards.Features.PdfImporter;
 
 namespace Reviteer.Desktop.Features.AiProviders;
 
@@ -24,14 +26,37 @@ public interface IManagedSessionCredentialProvider
     Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>
-/// Fail-closed default managed session provider until Sprint 6 auth/proxy integration supplies
-/// short-lived session JWTs protected by current-user DPAPI. Never embeds any DeepSeek API key.
-/// </summary>
-public sealed class DefaultManagedSessionCredentialProvider : IManagedSessionCredentialProvider
+/// <summary>Reads a pilot session provisioned by Reviteer auth, encrypted to the current Windows user.</summary>
+public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath = null) : IManagedSessionCredentialProvider
 {
-    public Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<ManagedSessionCredential?>(null);
+    private sealed record StoredSession(string SessionToken, string HardwareFingerprintHash, DateTimeOffset ExpiresAtUtc);
+    private static readonly JsonSerializerOptions SessionJson = new(JsonSerializerDefaults.Web);
+
+    public async Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken)
+    {
+        var path = sessionPath ?? Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_SESSION_FILE");
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            return null;
+        try
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
+            if (stream.Length is <= 0 or > 16384) return null;
+            var bytes = new byte[stream.Length];
+            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+            var session = JsonSerializer.Deserialize<StoredSession>(OcrSessionTokenProtection.Unprotect(bytes), SessionJson);
+            if (session is null || session.ExpiresAtUtc <= DateTimeOffset.UtcNow ||
+                string.IsNullOrWhiteSpace(session.SessionToken) || session.SessionToken.Any(char.IsWhiteSpace) ||
+                session.HardwareFingerprintHash is not { Length: 64 } ||
+                session.HardwareFingerprintHash.Any(value => !char.IsAsciiHexDigitLower(value)))
+                return null;
+            return new(session.SessionToken, session.HardwareFingerprintHash);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
+            or System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>
@@ -264,6 +289,52 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
             ErrorCode: result.Succeeded ? AiProviderErrorCode.None : AiProviderErrorCode.ManagedAuthRequired,
             Message: result.Succeeded ? "Managed DeepSeek proxy session verified." : result.Summary.Reason,
             TestedAtUtc: DateTimeOffset.UtcNow.UtcDateTime.ToString("O"));
+    }
+
+    internal async Task<CloudOcrPageResult> RecognizePageAsync(
+        byte[] page, string jobId, int pageCount, int pageNumber, ManagedSessionCredential session, CancellationToken cancellationToken)
+    {
+        if (!IsConfigured || page.Length is < 24 or > 4_194_304)
+            throw new InvalidOperationException("This page cannot be sent for cloud OCR.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(195));
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.ProxyBaseUrl!.TrimEnd('/')}/v1/ai/ocr")
+        {
+            Content = JsonContent.Create(new
+            {
+                jobId,
+                attemptId = $"page-{pageNumber}",
+                pageCount,
+                cloudConsent = true,
+                pageImage = page
+            })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.SessionToken);
+        request.Headers.Add("X-Reviteer-Device-Hash", session.HardwareFingerprintHash);
+        try
+        {
+            using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var denial = response.StatusCode switch
+                {
+                    HttpStatusCode.Unauthorized => "Sign in to Reviteer before using cloud OCR.",
+                    HttpStatusCode.PaymentRequired => "The managed OCR allowance or budget has been reached.",
+                    _ => "Cloud OCR is unavailable. The local extraction is still available."
+                };
+                throw new InvalidOperationException(denial);
+            }
+
+            using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
+            var root = result.RootElement;
+            if (!root.TryGetProperty("text", out var value) || value.GetString() is not { } text)
+                throw new InvalidOperationException("Cloud OCR did not return a readable result.");
+            return new(text, ReadNullableInt(root, "remainingJobs"));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("Cloud OCR did not finish. Its page may have been charged.");
+        }
     }
 
     internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> SendBudgetAsync(

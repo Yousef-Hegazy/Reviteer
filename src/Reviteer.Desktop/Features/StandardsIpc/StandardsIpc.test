@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Reviteer.Contracts;
+using Reviteer.Desktop.Features.AiProviders;
 using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.StandardsIpc;
@@ -32,6 +33,40 @@ public sealed class StandardsIpcTests : IDisposable
         if (Directory.Exists(tempDir))
         {
             Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ManagedSessionReadsOnlyCurrentUserProtectedUnexpiredCredentials()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var token = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var provider = new DefaultManagedSessionCredentialProvider(path);
+        var hash = new string('a', 64);
+        try
+        {
+            Assert.Null(await provider.GetSessionCredentialAsync(token));
+            async Task StoreAsync(DateTimeOffset expiresAtUtc)
+            {
+                var json = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    sessionToken = "test-session",
+                    hardwareFingerprintHash = hash,
+                    expiresAtUtc
+                });
+                var bytes = Reviteer.Standards.Features.PdfImporter.OcrSessionTokenProtection.Protect(json);
+                await File.WriteAllBytesAsync(path, bytes, token);
+            }
+
+            await StoreAsync(DateTimeOffset.UtcNow.AddMinutes(-1));
+            Assert.Null(await provider.GetSessionCredentialAsync(token));
+            await StoreAsync(DateTimeOffset.UtcNow.AddMinutes(5));
+            Assert.Equal(new ManagedSessionCredential("test-session", hash), await provider.GetSessionCredentialAsync(token));
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 

@@ -80,7 +80,7 @@ export class Ledger {
     })
   }
 
-  claim(identity: Identity, jobId: string, attemptId: string, model: string, input: number, output: number) {
+  claim(identity: Identity, jobId: string, attemptId: string, model: string, input: number, output: number, ocr = false) {
     return this.locked(async (tx, now) => {
       const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
       if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
@@ -93,8 +93,9 @@ export class Ledger {
         eq(attempts.accountId, identity.accountId), eq(attempts.jobId, jobId),
       ))
       if (prior.some((attempt) => attempt.attemptId === attemptId)) throw new BudgetError('attempt_already_claimed', 409)
-      const ceiling = cost(this.rate, input, output)
+      const ceiling = cost(this.rate, input, output, ocr ? 1 : 0)
       if (prior.some((attempt) => attempt.spent === null) || job.rateVersion !== this.rate.version
+        || ocr !== (job.maxInput === 0 && job.maxOutput === 0)
         || model !== job.model || input > job.maxInput || output > job.maxOutput
         || prior.length >= job.maxAttempts || job.spent + ceiling > job.estimate) {
         throw new BudgetError('attempt_budget_exceeded', 402)

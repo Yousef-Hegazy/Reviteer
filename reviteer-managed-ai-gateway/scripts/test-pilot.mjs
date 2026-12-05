@@ -75,7 +75,21 @@ try {
   assert.equal((await request('reserve', highBudget('global-second'))).status, 200)
   const overGlobal = await request('reserve', highBudget('over-global'))
   assert.equal((await overGlobal.json()).reason, 'global_budget_exceeded')
-  console.log('Passed auth, concurrency, replay, cancellation, expiry, month reset, settlement, caps, and blocked spend.')
+  await db.query(`update managed_jobs set month = '2000-01' where "accountId" = $1`, [accountId])
+  const pageImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+h9tcAAAAASUVORK5CYII='
+  const ocr = { jobId: 'ocr-review', attemptId: 'page-1', pageCount: 2, pageImage, cloudConsent: true }
+  assert.equal((await request('ocr', { ...ocr, cloudConsent: false })).status, 400)
+  const pageOne = await request('ocr', ocr)
+  assert.equal(pageOne.status, 200, await pageOne.clone().text())
+  const firstOcr = await pageOne.json()
+  assert.equal(firstOcr.text, 'Local mock OCR result')
+  assert.equal((await request('ocr', ocr)).status, 409)
+  const pageTwo = await request('ocr', { ...ocr, attemptId: 'page-2' })
+  assert.equal(pageTwo.status, 200)
+  assert.equal((await pageTwo.json()).remainingJobs, firstOcr.remainingJobs)
+  assert.equal((await request('ocr', { ...ocr, attemptId: 'page-3' })).status, 402)
+  assert.equal((await request('close', { jobId: ocr.jobId })).status, 204)
+  console.log('Passed managed AI and OCR consent, replay, settlement, caps, and allowance checks.')
 } finally {
   await db.query('delete from managed_attempts where "accountId" = $1', [accountId])
   await db.query('delete from managed_jobs where "accountId" = $1', [accountId])

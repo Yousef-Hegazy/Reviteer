@@ -179,7 +179,7 @@ public sealed class RecheckCloudOcrHandler(
                 FileName: Path.GetFileName(validatedPath),
                 FilePath: validatedPath,
                 UsedCloudOcr: usedCloud,
-                CloudChecksRemaining: null,
+                CloudChecksRemaining: result.CloudChecksRemaining,
                 Rules: rules,
                 CloudOcrAvailable: importer.IsCloudOcrAvailable);
         }, cancellationToken).ConfigureAwait(false);

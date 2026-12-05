@@ -32,3 +32,9 @@ The ledger counts money in integer microdollars. Rates are versioned. Input and 
 ## Production configuration
 
 Apply the Drizzle and Better Auth migrations to the production PostgreSQL service before binding it through Hyperdrive. Supply the HTTPS Better Auth base URL, secret, versioned rate table, and caps. Provision account entitlements and approved device hashes server-side. Leave `MANAGED_AI_LIVE_ENABLED` unset until desktop session provisioning and the pilot are approved. The DeepSeek key belongs in a Worker secret.
+
+### Standards PDF OCR
+
+The desktop sends eligible PNGs from explicitly selected scanned pages to the existing authenticated gateway at `/v1/ai/ocr`. One review reserves one managed slot and a ceiling for its selected pages. Each page has its own attempt ID. A live rate table must budget at least 225 micro-US dollars per page for DeepSeek OCR. The upstream key stays in the gateway.
+
+For a provisioned Windows pilot account, `REVITEER_MANAGED_AI_SESSION_FILE` points to a current-user DPAPI-protected JSON blob containing `sessionToken`, `hardwareFingerprintHash`, and `expiresAtUtc`. The hash must match the account entitlement. The desktop rejects expired sessions and sends no request without a valid session and Revit readiness. Provision the blob through the approved sign-in flow.
