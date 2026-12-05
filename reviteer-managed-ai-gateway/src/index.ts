@@ -89,20 +89,23 @@ budgetApi.post('/:operation', async (c) => {
     headers: new Headers({ authorization }),
   }))
   if (!session) return c.json({ reason: 'session_required' }, 401)
-  if (operation === 'status') return c.body(null, 204)
-
-  const payload: unknown = await c.req.json().catch(() => null)
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new BudgetError('invalid_budget_request', 400)
-  }
-
-  const body = payload as Record<string, unknown>
-  const jobId = id(body.jobId)
   const identity = { accountId: session.user.id, deviceHash }
   const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000 })
   try {
     await client.connect()
     const ledger = new Ledger(client, rate, jobCap, globalCap)
+    if (operation === 'status') {
+      const statusSummary = await ledger.status(identity)
+      return c.json(statusSummary)
+    }
+
+    const payload: unknown = await c.req.json().catch(() => null)
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new BudgetError('invalid_budget_request', 400)
+    }
+
+    const body = payload as Record<string, unknown>
+    const jobId = id(body.jobId)
     if (operation === 'reserve') {
       const summary = await ledger.reserve(identity, {
         jobId,

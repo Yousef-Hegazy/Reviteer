@@ -37,6 +37,23 @@ export class Ledger {
     })
   }
 
+  status(identity: Identity) {
+    return this.locked(async (tx, now) => {
+      const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
+      if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+        return { entitled: false, remainingJobs: 0, monthlyJobs: 0 }
+      }
+
+      const month = now.toISOString().slice(0, 7)
+      const [{ used }] = await tx.select({ used: count() }).from(jobs).where(and(
+        eq(jobs.accountId, identity.accountId), eq(jobs.month, month),
+        sql`(${jobs.state} <> 'closed' or ${jobs.dispatched})`,
+      ))
+      const remainingJobs = Math.max(0, entitlement.monthlyJobs - used)
+      return { entitled: true, remainingJobs, monthlyJobs: entitlement.monthlyJobs }
+    })
+  }
+
   reserve(identity: Identity, budget: Budget) {
     return this.locked(async (tx, now) => {
       const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))

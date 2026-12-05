@@ -41,7 +41,11 @@ const completion = (jobId) => ({
 })
 try {
   await db.query('insert into managed_entitlements values ($1, $2, true, 1)', [accountId, device])
-  assert.equal((await request('status', {})).status, 204)
+  const statusResponse = await request('status', {})
+  assert.equal(statusResponse.status, 200)
+  const statusBody = await statusResponse.json()
+  assert.equal(statusBody.entitled, true)
+  assert.equal(statusBody.remainingJobs, 1)
   const contenders = ['one', 'two']
   const decisions = await Promise.all(contenders.map((jobId) => request('reserve', budget(jobId))))
   assert.deepEqual(decisions.map((response) => response.status).sort(), [200, 402])
