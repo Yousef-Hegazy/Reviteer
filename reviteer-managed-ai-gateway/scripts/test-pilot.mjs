@@ -6,27 +6,30 @@ import { createGatewayAuthClient } from '../src/auth-client.ts'
 const baseURL = process.env.BETTER_AUTH_URL ?? 'http://127.0.0.1:8787'
 const databaseURL = process.env.DATABASE_URL
 if (new URL(baseURL).hostname !== '127.0.0.1' || !databaseURL
-  || new URL(databaseURL).hostname !== '127.0.0.1') throw new Error('Use the loopback dev environment')
+  || new URL(databaseURL).hostname !== '127.0.0.1') throw new Error('Use the isolated loopback Worker and database')
+if (process.env.MANAGED_AI_LIVE_ENABLED !== '1' || !process.env.DEEPSEEK_API_KEY) {
+  throw new Error('Set live inference and the provider key in ignored .dev.vars to run the paid smoke')
+}
 
 const nonce = randomUUID()
-const device = 'a'.repeat(64)
+const device = 'd'.repeat(64)
 let token
 const auth = createGatewayAuthClient(baseURL, async (input, init) => {
   const headers = new Headers(init?.headers)
-  headers.set("Origin", baseURL)
+  headers.set('Origin', baseURL)
   const response = await fetch(input, { ...init, headers })
   token = response.headers.get('set-auth-token') ?? token
   return response
 })
 const account = await auth.signUp.email({
-  name: 'Gateway integration test', email: `${nonce}@example.com`, password: randomUUID(),
+  name: 'Local managed AI smoke', email: `${nonce}@example.com`, password: randomUUID(),
 })
 assert.ok(account.data?.user.id, JSON.stringify(account.error))
 assert.ok(token)
 const accountId = account.data.user.id
 const db = new Client({ connectionString: databaseURL })
 await db.connect()
-const request = async (route, body) => fetch(`${baseURL}/v1/ai/${route}`, {
+const request = (route, body) => fetch(`${baseURL}/v1/ai/${route}`, {
   method: 'POST',
   headers: {
     Authorization: `Bearer ${token}`,
@@ -35,65 +38,115 @@ const request = async (route, body) => fetch(`${baseURL}/v1/ai/${route}`, {
   },
   body: JSON.stringify(body),
 })
-const budget = (jobId) => ({ jobId, maxInputTokens: 256, maxOutputTokens: 10, maxAttempts: 2 })
-const completion = (jobId) => ({
-  jobId, attemptId: '1', model: 'deepseek-chat', maxOutputTokens: 10, messages: [{ role: 'user', content: 'ping' }],
-})
+
 try {
   await db.query('insert into managed_entitlements values ($1, $2, true, 1)', [accountId, device])
   const statusResponse = await request('status', {})
   assert.equal(statusResponse.status, 200)
-  const statusBody = await statusResponse.json()
-  assert.equal(statusBody.entitled, true)
-  assert.equal(statusBody.remainingJobs, 1)
-  const contenders = ['one', 'two']
-  const decisions = await Promise.all(contenders.map((jobId) => request('reserve', budget(jobId))))
-  assert.deepEqual(decisions.map((response) => response.status).sort(), [200, 402])
-  const winner = contenders[decisions.findIndex((response) => response.ok)]
-  const denied = contenders.find((jobId) => jobId !== winner)
-  assert.equal((await request('chat', completion(denied))).status, 409)
-  assert.equal((await request('reserve', budget(winner))).status, 200)
-  assert.equal((await request('close', { jobId: winner })).status, 204)
+  const status = await statusResponse.json()
+  assert.equal(status.entitled, true)
+  assert.equal(status.remainingJobs, 1)
 
-  assert.equal((await request('reserve', budget('expired'))).status, 200)
-  await db.query(`update managed_jobs set "expiresAt" = now() - interval '1 second' where "accountId" = $1 and "jobId" = 'expired'`, [accountId])
-  assert.equal((await request('chat', completion('expired'))).status, 409)
-  assert.equal((await request('reserve', budget('dispatch'))).status, 200)
-  const result = await request('chat', completion('dispatch'))
-  assert.equal(result.status, 200, await result.clone().text())
-  assert.equal((await result.json()).usage.completionTokens, 1)
-  assert.equal((await request('chat', completion('dispatch'))).status, 409)
-  assert.equal((await request('close', { jobId: 'dispatch' })).status, 204)
-  assert.equal((await request('reserve', budget('same-month'))).status, 402)
-  const attempts = await db.query('select "jobId", ceiling, spent from managed_attempts where "accountId" = $1', [accountId])
-  assert.equal(attempts.rowCount, 1)
-  assert.equal(attempts.rows[0].jobId, 'dispatch')
-  assert.ok(attempts.rows[0].spent < attempts.rows[0].ceiling)
-  await db.query(`update managed_jobs set month = '2000-01' where "accountId" = $1`, [accountId])
-  assert.equal((await request('reserve', budget('new-month'))).status, 200)
-  await db.query('update managed_entitlements set "monthlyJobs" = 10 where "accountId" = $1', [accountId])
-  const overJob = await request('reserve', { ...budget('over-job'), maxInputTokens: 128_000 })
-  assert.equal((await overJob.json()).reason, 'job_budget_exceeded')
-  const highBudget = (jobId) => ({ ...budget(jobId), maxInputTokens: 24_000 })
-  assert.equal((await request('reserve', highBudget('global-first'))).status, 200)
-  assert.equal((await request('reserve', highBudget('global-second'))).status, 200)
-  const overGlobal = await request('reserve', highBudget('over-global'))
-  assert.equal((await overGlobal.json()).reason, 'global_budget_exceeded')
-  await db.query(`update managed_jobs set month = '2000-01' where "accountId" = $1`, [accountId])
-  const pageImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+h9tcAAAAASUVORK5CYII='
-  const ocr = { jobId: 'ocr-review', attemptId: 'page-1', pageCount: 2, pageImage, cloudConsent: true }
-  assert.equal((await request('ocr', { ...ocr, cloudConsent: false })).status, 400)
-  const pageOne = await request('ocr', ocr)
-  assert.equal(pageOne.status, 200, await pageOne.clone().text())
-  const firstOcr = await pageOne.json()
-  assert.equal(firstOcr.text, 'Local mock OCR result')
-  assert.equal((await request('ocr', ocr)).status, 409)
-  const pageTwo = await request('ocr', { ...ocr, attemptId: 'page-2' })
-  assert.equal(pageTwo.status, 200)
-  assert.equal((await pageTwo.json()).remainingJobs, firstOcr.remainingJobs)
-  assert.equal((await request('ocr', { ...ocr, attemptId: 'page-3' })).status, 402)
-  assert.equal((await request('close', { jobId: ocr.jobId })).status, 204)
-  console.log('Passed managed AI and OCR consent, replay, settlement, caps, and allowance checks.')
+  const jobId = `live-${nonce}`
+  const job = {
+    jobId, policy: 'managed-job-v1', maxInputTokens: 128_000,
+    maxOutputTokens: 1_024, maxAttempts: 2,
+  }
+  const jobQuoteResponse = await request('quote', job)
+  assert.equal(jobQuoteResponse.status, 200, await jobQuoteResponse.clone().text())
+  const jobQuote = await jobQuoteResponse.json()
+  assert.equal(jobQuote.estimatedMicroUsd, 50_000)
+  assert.ok(jobQuote.rateVersion)
+  assert.ok(jobQuote.estimatedMicroUsd <= 50_000)
+
+  const reserveResponse = await request('reserve', { ...job, rateVersion: jobQuote.rateVersion })
+  assert.equal(reserveResponse.status, 200, await reserveResponse.clone().text())
+  const reservation = await reserveResponse.json()
+  assert.equal(reservation.estimatedMicroUsd, jobQuote.estimatedMicroUsd)
+  assert.equal(reservation.rateVersion, jobQuote.rateVersion)
+
+  const oversized = await request('quote', {
+    jobId, attemptId: 'free-over-cap-check', rateVersion: jobQuote.rateVersion,
+    model: jobQuote.model, maxOutputTokens: 16_384,
+    messages: [{ role: 'user', content: 'x'.repeat(100_000) }],
+  })
+  assert.equal(oversized.status, 402)
+  assert.equal((await oversized.json()).reason, 'attempt_budget_exceeded')
+
+  const tool = {
+    type: 'function',
+    function: {
+      name: 'read_only_probe', description: 'Return the synthetic read-only test result.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  }
+  const firstDispatch = {
+    jobId, attemptId: 'live-attempt-1', rateVersion: jobQuote.rateVersion,
+    model: jobQuote.model, maxOutputTokens: 64, toolChoice: 'required',
+    messages: [{ role: 'user', content: 'Call the read_only_probe tool once, then wait for its result.' }],
+    tools: [tool],
+  }
+  const firstQuoteResponse = await request('quote', firstDispatch)
+  assert.equal(firstQuoteResponse.status, 200, await firstQuoteResponse.clone().text())
+  const firstQuote = await firstQuoteResponse.json()
+  assert.ok(firstQuote.estimatedMicroUsd > 0 && firstQuote.estimatedMicroUsd <= 50_000)
+
+  const firstResponse = await request('chat', firstDispatch)
+  assert.equal(firstResponse.status, 200, await firstResponse.clone().text())
+  const first = await firstResponse.json()
+  assert.ok(first.model)
+  assert.equal(first.configuredModel, jobQuote.model)
+  assert.equal(first.rateVersion, jobQuote.rateVersion)
+  assert.equal(first.settlement.status, 'settled')
+  assert.ok(first.toolCalls?.length === 1)
+  assert.ok(first.settlement.microUsd <= firstQuote.estimatedMicroUsd)
+
+  const call = first.toolCalls[0]
+  const secondDispatch = {
+    jobId, attemptId: 'live-attempt-2', rateVersion: jobQuote.rateVersion,
+    model: jobQuote.model, maxOutputTokens: 64, tools: [tool],
+    messages: [
+      firstDispatch.messages[0],
+      { role: 'assistant', content: null, tool_calls: [call] },
+      { role: 'tool', tool_call_id: call.id, content: 'Synthetic result: managed policy checks passed.' },
+    ],
+  }
+  const secondQuoteResponse = await request('quote', secondDispatch)
+  assert.equal(secondQuoteResponse.status, 200, await secondQuoteResponse.clone().text())
+  const secondQuote = await secondQuoteResponse.json()
+  assert.ok(secondQuote.estimatedMicroUsd > 0 && secondQuote.estimatedMicroUsd <= 50_000)
+
+  const secondResponse = await request('chat', secondDispatch)
+  assert.equal(secondResponse.status, 200, await secondResponse.clone().text())
+  const second = await secondResponse.json()
+  assert.ok(second.model)
+  assert.equal(second.configuredModel, jobQuote.model)
+  assert.equal(second.rateVersion, jobQuote.rateVersion)
+  assert.equal(second.settlement.status, 'settled')
+  assert.ok(second.settlement.microUsd <= secondQuote.estimatedMicroUsd)
+  assert.ok(Number.isSafeInteger(first.usage.promptTokens) && first.usage.promptTokens > 0)
+  assert.ok(Number.isSafeInteger(second.usage.promptTokens) && second.usage.promptTokens > 0)
+
+  const duplicate = await request('chat', firstDispatch)
+  assert.equal(duplicate.status, 409)
+  assert.equal((await duplicate.json()).reason, 'attempt_already_claimed')
+  assert.equal((await request('close', { jobId })).status, 204)
+
+  const ledger = await db.query(
+    'select ceiling, spent from managed_attempts where "accountId" = $1 and "jobId" = $2 order by "attemptId"',
+    [accountId, jobId],
+  )
+  assert.equal(ledger.rowCount, 2)
+  assert.equal(ledger.rows[0].spent, first.settlement.microUsd)
+  assert.equal(ledger.rows[1].spent, second.settlement.microUsd)
+  assert.ok(ledger.rows.every((attempt) => attempt.spent <= attempt.ceiling && attempt.ceiling <= 50_000))
+
+  console.log(JSON.stringify({
+    result: 'PASS', check: 'local-live-managed-ai', models: [first.model, second.model],
+    promptTokens: first.usage.promptTokens + second.usage.promptTokens,
+    completionTokens: first.usage.completionTokens + second.usage.completionTokens,
+    settlementMicroUsd: first.settlement.microUsd + second.settlement.microUsd,
+  }))
 } finally {
   await db.query('delete from managed_attempts where "accountId" = $1', [accountId])
   await db.query('delete from managed_jobs where "accountId" = $1', [accountId])

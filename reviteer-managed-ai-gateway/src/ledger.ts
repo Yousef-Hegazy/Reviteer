@@ -1,18 +1,31 @@
-import { and, count, eq, sql } from 'drizzle-orm'
+import { and, count, eq, not, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Client } from 'pg'
 import { attempts, entitlements, jobs } from './schema'
-import { cost, type Rate } from './pricing'
+import { attemptCeiling, cost, MAX_GLOBAL_MICRO_USD, MAX_JOB_MICRO_USD, MANAGED_JOB_POLICY, type Rate } from './pricing'
 
 type Identity = { accountId: string; deviceHash: string }
-export type Budget = { jobId: string; maxInput: number; maxOutput: number; maxAttempts: number; ocrPages: number }
+export type Budget = {
+  jobId: string
+  maxInput: number
+  maxOutput: number
+  maxAttempts: number
+  ocrPages: number
+  policy?: string
+  rateVersion?: string
+}
 type Job = typeof jobs.$inferSelect
+type BudgetInfo = { month: string; estimate: number; remainingJobs: number; previous?: Job }
+type BudgetDetails = {
+  estimatedMicroUsd?: number
+  remainingJobs?: number
+  remainingMicroUsd?: number
+  rateVersion?: string
+  model?: string
+}
 
 export class BudgetError extends Error {
-  constructor(readonly reason: string, readonly status: 400 | 403 | 404 | 409 | 402, readonly details?: {
-    estimatedMicroUsd: number
-    remainingJobs: number
-  }) {
+  constructor(readonly reason: string, readonly status: 400 | 403 | 404 | 409 | 402, readonly details?: BudgetDetails) {
     super(reason)
   }
 }
@@ -27,11 +40,10 @@ export class Ledger {
 
   private locked<T>(action: (tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], now: Date) => Promise<T>) {
     return this.db.transaction(async (tx) => {
-      // All budget mutations use the same transaction-scoped lock, including across Worker instances.
       await tx.execute(sql`select pg_advisory_xact_lock(1447310593)`)
       const now = this.now()
-      await tx.update(jobs).set({ state: 'closed' }).where(
-        sql`${jobs.state} <> 'closed' and ${jobs.expiresAt} <= ${now.toISOString()}::timestamptz`,
+      await tx.update(jobs).set({ state: 'expired' }).where(
+        sql`${jobs.state} = 'reserved' and ${jobs.expiresAt} <= ${now.toISOString()}::timestamptz`,
       )
       return action(tx, now)
     })
@@ -47,91 +59,90 @@ export class Ledger {
       const month = now.toISOString().slice(0, 7)
       const [{ used }] = await tx.select({ used: count() }).from(jobs).where(and(
         eq(jobs.accountId, identity.accountId), eq(jobs.month, month),
-        sql`(${jobs.state} <> 'closed' or ${jobs.dispatched})`,
+        sql`(${jobs.state} = 'reserved' or ${jobs.dispatched})`,
       ))
       const remainingJobs = Math.max(0, entitlement.monthlyJobs - used)
       return { entitled: true, remainingJobs, monthlyJobs: entitlement.monthlyJobs }
     })
   }
 
+  quote(identity: Identity, budget: Budget) {
+    return this.locked(async (tx, now) => {
+      const info = await this.budgetInfo(tx, now, identity, budget)
+      const spent = info.previous?.spent ?? 0
+      return {
+        estimatedMicroUsd: info.estimate,
+        remainingJobs: info.remainingJobs,
+        remainingMicroUsd: Math.max(0, info.estimate - spent),
+        rateVersion: this.rate.version,
+        model: this.rate.model,
+      }
+    })
+  }
+
   reserve(identity: Identity, budget: Budget) {
     return this.locked(async (tx, now) => {
-      const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
-      if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
-        throw new BudgetError('entitlement_required', 403)
+      const info = await this.budgetInfo(tx, now, identity, budget)
+      if (info.previous?.state === 'reserved') {
+        return this.reservationSummary(info, info.remainingJobs)
+      }
+      if (info.previous?.state === 'expired') {
+        await tx.update(jobs).set({ state: 'reserved', expiresAt: new Date(now.getTime() + 30 * 60_000) })
+          .where(this.jobFilter(identity, budget.jobId))
+        const remainingJobs = info.previous.dispatched ? info.remainingJobs : Math.max(0, info.remainingJobs - 1)
+        return this.reservationSummary(info, remainingJobs)
       }
 
-      const month = now.toISOString().slice(0, 7)
-      const [{ used }] = await tx.select({ used: count() }).from(jobs).where(and(
-        eq(jobs.accountId, identity.accountId), eq(jobs.month, month),
-        sql`(${jobs.state} <> 'closed' or ${jobs.dispatched})`,
-      ))
-      const remainingJobs = Math.max(0, entitlement.monthlyJobs - used)
-      const estimate = cost(this.rate, budget.maxInput, budget.maxOutput) * budget.maxAttempts
-        + cost(this.rate, 0, 0, budget.ocrPages)
-      const details = { estimatedMicroUsd: estimate, remainingJobs }
-      const [previous] = await tx.select().from(jobs).where(this.jobFilter(identity, budget.jobId))
-      if (previous) {
-        if (previous.state === 'closed' || previous.estimate !== estimate || previous.rateVersion !== this.rate.version
-          || previous.maxInput !== budget.maxInput || previous.maxOutput !== budget.maxOutput
-          || previous.maxAttempts !== budget.maxAttempts) throw new BudgetError('job_conflict', 409, details)
-        return details
-      }
-      if (!remainingJobs) throw new BudgetError('monthly_allowance_exhausted', 402, details)
-      if (estimate > this.jobCap) throw new BudgetError('job_budget_exceeded', 402, details)
-
-      const [global] = await tx.select({
-        committed: sql<string>`coalesce(sum(case when ${jobs.state} = 'closed' then ${jobs.spent}
-          else greatest(${jobs.estimate}, ${jobs.spent}) end), 0)`,
-      }).from(jobs).where(eq(jobs.month, month))
-      if (Number(global.committed) + estimate > this.globalCap) {
-        throw new BudgetError('global_budget_exceeded', 402, details)
-      }
       await tx.insert(jobs).values({
-        accountId: identity.accountId, jobId: budget.jobId, month, estimate,
+        accountId: identity.accountId, jobId: budget.jobId, month: info.month, estimate: info.estimate,
         state: 'reserved', rateVersion: this.rate.version, model: this.rate.model,
         maxAttempts: budget.maxAttempts, maxInput: budget.maxInput, maxOutput: budget.maxOutput,
         expiresAt: new Date(now.getTime() + 30 * 60_000),
       })
-      return { ...details, remainingJobs: remainingJobs - 1 }
+      return this.reservationSummary(info, Math.max(0, info.remainingJobs - 1))
     })
   }
 
-  claim(identity: Identity, jobId: string, attemptId: string, model: string, input: number, output: number, ocr = false) {
+  quoteDispatch(identity: Identity, jobId: string, attemptId: string, rateVersion: string,
+    model: string, input: number, output: number) {
     return this.locked(async (tx, now) => {
-      const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
-      if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
-        throw new BudgetError('entitlement_required', 403)
+      const dispatch = await this.dispatchInfo(tx, now, identity, jobId, attemptId, rateVersion, model, input, output)
+      return {
+        estimatedMicroUsd: dispatch.ceiling,
+        remainingMicroUsd: Math.max(0, dispatch.job.estimate - dispatch.job.spent),
+        remainingJobs: undefined,
+        rateVersion: this.rate.version,
+        model: this.rate.model,
       }
-      const filter = this.jobFilter(identity, jobId)
-      const [job] = await tx.select().from(jobs).where(filter)
-      if (!job || job.state === 'closed' || job.expiresAt <= now) throw new BudgetError('reservation_required', 409)
-      const prior = await tx.select().from(attempts).where(and(
-        eq(attempts.accountId, identity.accountId), eq(attempts.jobId, jobId),
-      ))
-      if (prior.some((attempt) => attempt.attemptId === attemptId)) throw new BudgetError('attempt_already_claimed', 409)
-      const ceiling = cost(this.rate, input, output, ocr ? 1 : 0)
-      if (prior.some((attempt) => attempt.spent === null) || job.rateVersion !== this.rate.version
-        || ocr !== (job.maxInput === 0 && job.maxOutput === 0)
-        || model !== job.model || input > job.maxInput || output > job.maxOutput
-        || prior.length >= job.maxAttempts || job.spent + ceiling > job.estimate) {
-        throw new BudgetError('attempt_budget_exceeded', 402)
-      }
-      await tx.insert(attempts).values({ accountId: identity.accountId, jobId, attemptId, ceiling })
-      await tx.update(jobs).set({ dispatched: true, spent: job.spent + ceiling }).where(filter)
-      return ceiling
+    })
+  }
+
+  claim(identity: Identity, jobId: string, attemptId: string, rateVersion: string,
+    model: string, input: number, output: number, ocr = false) {
+    return this.locked(async (tx, now) => {
+      const dispatch = await this.dispatchInfo(tx, now, identity, jobId, attemptId, rateVersion, model, input, output, ocr)
+      await tx.insert(attempts).values({ accountId: identity.accountId, jobId, attemptId, ceiling: dispatch.ceiling })
+      await tx.update(jobs).set({ dispatched: true, spent: dispatch.job.spent + dispatch.ceiling })
+        .where(this.jobFilter(identity, jobId))
+      return dispatch.ceiling
     })
   }
 
   settle(identity: Identity, jobId: string, attemptId: string, actual: number) {
     return this.locked(async (tx) => {
+      if (!Number.isSafeInteger(actual) || actual < 0) throw new BudgetError('invalid_settlement', 400)
       const filter = and(eq(attempts.accountId, identity.accountId), eq(attempts.jobId, jobId),
         eq(attempts.attemptId, attemptId))
       const [attempt] = await tx.select().from(attempts).where(filter)
-      if (!attempt || attempt.spent !== null) return
+      if (!attempt) return { status: 'missing', microUsd: 0, replayed: false }
+      if (attempt.spent !== null) return { status: 'settled', microUsd: attempt.spent, replayed: true }
+      if (actual > attempt.ceiling) {
+        return { status: 'unconfirmed', microUsd: attempt.ceiling, replayed: false }
+      }
       await tx.update(attempts).set({ spent: actual }).where(filter)
       await tx.update(jobs).set({ spent: sql`${jobs.spent} - ${attempt.ceiling} + ${actual}` })
         .where(this.jobFilter(identity, jobId))
+      return { status: 'settled', microUsd: actual, replayed: false }
     })
   }
 
@@ -143,6 +154,147 @@ export class Ledger {
       }
       await tx.update(jobs).set({ state: 'closed' }).where(this.jobFilter(identity, jobId))
     })
+  }
+
+  private async budgetInfo(
+    tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], now: Date, identity: Identity, budget: Budget,
+  ): Promise<BudgetInfo> {
+    const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
+    if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+      throw new BudgetError('entitlement_required', 403)
+    }
+
+    const month = now.toISOString().slice(0, 7)
+    const [{ used }] = await tx.select({ used: count() }).from(jobs).where(and(
+      eq(jobs.accountId, identity.accountId), eq(jobs.month, month),
+      sql`(${jobs.state} = 'reserved' or ${jobs.dispatched})`,
+    ))
+    const remainingJobs = Math.max(0, entitlement.monthlyJobs - used)
+    const estimate = budget.policy === MANAGED_JOB_POLICY
+      ? this.jobCap
+      : cost(this.rate, budget.maxInput, budget.maxOutput) * budget.maxAttempts
+        + cost(this.rate, 0, 0, budget.ocrPages)
+    const details = { estimatedMicroUsd: estimate, remainingJobs, remainingMicroUsd: estimate,
+      rateVersion: this.rate.version, model: this.rate.model }
+    if (budget.rateVersion !== undefined && budget.rateVersion !== this.rate.version) {
+      throw new BudgetError('rate_revision_changed', 409, details)
+    }
+    const [previous] = await tx.select().from(jobs).where(this.jobFilter(identity, budget.jobId))
+
+    if (estimate > this.jobCap || estimate > MAX_JOB_MICRO_USD) {
+      throw new BudgetError('job_budget_exceeded', 402, details)
+    }
+    if (previous) {
+      if (previous.state === 'closed') throw new BudgetError('job_conflict', 409, details)
+      if (previous.rateVersion !== this.rate.version) throw new BudgetError('rate_revision_changed', 409, details)
+      if (previous.estimate !== estimate || previous.maxInput !== budget.maxInput
+        || previous.maxOutput !== budget.maxOutput || previous.maxAttempts !== budget.maxAttempts) {
+        throw new BudgetError('job_conflict', 409, details)
+      }
+      if (previous.state === 'expired') {
+        if (!previous.dispatched && !remainingJobs) {
+          throw new BudgetError('monthly_allowance_exhausted', 402, details)
+        }
+        const committed = await this.globalCommitted(tx, month, identity, budget.jobId)
+        if (committed + estimate > this.globalCap || committed + estimate > MAX_GLOBAL_MICRO_USD) {
+          throw new BudgetError('global_budget_exceeded', 402, details)
+        }
+      } else {
+        const committed = await this.globalCommitted(tx, month)
+        if (committed > this.globalCap || committed > MAX_GLOBAL_MICRO_USD) {
+          throw new BudgetError('global_budget_exceeded', 402, details)
+        }
+      }
+      return { month, estimate, remainingJobs, previous }
+    }
+
+    if (!remainingJobs) throw new BudgetError('monthly_allowance_exhausted', 402, details)
+    const committed = await this.globalCommitted(tx, month)
+    if (committed + estimate > this.globalCap || committed + estimate > MAX_GLOBAL_MICRO_USD) {
+      throw new BudgetError('global_budget_exceeded', 402, details)
+    }
+    return { month, estimate, remainingJobs }
+  }
+
+  private async dispatchInfo(
+    tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], now: Date,
+    identity: Identity, jobId: string, attemptId: string, rateVersion: string, model: string,
+    input: number, output: number, ocr = false,
+  ) {
+    const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
+    if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+      throw new BudgetError('entitlement_required', 403)
+    }
+    if (rateVersion !== this.rate.version) throw new BudgetError('rate_revision_changed', 409)
+
+    const filter = this.jobFilter(identity, jobId)
+    const [job] = await tx.select().from(jobs).where(filter)
+    if (!job || job.state !== 'reserved' || job.expiresAt <= now) {
+      throw new BudgetError('reservation_required', 409)
+    }
+    const details = {
+      estimatedMicroUsd: job.estimate,
+      remainingJobs: undefined,
+      remainingMicroUsd: Math.max(0, job.estimate - job.spent),
+      rateVersion: this.rate.version,
+      model: this.rate.model,
+    }
+    if (job.rateVersion !== rateVersion) throw new BudgetError('rate_revision_changed', 409, details)
+    if (job.estimate > this.jobCap || job.estimate > MAX_JOB_MICRO_USD) {
+      throw new BudgetError('job_budget_exceeded', 402, details)
+    }
+    if (model !== job.model || input < 0 || output < 0 || input > job.maxInput || output > job.maxOutput
+      || ocr !== (job.maxInput === 0 && job.maxOutput === 0)) {
+      throw new BudgetError('attempt_budget_exceeded', 402, details)
+    }
+
+    const prior = await tx.select().from(attempts).where(and(
+      eq(attempts.accountId, identity.accountId), eq(attempts.jobId, jobId),
+    ))
+    if (prior.some((attempt) => attempt.attemptId === attemptId)) {
+      throw new BudgetError('attempt_already_claimed', 409, details)
+    }
+    if (prior.some((attempt) => attempt.spent === null)) {
+      throw new BudgetError('provider_usage_unconfirmed', 409, details)
+    }
+
+    const ceiling = ocr ? cost(this.rate, 0, 0, 1) : attemptCeiling(this.rate, input, output)
+    if (prior.length >= job.maxAttempts || job.spent + ceiling > job.estimate
+      || job.spent + ceiling > this.jobCap) {
+      throw new BudgetError('attempt_budget_exceeded', 402, { ...details, estimatedMicroUsd: ceiling })
+    }
+    const committed = await this.globalCommitted(tx, job.month)
+    if (committed > this.globalCap || committed > MAX_GLOBAL_MICRO_USD) {
+      throw new BudgetError('global_budget_exceeded', 402, { ...details, estimatedMicroUsd: ceiling })
+    }
+    return { job, ceiling }
+  }
+
+  private async globalCommitted(
+    tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], month: string,
+    excludeIdentity?: Identity, excludeJobId?: string,
+  ) {
+    const monthFilter = eq(jobs.month, month)
+    const filter = excludeIdentity && excludeJobId
+      ? and(monthFilter, not(sql`${jobs.accountId} = ${excludeIdentity.accountId} and ${jobs.jobId} = ${excludeJobId}`))
+      : monthFilter
+    const [global] = await tx.select({
+      committed: sql<string>`coalesce(sum(case
+        when ${jobs.state} in ('closed', 'expired') then case when ${jobs.dispatched} then ${jobs.spent} else 0 end
+        else greatest(${jobs.estimate}, ${jobs.spent}) end), 0)`,
+    }).from(jobs).where(filter)
+    return Number(global.committed)
+  }
+
+  private reservationSummary(info: BudgetInfo, remainingJobs: number) {
+    const spent = info.previous?.spent ?? 0
+    return {
+      estimatedMicroUsd: info.estimate,
+      remainingJobs,
+      remainingMicroUsd: Math.max(0, info.estimate - spent),
+      rateVersion: this.rate.version,
+      model: this.rate.model,
+    }
   }
 
   private jobFilter(identity: Identity, jobId: Job['jobId']) {

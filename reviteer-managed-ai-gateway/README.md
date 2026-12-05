@@ -2,15 +2,16 @@
 
 Hono Worker for authenticated budget admission and managed inference. Drizzle runs the same PostgreSQL ledger in Docker development and against a PostgreSQL-compatible production service.
 
-## Local mock
+## Isolated local Worker
 
 1. Run `npm ci` and `docker compose up --wait`.
-2. Copy `.dev.vars.example` to `.dev.vars`. Set `BETTER_AUTH_SECRET` to a random value of at least 32 characters.
+2. Copy `.dev.vars.example` to the ignored `.dev.vars`. Set `BETTER_AUTH_SECRET` to a random value of at least 32 characters.
 3. Run `npm run db:migrate:local` and `npm run auth:migrate:local`.
-4. Start the gateway with `npm run dev -- --ip 127.0.0.1`.
-5. Run `npm run test:pilot` in a second terminal to exercise Better Auth sign-up, budget requests, and mock inference against the local database.
+4. Start the Worker on loopback with `npm run dev -- --local --ip 127.0.0.1 --port 8787`.
+5. Run `npm run test:policy` to exercise quotes, admission, rate-revision checks, production bypass denial, settlement, and replay protection against local PostgreSQL.
+6. For an explicitly authorized live-provider smoke, set `MANAGED_AI_LIVE_ENABLED=1` and `DEEPSEEK_API_KEY` only in ignored `.dev.vars`, then run `npm run test:pilot` against the same loopback Worker and isolated database.
 
-The test creates an isolated account and grants that account one monthly job. The mock is available only with loopback auth and database URLs and without Hyperdrive. Local PostgreSQL listens on port 55481. Stop it with `docker compose stop`.
+The live smoke creates a throwaway local account with one job, performs a free over-budget quote check, dispatches two bounded provider requests as one read-only tool turn, confirms both measured settlements, verifies a duplicate attempt is rejected, and deletes its database rows. It prints only the actual provider models and aggregate token/cost values. Never commit `.dev.vars`, auth tokens, account data, or provider credentials. Local PostgreSQL listens on port 55481. Stop it with `docker compose stop`.
 
 ## Local Neon database
 
@@ -23,11 +24,14 @@ Authenticated requests carry a Better Auth bearer session and the enrolled devic
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /v1/ai/status` | Verify the session without provider cost. |
-| `POST /v1/ai/reserve` | Reserve the job using its input, output, attempt and optional OCR bounds. Return `estimatedMicroUsd` and `remainingJobs`. |
-| `POST /v1/ai/chat` | Claim a unique attempt, enforce bounds, and settle provider usage. |
+| `POST /v1/ai/quote` | Quote the job allowance or an exact chat payload. A dispatch quote includes its stable `attemptId` and the admitted `rateVersion`. |
+| `POST /v1/ai/reserve` | Reserve the job using its quoted rate revision and limits. Return `estimatedMicroUsd`, `remainingJobs`, model and rate revision. |
+| `POST /v1/ai/chat` | Revalidate the same per-dispatch quote, claim the unique attempt, enforce ceilings before provider dispatch, and settle measured usage. |
 | `POST /v1/ai/close` | Release unused reservation. A job that already dispatched retains its monthly slot. |
 
-The ledger counts money in integer microdollars. Rates are versioned. Input and output rates are expressed in microdollars per million tokens, OCR in microdollars per page. OCR counts toward the estimate. This gateway currently dispatches chat only. Unknown provider usage retains the full attempt ceiling. A repeated attempt ID does not dispatch again.
+The ledger counts money in integer microdollars. A managed job reserves at most `$0.05`, and all active reservations and unsettled dispatch ceilings share a `$0.10` global ceiling. Input and output rates are expressed in microdollars per million tokens, OCR in microdollars per page. OCR counts toward the estimate. The managed desktop quotes the same provider payload immediately before every chat dispatch; rate changes between quote and admission or quote and dispatch fail closed. An attempt that estimates above the job allowance is rejected before the paid provider request. Unknown provider usage retains its full attempt ceiling. Actual provider model, token usage, and settlement are returned. A repeated attempt ID does not dispatch again.
+
+Ledger bypass can only be enabled for an explicitly marked development Worker with loopback auth and a separate development flag. Production always uses the entitlement ledger, including for configured super-admin accounts.
 
 ## Production configuration
 

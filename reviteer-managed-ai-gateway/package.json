@@ -12,6 +12,7 @@
     "auth:migrate": "node scripts/migrate-auth.mjs",
     "db:migrate:local": "node --env-file=.dev.vars ./node_modules/drizzle-kit/bin.cjs migrate",
     "auth:migrate:local": "node --env-file=.dev.vars scripts/migrate-auth.mjs",
+    "test:policy": "node --loader @esbuild-kit/esm-loader --env-file=.dev.vars --test scripts/gateway-policy.test.mjs scripts/super-admin.test.mjs",
     "test:pilot": "node --env-file=.dev.vars scripts/test-pilot.mjs"
   },
   "dependencies": {

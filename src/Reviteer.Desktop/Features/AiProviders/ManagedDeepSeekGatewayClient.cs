@@ -11,111 +11,15 @@ using Reviteer.Standards.Features.PdfImporter;
 
 namespace Reviteer.Desktop.Features.AiProviders;
 
-public sealed record ManagedAiGatewayOptions(
-    string? ProxyBaseUrl = null,
-    bool ManagedInferenceEnabled = false);
-
-public sealed record ManagedBudgetSummary(int? EstimatedMicroUsd, int? RemainingJobs, string? Reason);
-
-public sealed record ManagedSessionCredential(
-    string SessionToken,
-    string HardwareFingerprintHash,
-    string? Email = null,
-    string? DisplayName = null);
-
-public interface IManagedSessionCredentialProvider
-{
-    Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken);
-}
-
-/// <summary>Reads and persists a pilot session provisioned by Reviteer auth, encrypted to the current Windows user.</summary>
-public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath = null) : IManagedSessionCredentialProvider
-{
-    private sealed record StoredSession(
-        string SessionToken,
-        string HardwareFingerprintHash,
-        DateTimeOffset ExpiresAtUtc,
-        string? Email = null,
-        string? DisplayName = null);
-    private static readonly JsonSerializerOptions SessionJson = new(JsonSerializerDefaults.Web);
-
-    public string ResolveSessionPath()
-    {
-        if (!string.IsNullOrWhiteSpace(sessionPath))
-            return sessionPath;
-        var envPath = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_SESSION_FILE");
-        if (!string.IsNullOrWhiteSpace(envPath))
-            return envPath;
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Reviteer",
-            "managed-session.bin");
-    }
-
-    public async Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken)
-    {
-        var path = ResolveSessionPath();
-        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
-            return null;
-        try
-        {
-            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, true);
-            if (stream.Length is <= 0 or > 16384) return null;
-            var bytes = new byte[stream.Length];
-            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-            var session = JsonSerializer.Deserialize<StoredSession>(OcrSessionTokenProtection.Unprotect(bytes), SessionJson);
-            if (session is null || session.ExpiresAtUtc <= DateTimeOffset.UtcNow ||
-                string.IsNullOrWhiteSpace(session.SessionToken) || session.SessionToken.Any(char.IsWhiteSpace) ||
-                session.HardwareFingerprintHash is not { Length: 64 } ||
-                session.HardwareFingerprintHash.Any(value => !char.IsAsciiHexDigitLower(value)))
-                return null;
-            return new(session.SessionToken, session.HardwareFingerprintHash, session.Email, session.DisplayName);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
-            or System.Security.Cryptography.CryptographicException)
-        {
-            return null;
-        }
-    }
-
-    public async Task SaveSessionAsync(
-        string sessionToken,
-        string hardwareFingerprintHash,
-        DateTimeOffset expiresAtUtc,
-        CancellationToken cancellationToken,
-        string? email = null,
-        string? displayName = null)
-    {
-        if (!OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException("DPAPI session storage requires Windows.");
-
-        var path = ResolveSessionPath();
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrWhiteSpace(directory))
-            Directory.CreateDirectory(directory);
-
-        var payload = JsonSerializer.Serialize(
-            new StoredSession(sessionToken, hardwareFingerprintHash, expiresAtUtc, email, displayName),
-            SessionJson);
-        var protectedBytes = OcrSessionTokenProtection.Protect(payload);
-        await File.WriteAllBytesAsync(path, protectedBytes, cancellationToken).ConfigureAwait(false);
-    }
-
-    public void ClearSession()
-    {
-        var path = ResolveSessionPath();
-        if (File.Exists(path))
-            File.Delete(path);
-    }
-}
-
 /// <summary>
 /// Server-custody gateway client for Managed DeepSeek inference.
 /// Authenticates strictly via short-lived session token + salted hardware fingerprint hash (SEC-01)
 /// against the Reviteer HTTPS proxy—never stores or accepts a raw DeepSeek key on the workstation.
 /// </summary>
-public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposable
+public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposable
 {
+    public const int MaximumManagedOutputTokens = 1_024;
+
     private readonly ManagedAiGatewayOptions options;
     private readonly HttpClient httpClient;
     private readonly bool ownsHttpClient;
@@ -208,6 +112,18 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
                 "Managed AI requires an active signed-in session.");
         }
 
+        if (string.IsNullOrWhiteSpace(request.AttemptId))
+        {
+            return Fail(AiProviderErrorCode.ValidationError,
+                "Managed AI requires a stable dispatch attempt identifier.");
+        }
+
+        if (!rateVersions.TryGetValue(request.JobId, out var rateVersion))
+        {
+            return Fail(AiProviderErrorCode.ValidationError,
+                "Reserve this managed job before dispatching an AI request.");
+        }
+
         var stopwatch = Stopwatch.StartNew();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(requestTimeout);
@@ -217,17 +133,34 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
         {
             ["jobId"] = request.JobId,
             ["model"] = request.ModelId,
-            ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, 16_384),
+            ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, MaximumManagedOutputTokens),
             ["responseFormat"] = request.ResponseFormat == AiResponseFormatKind.JsonObject ? "json_object" : "text"
         };
 
         var chat = JsonNode.Parse(OpenAiChatProtocolCodec.BuildChatRequestJson(request))!;
         payload["messages"] = chat["messages"]?.DeepClone();
         if (chat["tools"] is { } tools) payload["tools"] = tools.DeepClone();
-        payload["attemptId"] = request.AttemptId ?? "1";
+        if (chat["toolChoice"] is { } toolChoice) payload["toolChoice"] = toolChoice.DeepClone();
+        payload["attemptId"] = request.AttemptId;
+        payload["rateVersion"] = rateVersion;
 
         try
         {
+            var quote = await SendBudgetDetailedAsync("quote", (JsonObject)payload.DeepClone(), context, timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (!quote.Succeeded)
+            {
+                return Fail(BudgetFailureCode(quote.Summary.Reason),
+                    BudgetFailureMessage(quote.Summary.Reason), stopwatch.ElapsedMilliseconds);
+            }
+
+            if (quote.RateVersion != rateVersion || quote.Summary.EstimatedMicroUsd is not { } estimate
+                || estimate <= 0 || estimate > ManagedJobCeilingMicroUsd)
+            {
+                return Fail(AiProviderErrorCode.QuotaExhausted,
+                    "The managed AI dispatch exceeds its quoted policy or rate revision.", stopwatch.ElapsedMilliseconds);
+            }
+
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, proxyUri)
             {
                 Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
@@ -269,6 +202,15 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
             var prompt = ReadInt(usage, "promptTokens");
             var completion = ReadInt(usage, "completionTokens");
             var cached = ReadInt(usage, "cachedPromptTokens");
+            var actualModel = ReadNullableString(root, "model");
+            var settlementStatus = root.TryGetProperty("settlement", out var settlement)
+                ? ReadNullableString(settlement, "status")
+                : null;
+            if (string.IsNullOrWhiteSpace(actualModel) || settlementStatus != "settled")
+            {
+                return Fail(AiProviderErrorCode.MalformedResponse,
+                    "The managed gateway did not confirm the provider model and settlement.", stopwatch.ElapsedMilliseconds);
+            }
             var toolCalls = new List<AiToolCall>();
             if (root.TryGetProperty("toolCalls", out var calls) && calls.ValueKind == JsonValueKind.Array)
             {
@@ -288,7 +230,7 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
                 FinishReason: finishReason,
                 Usage: new AiTokenUsageSummary(prompt, completion, prompt + completion, cached),
                 ErrorCode: AiProviderErrorCode.None,
-                ResolvedModelId: request.ModelId,
+                ResolvedModelId: actualModel,
                 LatencyMs: stopwatch.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -406,87 +348,6 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
             throw new TimeoutException("Cloud OCR did not finish. Its page may have been charged.");
         }
     }
-
-    internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> SendBudgetAsync(
-        string operation,
-        JsonObject payload,
-        AiProviderExecutionContext context,
-        CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.ProxyBaseUrl!.TrimEnd('/')}/v1/ai/{operation}")
-            {
-                Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", context.ManagedSessionToken);
-            request.Headers.Add("X-Reviteer-Device-Hash", context.HardwareFingerprintHash);
-            using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
-            if (response.StatusCode is HttpStatusCode.NoContent) return (true, new(null, null, null));
-            var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            var reason = root.TryGetProperty("reason", out var value) && value.ValueKind == JsonValueKind.String
-                ? value.GetString()
-                : response.IsSuccessStatusCode ? null : "gateway_rejected";
-            return (response.IsSuccessStatusCode, new(
-                ReadNullableInt(root, "estimatedMicroUsd"),
-                ReadNullableInt(root, "remainingJobs"),
-                reason));
-        }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
-            && exception is HttpRequestException or JsonException or OperationCanceledException)
-        {
-            return (false, new(null, null, "gateway_unavailable"));
-        }
-    }
-
-    private static int ReadInt(JsonElement value, string key) => ReadNullableInt(value, key) ?? 0;
-
-    private static string? ReadDenialReason(string body)
-    {
-        try
-        {
-            using var response = JsonDocument.Parse(body);
-            if (response.RootElement.ValueKind != JsonValueKind.Object
-                || !response.RootElement.TryGetProperty("reason", out var reason)
-                || reason.ValueKind != JsonValueKind.String)
-            {
-                return null;
-            }
-
-            return reason.GetString() switch
-            {
-                "attempt_budget_exceeded" => "This request exceeds the job's remaining managed AI budget.",
-                "attempt_already_claimed" => "The gateway has already accepted this inference attempt.",
-                "reservation_required" => "The managed AI reservation has expired or is unavailable.",
-                "provider_usage_unconfirmed" => "The provider did not confirm usage. The attempt remains budgeted.",
-                "provider_request_failed" => "The upstream AI provider request failed.",
-                "gateway_error" => "The managed AI gateway encountered an unexpected error.",
-                "invalid_chat_request" => "The AI request payload was rejected by the gateway.",
-                "invalid_budget_request" => "The managed AI budget request was invalid.",
-                "invalid_identifier" => "The conversion job or attempt identifier was invalid.",
-                "session_required" => "Sign in to Reviteer before using Managed AI.",
-                "entitlement_required" => "Your account does not have an active Managed AI plan for this PC.",
-                "job_conflict" => "This conversion job reservation conflicted with an earlier attempt. Restart AI review to retry.",
-                "ocr_rate_unavailable" => "Cloud OCR pricing is unavailable on the gateway.",
-                "provider_key_missing" => "Gateway DEEPSEEK_API_KEY is not configured.",
-                "provider_disabled" => "Managed inference is disabled on the gateway (MANAGED_AI_LIVE_ENABLED != 1).",
-                "provider_unavailable" => "Managed inference is unavailable.",
-                _ => null
-            };
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static int? ReadNullableInt(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var child)
-        && child.ValueKind == JsonValueKind.Number && child.TryGetInt32(out var number) ? number : null;
 
     public void Dispose()
     {

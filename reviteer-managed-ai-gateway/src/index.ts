@@ -1,10 +1,11 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { Client, Pool } from 'pg'
-import { createGatewayAuth } from './auth'
+import { createGatewayAuth, isDevelopmentLedgerBypassEnabled } from './auth'
 import { BudgetError, Ledger } from './ledger'
-import { cost, readRate } from './pricing'
-import { completeDeepSeek, providerPayload } from './provider'
+import { attemptCeiling, cost, estimateInputTokens, MAX_GLOBAL_MICRO_USD, MAX_JOB_MICRO_USD,
+  MANAGED_JOB_POLICY, readRate } from './pricing'
+import { completeDeepSeek, ProviderError, providerPayload } from './provider'
 import { recognizePage, decodePage } from './ocr'
 import { isSuperAdminEmail, resolveLiveDeepSeekKey } from './super-admin'
 
@@ -18,6 +19,8 @@ type Bindings = {
   MANAGED_AI_GLOBAL_CAP?: string
   MANAGED_AI_ALLOW_SIGNUP?: string
   MANAGED_AI_LIVE_ENABLED?: string
+  MANAGED_AI_ENVIRONMENT?: string
+  MANAGED_AI_ALLOW_LEDGER_BYPASS?: string
   DEEPSEEK_API_KEY?: string
   MANAGED_AI_SUPER_ADMIN_EMAILS?: string
 }
@@ -65,18 +68,43 @@ function id(value: unknown) {
   return value
 }
 
+function requestedBudget(body: Record<string, unknown>, jobId: string) {
+  if (body.policy !== undefined && body.policy !== MANAGED_JOB_POLICY) {
+    throw new BudgetError('invalid_budget_request', 400)
+  }
+  return {
+    jobId,
+    maxInput: bounded(body.maxInputTokens, 1, 128_000),
+    maxOutput: bounded(body.maxOutputTokens, 1, 16_384),
+    maxAttempts: bounded(body.maxAttempts, 1, 24),
+    ocrPages: bounded(body.ocrPages ?? 0, 0, 100),
+    policy: body.policy as string | undefined,
+    rateVersion: body.rateVersion === undefined ? undefined : id(body.rateVersion),
+  }
+}
+
 budgetApi.post('/:operation', async (c) => {
   const operation = c.req.param('operation')
-  if (!['status', 'reserve', 'close', 'chat', 'ocr'].includes(operation)) return c.notFound()
+  if (!['status', 'quote', 'reserve', 'close', 'chat', 'ocr'].includes(operation)) return c.notFound()
   const env = c.env
   const url = connection(env)
-  const rate = readRate(env.MANAGED_AI_RATE)
-  const jobCap = Number(env.MANAGED_AI_JOB_CAP)
-  const globalCap = Number(env.MANAGED_AI_GLOBAL_CAP)
-  if (!url || !rate || !Number.isSafeInteger(jobCap) || !Number.isSafeInteger(globalCap)
-    || jobCap <= 0 || globalCap <= 0 || globalCap > 2_000_000_000) {
+  let rate: ReturnType<typeof readRate>
+  try {
+    rate = readRate(env.MANAGED_AI_RATE)
+  } catch {
+    if (operation !== 'status') return c.json({ reason: 'rate_policy_unavailable' }, 503)
+    rate = undefined
+  }
+  const configuredJobCap = Number(env.MANAGED_AI_JOB_CAP)
+  const configuredGlobalCap = Number(env.MANAGED_AI_GLOBAL_CAP)
+  const capsAvailable = Number.isSafeInteger(configuredJobCap) && Number.isSafeInteger(configuredGlobalCap)
+    && configuredJobCap > 0 && configuredGlobalCap > 0
+  if (!url || (operation !== 'status' && (!rate || !capsAvailable))) {
     return c.json({ reason: 'managed_ai_unavailable' }, 503)
   }
+  rate ??= { version: 'status-only', model: 'status-only', input: 1, output: 1, ocr: 225 }
+  const jobCap = capsAvailable ? Math.min(configuredJobCap, MAX_JOB_MICRO_USD) : MAX_JOB_MICRO_USD
+  const globalCap = capsAvailable ? Math.min(configuredGlobalCap, MAX_GLOBAL_MICRO_USD) : MAX_GLOBAL_MICRO_USD
   const authorization = c.req.header('Authorization')
   const deviceHash = c.req.header('X-Reviteer-Device-Hash')
   if (!authorization?.startsWith('Bearer ') || !deviceHash || !/^[a-f0-9]{64}$/.test(deviceHash)) {
@@ -87,20 +115,40 @@ budgetApi.post('/:operation', async (c) => {
   }))
   if (!session) return c.json({ reason: 'session_required' }, 401)
 
-  const superAdmin = isSuperAdminEmail(env.MANAGED_AI_SUPER_ADMIN_EMAILS, session.user.email)
+  const superAdmin = isDevelopmentLedgerBypassEnabled(env.MANAGED_AI_ENVIRONMENT,
+    env.MANAGED_AI_ALLOW_LEDGER_BYPASS, env.BETTER_AUTH_URL)
+    && isSuperAdminEmail(env.MANAGED_AI_SUPER_ADMIN_EMAILS, session.user.email)
   if (superAdmin) {
     if (operation === 'status') return c.json({ entitled: true, remainingJobs: 999_999, monthlyJobs: 999_999 })
     if (operation === 'close') return c.body(null, 204)
-    if (operation === 'reserve') {
+    if (operation === 'quote' || operation === 'reserve') {
       const payload: unknown = await c.req.json().catch(() => null)
       if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
         throw new BudgetError('invalid_budget_request', 400)
       }
       const body = payload as Record<string, unknown>
       id(body.jobId)
-      const estimate = cost(rate, bounded(body.maxInputTokens, 1, 128_000), bounded(body.maxOutputTokens, 1, 16_384))
-        * bounded(body.maxAttempts, 1, 24) + cost(rate, 0, 0, bounded(body.ocrPages ?? 0, 0, 100))
-      return c.json({ estimatedMicroUsd: estimate, remainingJobs: 999_999 })
+      if (body.policy === MANAGED_JOB_POLICY) {
+        requestedBudget(body, id(body.jobId))
+        return c.json({ estimatedMicroUsd: jobCap, remainingJobs: 999_999,
+          remainingMicroUsd: jobCap, rateVersion: rate.version, model: rate.model, policy: MANAGED_JOB_POLICY })
+      }
+      if (operation === 'quote' && body.attemptId !== undefined) {
+        const output = bounded(body.maxOutputTokens, 1, 16_384)
+        const outbound = providerPayload(body, rate.model, output)
+        const input = estimateInputTokens(new TextEncoder().encode(JSON.stringify(outbound)).length)
+        const estimatedMicroUsd = attemptCeiling(rate, input, output)
+        if (estimatedMicroUsd > jobCap) throw new BudgetError('attempt_budget_exceeded', 402, { estimatedMicroUsd })
+        id(body.attemptId)
+        id(body.rateVersion)
+        return c.json({ estimatedMicroUsd, remainingMicroUsd: jobCap, rateVersion: rate.version, model: rate.model })
+      }
+      const budget = requestedBudget(body, id(body.jobId))
+      const estimate = budget.policy === MANAGED_JOB_POLICY ? jobCap
+        : cost(rate, budget.maxInput, budget.maxOutput) * budget.maxAttempts + cost(rate, 0, 0, budget.ocrPages)
+      if (estimate > jobCap) throw new BudgetError('job_budget_exceeded', 402, { estimatedMicroUsd: estimate })
+      return c.json({ estimatedMicroUsd: estimate, remainingJobs: 999_999,
+        remainingMicroUsd: estimate, rateVersion: rate.version, model: rate.model })
     }
   }
 
@@ -121,14 +169,20 @@ budgetApi.post('/:operation', async (c) => {
 
     const body = payload as Record<string, unknown>
     const jobId = id(body.jobId)
+    if (operation === 'quote') {
+      if (body.policy === MANAGED_JOB_POLICY) {
+        return c.json(await ledger!.quote(identity, requestedBudget(body, jobId)))
+      }
+      const attemptId = id(body.attemptId)
+      const rateVersion = id(body.rateVersion)
+      const output = bounded(body.maxOutputTokens, 1, 16_384)
+      const outbound = providerPayload(body, rate.model, output)
+      const input = estimateInputTokens(new TextEncoder().encode(JSON.stringify(outbound)).length)
+      return c.json(await ledger!.quoteDispatch(identity, jobId, attemptId, rateVersion, rate.model, input, output))
+    }
     if (operation === 'reserve') {
-      const summary = await ledger!.reserve(identity, {
-        jobId,
-        maxInput: bounded(body.maxInputTokens, 1, 128_000),
-        maxOutput: bounded(body.maxOutputTokens, 1, 16_384),
-        maxAttempts: bounded(body.maxAttempts, 1, 24),
-        ocrPages: bounded(body.ocrPages ?? 0, 0, 100),
-      })
+      if (body.rateVersion === undefined) throw new BudgetError('rate_revision_required', 409)
+      const summary = await ledger!.reserve(identity, requestedBudget(body, jobId))
       return c.json(summary)
     }
     if (operation === 'close') {
@@ -157,7 +211,7 @@ budgetApi.post('/:operation', async (c) => {
         }
       }
       const reservation = await ledger.reserve(identity, { jobId, maxInput: 0, maxOutput: 0, maxAttempts: pageCount, ocrPages: pageCount })
-      const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, 0, 0, true)
+      const ceiling = await ledger.claim(identity, jobId, attemptId, rate.version, rate.model, 0, 0, true)
       try {
         const result = await recognizePage(liveKey, image)
         await ledger.settle(identity, jobId, attemptId, ceiling)
@@ -171,29 +225,38 @@ budgetApi.post('/:operation', async (c) => {
 
     const output = bounded(body.maxOutputTokens, 1, 16_384)
     const outbound = providerPayload(body, rate.model, output)
-    const input = new TextEncoder().encode(JSON.stringify(outbound)).length
+    const rateVersion = id(body.rateVersion)
+    const input = estimateInputTokens(new TextEncoder().encode(JSON.stringify(outbound)).length)
     if (!ledger) {
       try {
         const completion = await completeDeepSeek(liveKey, outbound)
-        return c.json(completion)
+        return c.json({ ...completion, configuredModel: rate.model, rateVersion: rate.version,
+          settlement: { status: 'bypassed', microUsd: 0 } })
       } catch (error) {
         console.error('managed_gateway_provider_failed', { operation, type: error instanceof Error ? error.name : 'unknown' })
         return c.json({ reason: 'provider_request_failed' }, 502)
       }
     }
-    const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, input, output)
+    const ceiling = await ledger.claim(identity, jobId, attemptId, rateVersion, rate.model, input, output)
     let completion
     try {
       completion = await completeDeepSeek(liveKey, outbound)
-    } catch {
+    } catch (error) {
       // Usage is unknown after dispatch. Retain the entire attempt ceiling.
       await ledger.settle(identity, jobId, attemptId, ceiling)
-      return c.json({ reason: 'provider_usage_unconfirmed' }, 502)
+      const failure = error instanceof ProviderError ? error : new ProviderError('provider_usage_unconfirmed', false)
+      return c.json({ reason: failure.reason, retryable: failure.retryable,
+        settlement: { status: 'estimated', microUsd: ceiling } }, 502)
     }
     const usage = completion.usage
-    await ledger.settle(identity, jobId, attemptId,
-      cost(rate, usage.promptTokens, usage.completionTokens, 0, usage.cachedPromptTokens))
-    return c.json(completion)
+    const actual = cost(rate, usage.promptTokens, usage.completionTokens, 0, usage.cachedPromptTokens)
+    const settlement = await ledger.settle(identity, jobId, attemptId, actual)
+    if (settlement.status !== 'settled') {
+      return c.json({ reason: 'provider_usage_unconfirmed', retryable: false,
+        settlement: { status: 'estimated', microUsd: ceiling } }, 502)
+    }
+    return c.json({ ...completion, configuredModel: rate.model, rateVersion: rate.version,
+      settlement: { status: 'settled', microUsd: settlement.microUsd } })
   } finally {
     if (client) await client.end()
   }

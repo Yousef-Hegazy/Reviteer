@@ -1,9 +1,11 @@
 DATABASE_URL=postgres://reviteer_dev:reviteer_dev@127.0.0.1:55481/reviteer_dev
 BETTER_AUTH_URL=http://127.0.0.1:8787
 BETTER_AUTH_SECRET=
-MANAGED_AI_LIVE_ENABLED=1
+MANAGED_AI_LIVE_ENABLED=0
 DEEPSEEK_API_KEY=
-MANAGED_AI_RATE='{"version":"local-test","model":"deepseek-chat","input":1000000,"output":2000000,"ocr":10}'
+MANAGED_AI_RATE='{"version":"local-test-v1","model":"deepseek-chat","input":1000000,"output":2000000,"ocr":225}'
 MANAGED_AI_JOB_CAP=50000
 MANAGED_AI_GLOBAL_CAP=100000
-MANAGED_AI_SUPER_ADMIN_EMAILS=yousefashraf14725@gmail.com
+MANAGED_AI_ENVIRONMENT=development
+MANAGED_AI_ALLOW_LEDGER_BYPASS=0
+MANAGED_AI_SUPER_ADMIN_EMAILS=

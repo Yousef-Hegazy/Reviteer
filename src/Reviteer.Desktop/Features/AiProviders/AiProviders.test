@@ -661,9 +661,15 @@ public sealed class AiProvidersTests
             var paidInferenceCalls = 0;
             using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
             {
+                if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/quote", StringComparison.Ordinal))
+                {
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat"}""");
+                }
                 if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
                 {
-                    return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat","reserved":true}""");
                 }
                 if (req.RequestUri.AbsolutePath.Contains("/v1/ai/chat", StringComparison.Ordinal))
                 {
@@ -879,7 +885,7 @@ public sealed class AiProvidersTests
     }
 
     [Fact]
-    public async Task PrepareGuidedBudget_ThenExecute_ReservesOnlyOnce()
+    public async Task PrepareGuidedBudget_ThenExecute_RechecksAndReservesBeforeEachTurn()
     {
         var ct = TestContext.Current.CancellationToken;
         var dir = Directory.CreateTempSubdirectory("reviteer-ai-guided-reserve-");
@@ -903,16 +909,25 @@ public sealed class AiProvidersTests
             using var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
 
             var reserveCalls = 0;
+            var quoteCalls = 0;
             using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
             {
+                if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/quote", StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref quoteCalls);
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat"}""");
+                }
                 if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
                 {
                     Interlocked.Increment(ref reserveCalls);
-                    return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat","reserved":true}""");
                 }
-                if (req.RequestUri.AbsolutePath.Contains("/v1/ai/chat", StringComparison.Ordinal))
+                if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/chat", StringComparison.Ordinal))
                 {
-                    return JsonResponse(HttpStatusCode.OK, """{"choices":[{"message":{"role":"assistant","content":"{\"version\":1,\"questions\":[]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""");
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"model":"deepseek-chat","content":"{\"version\":1,\"questions\":[]}","finishReason":"stop","usage":{"promptTokens":10,"completionTokens":5,"cachedPromptTokens":0},"settlement":{"status":"settled","microUsd":18}}""");
                 }
                 if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/close", StringComparison.Ordinal))
                 {
@@ -957,7 +972,8 @@ public sealed class AiProvidersTests
                     sharingApproved = true
                 })), ct);
             Assert.True(runResp.Ok);
-            Assert.Equal(1, Volatile.Read(ref reserveCalls));
+            Assert.Equal(2, Volatile.Read(ref reserveCalls));
+            Assert.Equal(3, Volatile.Read(ref quoteCalls));
         }
         finally
         {
@@ -1261,10 +1277,18 @@ public sealed class AiProvidersTests
         var ct = TestContext.Current.CancellationToken;
         using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
         {
-            if (req.RequestUri!.AbsolutePath.Contains("/v1/ai/chat", StringComparison.Ordinal))
+            if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/chat", StringComparison.Ordinal))
             {
                 return Task.FromResult(JsonResponse(HttpStatusCode.ServiceUnavailable, """{"reason":"provider_key_missing"}"""));
             }
+            if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/close", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/quote", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat"}"""));
+            if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat"}"""));
             return Task.FromResult(JsonResponse(HttpStatusCode.InternalServerError, "{}"));
         });
 
@@ -1277,10 +1301,13 @@ public sealed class AiProvidersTests
             string.Empty,
             managedSessionToken: "session-token",
             hardwareFingerprintHash: new string('a', 64));
+        var admission = await client.QuoteAndReserveManagedJobAsync("job-provider-key", 128_000, 1_024, 1, context, ct);
+        Assert.True(admission.Succeeded, admission.Summary.Reason);
         var request = new AiChatCompletionRequest(
+            "job-provider-key",
             "deepseek-chat",
-            "system",
             [new AiChatMessage(AiMessageRole.User, "hello")]);
+        request = request with { AttemptId = "provider-key-attempt" };
 
         var result = await client.CompleteAsync(request, context, ct);
 
@@ -1289,12 +1316,91 @@ public sealed class AiProvidersTests
     }
 
     [Fact]
+    public async Task ManagedDeepSeekGatewayClient_QuotesEachAttemptBeforeDispatch_AndReturnsSettledModel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dispatchQuoteBody = string.Empty;
+        var chatBody = string.Empty;
+        var chatCalls = 0;
+        using var handler = new StubHttpMessageHandler((request, body, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/v1/ai/quote", StringComparison.Ordinal))
+            {
+                using var doc = JsonDocument.Parse(body ?? "{}");
+                if (doc.RootElement.TryGetProperty("policy", out var policyProperty)
+                    && policyProperty.ValueKind == JsonValueKind.String)
+                {
+                    return JsonResponse(HttpStatusCode.OK,
+                        """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"rates-v1","model":"deepseek-chat"}""");
+                }
+                dispatchQuoteBody = body ?? string.Empty;
+                var attemptId = doc.RootElement.GetProperty("attemptId").GetString();
+                return attemptId == "too-large"
+                    ? JsonResponse(HttpStatusCode.PaymentRequired, """{"reason":"attempt_budget_exceeded"}""")
+                    : JsonResponse(HttpStatusCode.OK,
+                        """{"estimatedMicroUsd":345,"remainingMicroUsd":50000,"rateVersion":"rates-v1","model":"deepseek-chat"}""");
+            }
+            if (path.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                return JsonResponse(HttpStatusCode.OK,
+                    """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"rates-v1","model":"deepseek-chat"}""");
+            if (path.EndsWith("/v1/ai/chat", StringComparison.Ordinal))
+            {
+                chatBody = body ?? string.Empty;
+                Interlocked.Increment(ref chatCalls);
+                return JsonResponse(HttpStatusCode.OK,
+                    """{"model":"deepseek-chat-2025","content":"settled","finishReason":"stop","usage":{"promptTokens":12,"completionTokens":3,"cachedPromptTokens":2},"settlement":{"status":"settled","microUsd":35}}""");
+            }
+            if (path.EndsWith("/v1/ai/close", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            return JsonResponse(HttpStatusCode.InternalServerError, "{}");
+        });
+
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), handler);
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: "session-token", hardwareFingerprintHash: new string('a', 64));
+        var admission = await client.QuoteAndReserveManagedJobAsync("job-quoted", 128_000,
+            ManagedDeepSeekGatewayClient.MaximumManagedOutputTokens, 2, context, ct);
+        Assert.True(admission.Succeeded, admission.Summary.Reason);
+
+        var denied = await client.CompleteAsync(new AiChatCompletionRequest(
+            "job-quoted", "deepseek-chat", [new AiChatMessage(AiMessageRole.User, "x")],
+            MaxOutputTokens: 32, AttemptId: "too-large"), context, ct);
+        Assert.False(denied.Succeeded);
+        Assert.Equal(AiProviderErrorCode.QuotaExhausted, denied.ErrorCode);
+        Assert.Equal(0, Volatile.Read(ref chatCalls));
+
+        var completed = await client.CompleteAsync(new AiChatCompletionRequest(
+            "job-quoted", "deepseek-chat", [new AiChatMessage(AiMessageRole.User, "hello")],
+            MaxOutputTokens: 32, AttemptId: "attempt-one"), context, ct);
+
+        Assert.True(completed.Succeeded, completed.ErrorMessage);
+        Assert.Equal("deepseek-chat-2025", completed.ResolvedModelId);
+        Assert.Equal(new AiTokenUsageSummary(12, 3, 15, 2), completed.Usage);
+        Assert.Equal(1, Volatile.Read(ref chatCalls));
+        Assert.Equal(chatBody, dispatchQuoteBody);
+    }
+
+    [Fact]
     public async Task ManagedDeepSeekGatewayClient_MapsGatewayAndProviderFailureReasons()
     {
         var ct = TestContext.Current.CancellationToken;
         var reason = "provider_request_failed";
         using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
-            Task.FromResult(JsonResponse(HttpStatusCode.BadGateway, $$"""{"reason":"{{reason}}"}""")));
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/chat", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(HttpStatusCode.BadGateway, $$"""{"reason":"{{reason}}"}"""));
+            if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/close", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/quote", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat"}"""));
+            if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK,
+                    """{"estimatedMicroUsd":50000,"remainingJobs":4,"rateVersion":"test-v1","model":"deepseek-chat"}"""));
+            return Task.FromResult(JsonResponse(HttpStatusCode.InternalServerError, "{}"));
+        });
 
         using var client = new ManagedDeepSeekGatewayClient(
             new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true),
@@ -1305,10 +1411,12 @@ public sealed class AiProvidersTests
             string.Empty,
             managedSessionToken: "session-token",
             hardwareFingerprintHash: new string('a', 64));
+        var admission = await client.QuoteAndReserveManagedJobAsync("job-provider-fail", 128_000, 1_024, 1, context, ct);
+        Assert.True(admission.Succeeded, admission.Summary.Reason);
         var request = new AiChatCompletionRequest(
+            "job-provider-fail",
             "deepseek-chat",
-            "system",
-            [new AiChatMessage(AiMessageRole.User, "hello")]);
+            [new AiChatMessage(AiMessageRole.User, "hello")], AttemptId: "provider-fail-attempt");
 
         var providerFailed = await client.CompleteAsync(request, context, ct);
         Assert.Equal("The upstream AI provider request failed.", providerFailed.ErrorMessage);
