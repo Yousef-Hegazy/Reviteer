@@ -413,6 +413,8 @@ export interface ConversionQuestion {
   readonly rationale: string;
   readonly evidenceIds: ReadonlyArray<string>;
   readonly uncertainty?: string | null;
+  readonly decisionId?: string | null;
+  readonly cardRevision: number;
 }
 
 export interface ConversionQuestionBatch {
@@ -424,6 +426,8 @@ export interface ConversionQuestionBatch {
 export interface ConversionQuestionOption {
   readonly id: string;
   readonly label: string;
+  readonly action: GuidedQuestionAction;
+  readonly verificationTask?: string | null;
 }
 
 export interface CoordinateControlPoint {
@@ -563,6 +567,86 @@ export interface GridLine {
   readonly name: string;
   readonly start: Point2;
   readonly end: Point2;
+}
+
+export type GuidedDecisionStatus = 'Open' | 'VerificationPending' | 'Resolved' | 'Deferred' | 'Blocked';
+
+export type GuidedDeliveryMode = 'NativeEvents' | 'Snapshot';
+
+export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled';
+
+export interface GuidedIntentSnapshot {
+  readonly version: number;
+  readonly intentId: string;
+  readonly sequence: number;
+  readonly previewRevision: number;
+  readonly state: GuidedIntentState;
+  readonly reason: GuidedIntentReason;
+  readonly nextAction: GuidedNextAction;
+  readonly deliveryMode: GuidedDeliveryMode;
+  readonly questions: ReadonlyArray<GuidedQuestionRecord>;
+  readonly unresolvedDecisions: ReadonlyArray<GuidedUnresolvedDecision>;
+  readonly acceptedBuildJobId?: string | null;
+  readonly current: boolean;
+  readonly hasNewerState: boolean;
+}
+
+export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';
+
+export type GuidedNextAction = 'None' | 'AnswerQuestion' | 'ContinueCheck' | 'ReviewInAdvanced' | 'ApproveBuild' | 'MonitorBuild' | 'Retry';
+
+export type GuidedQuestionAction = 'Resolve' | 'Verify' | 'Defer';
+
+export interface GuidedQuestionAnswerRequest {
+  readonly intentId: string;
+  readonly questionId: string;
+  readonly cardRevision: number;
+  readonly optionId: string;
+  readonly operationId: string;
+}
+
+export interface GuidedQuestionAnswerResponse {
+  readonly accepted: boolean;
+  readonly duplicate: boolean;
+  readonly operationId: string;
+  readonly snapshot: GuidedIntentSnapshot;
+  readonly rejectionReason: GuidedIntentReason;
+}
+
+export interface GuidedQuestionCommand {
+  readonly operation: string;
+  readonly intentId: string;
+  readonly locale?: string | null;
+  readonly questionId?: string | null;
+  readonly optionId?: string | null;
+  readonly cardRevision?: number | null;
+  readonly operationId?: string | null;
+  readonly sinceSequence?: number | null;
+  readonly providerKind?: string | null;
+  readonly profileId?: string | null;
+  readonly modelId?: string | null;
+  readonly sharingApproved: boolean;
+  readonly note?: string | null;
+}
+
+export interface GuidedQuestionRecord {
+  readonly question: ConversionQuestion;
+  readonly decisionId: string;
+  readonly cardRevision: number;
+  readonly status: GuidedDecisionStatus;
+  readonly chosenOptionId?: string | null;
+}
+
+export interface GuidedQuestionSnapshotRequest {
+  readonly intentId: string;
+  readonly sinceSequence: number;
+}
+
+export interface GuidedUnresolvedDecision {
+  readonly decisionId: string;
+  readonly questionId: string;
+  readonly status: GuidedDecisionStatus;
+  readonly reason: GuidedIntentReason;
 }
 
 export type HeightSourceTier = 'Extracted' | 'ProfileDefault' | 'LevelBinding';

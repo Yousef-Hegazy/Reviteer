@@ -41,6 +41,40 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void GuidedIntentSnapshotRoundTripsWithTypedStateAndRevisionData()
+    {
+        var snapshot = new GuidedIntentSnapshot(
+            Version: 1,
+            IntentId: "intent-1",
+            Sequence: 8,
+            PreviewRevision: 4,
+            State: GuidedIntentState.AwaitingAnswer,
+            Reason: GuidedIntentReason.QuestionsAvailable,
+            NextAction: GuidedNextAction.AnswerQuestion,
+            DeliveryMode: GuidedDeliveryMode.NativeEvents,
+            Questions:
+            [
+                new GuidedQuestionRecord(
+                    new ConversionQuestion(1, "wall-height", 1, [], "Confirm height?",
+                        [new("resolve", "Use 3200 mm", GuidedQuestionAction.Resolve)], "resolve", "Level height",
+                        ["A-WALL"], null, "wall-height", 3),
+                    "wall-height",
+                    3,
+                    GuidedDecisionStatus.Open,
+                    null)
+            ],
+            UnresolvedDecisions:
+            [
+                new GuidedUnresolvedDecision("wall-height", "wall-height", GuidedDecisionStatus.Open,
+                    GuidedIntentReason.EvidenceRequired)
+            ]);
+
+        AssertRoundTrip(snapshot, ReviteerJsonContext.Default.GuidedIntentSnapshot);
+        Assert.Contains("\"state\":\"AwaitingAnswer\"", JsonSerializer.Serialize(snapshot, ReviteerJsonContext.Default.GuidedIntentSnapshot), StringComparison.Ordinal);
+        Assert.Contains("\"cardRevision\":3", JsonSerializer.Serialize(snapshot, ReviteerJsonContext.Default.GuidedIntentSnapshot), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task GeneratedSchemaContainsEveryContractPropertyAndEnumValue()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
