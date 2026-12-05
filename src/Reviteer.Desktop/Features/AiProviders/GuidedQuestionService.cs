@@ -38,13 +38,14 @@ public sealed partial class GuidedQuestionService(
         GuidedDeliveryMode deliveryMode)
     {
         public string Id { get; } = id;
-        public string Fingerprint { get; } = fingerprint;
-        public long PreviewRevision { get; } = previewRevision;
+        public string Fingerprint { get; set; } = fingerprint;
+        public long PreviewRevision { get; set; } = previewRevision;
         public GuidedQuestionProviderSelection Provider { get; } = provider;
         public ConversionQuestionSession Session { get; } = session;
         public ManagedBudgetSummary? Budget { get; } = budget;
         public string? FileScopeId { get; } = fileScopeId;
         public GuidedDeliveryMode DeliveryMode { get; } = deliveryMode;
+        public string? AcceptedBuildJobId { get; set; }
         public object Sync { get; } = new();
         public long Sequence { get; set; } = 1;
         public GuidedIntentState State { get; set; } = GuidedIntentState.Preparing;
@@ -75,7 +76,8 @@ public sealed partial class GuidedQuestionService(
 
         lock (intent.Sync)
         {
-            if (!IsPreviewCurrent(intent) && intent.State is not (GuidedIntentState.Failed or GuidedIntentState.Cancelled))
+            if (!IsPreviewCurrent(intent) && intent.AcceptedBuildJobId is null &&
+                intent.State is not (GuidedIntentState.Failed or GuidedIntentState.Cancelled))
             {
                 intent.State = GuidedIntentState.Failed;
                 intent.Reason = GuidedIntentReason.PreviewChanged;

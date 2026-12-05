@@ -1,9 +1,39 @@
+using System.Runtime.Versioning;
+using System.Text.Json;
 using Reviteer.Contracts;
+using Reviteer.Desktop.Features.AiProviders;
+using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.ScopedMcp;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
-public abstract class LocalBuildAuthorityHandler(ConversionJobs jobs) : ConversionHandler(jobs);
+public abstract class LocalBuildAuthorityHandler(ConversionJobs jobs) : ConversionHandler(jobs)
+{
+    protected static void ReportGuidedProgress(
+        GuidedIntentSnapshot? snapshot,
+        string intentId,
+        Action<string> reportProgress)
+    {
+        if (snapshot is null)
+            return;
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            method = "ai.guidedQuestions",
+            intentId,
+            sequence = snapshot.Sequence,
+            snapshot
+        }, JsonOptions);
+        try
+        {
+            reportProgress(payload);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
+        {
+            // Local build state is durable even when the renderer disconnects during progress delivery.
+        }
+    }
+}
 
 public sealed class LocalBuildReviewHandler(LocalBuildAuthorityService authority, ConversionJobs jobs) : LocalBuildAuthorityHandler(jobs)
 {
@@ -38,13 +68,25 @@ public sealed class LocalPartialExportConsentHandler(LocalBuildAuthorityService 
     }
 }
 
-public sealed class LocalBuildStartHandler(LocalBuildAuthorityService authority, ConversionJobs jobs) : LocalBuildAuthorityHandler(jobs)
+[SupportedOSPlatform("windows")]
+public sealed class LocalBuildStartHandler(
+    LocalBuildAuthorityService authority,
+    GuidedQuestionService guided,
+    ConversionJobs jobs) : LocalBuildAuthorityHandler(jobs), IProgressIpcRequestHandler
 {
     public override string Method => "conversion.build.startApproved";
 
-    public override async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    public override Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) =>
+        HandleAsync(request, static _ => { }, cancellationToken);
+
+    public async Task<IpcResponseEnvelope> HandleAsync(
+        IpcRequestEnvelope request,
+        Action<string> reportProgress,
+        CancellationToken cancellationToken)
     {
         var result = await authority.StartApprovedBuildAsync(Parse<LocalBuildStartRequest>(request), cancellationToken).ConfigureAwait(false);
+        var snapshot = guided.RecordLocalBuildAccepted(result);
+        ReportGuidedProgress(snapshot, result.IntentId, reportProgress);
         return await Reply(request, result).ConfigureAwait(false);
     }
 }
@@ -60,13 +102,26 @@ public sealed class LocalMappingApplyHandler(LocalBuildAuthorityService authorit
     }
 }
 
-public sealed class LocalBuildStatusHandler(LocalBuildAuthorityService authority, ConversionJobs jobs) : LocalBuildAuthorityHandler(jobs)
+[SupportedOSPlatform("windows")]
+public sealed class LocalBuildStatusHandler(
+    LocalBuildAuthorityService authority,
+    GuidedQuestionService guided,
+    ConversionJobs jobs) : LocalBuildAuthorityHandler(jobs), IProgressIpcRequestHandler
 {
     public override string Method => "conversion.build.status";
 
-    public override async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    public override Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) =>
+        HandleAsync(request, static _ => { }, cancellationToken);
+
+    public async Task<IpcResponseEnvelope> HandleAsync(
+        IpcRequestEnvelope request,
+        Action<string> reportProgress,
+        CancellationToken cancellationToken)
     {
-        var result = await authority.GetBuildStatusAsync(Parse<LocalBuildJobRequest>(request), cancellationToken).ConfigureAwait(false);
+        var buildRequest = Parse<LocalBuildJobRequest>(request);
+        var result = await authority.GetBuildStatusAsync(buildRequest, cancellationToken).ConfigureAwait(false);
+        var snapshot = guided.RecordLocalBuildStatus(buildRequest, result);
+        ReportGuidedProgress(snapshot, buildRequest.IntentId, reportProgress);
         return await Reply(request, result).ConfigureAwait(false);
     }
 }

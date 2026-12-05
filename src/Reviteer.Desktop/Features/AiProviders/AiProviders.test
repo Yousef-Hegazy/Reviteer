@@ -1459,7 +1459,8 @@ public sealed class AiProvidersTests
                 [PipelineFileRole.Output] = [tempRoot]
             });
             var previewSession = new PreviewSession(new ConversionPipelineFacade(guard, new LayerDiagnosticStubStages()));
-            await previewSession.ValidateAsync(new ConversionRequest([cadPath], profilePath, null, outPath), ct);
+            var conversionRequest = new ConversionRequest([cadPath], profilePath, null, outPath);
+            await previewSession.ValidateAsync(conversionRequest, ct);
 
             using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
             var profile = await store.SavePersonalProfileAsync(
@@ -1603,6 +1604,49 @@ public sealed class AiProvidersTests
             Assert.Equal(completed.Sequence, replayed.Sequence);
             Assert.Equal(2, providerCalls);
             Assert.Equal(1, toolCalls);
+
+            const string acceptedJobId = "job_local_test";
+            var acceptedFingerprint = previewSession.Current!.Fingerprint;
+            var accepted = guidedService.RecordLocalBuildAccepted(new LocalBuildStartResult(
+                intentId, acceptedJobId, "running", completed.PreviewRevision, acceptedFingerprint, false));
+            Assert.NotNull(accepted);
+            Assert.Equal(completed.Sequence + 1, accepted.Sequence);
+            Assert.Equal(GuidedIntentState.Building, accepted.State);
+            Assert.Equal(GuidedIntentReason.BuildAccepted, accepted.Reason);
+            Assert.Equal(GuidedNextAction.MonitorBuild, accepted.NextAction);
+            Assert.Equal(acceptedJobId, accepted.AcceptedBuildJobId);
+
+            var duplicateAccepted = guidedService.RecordLocalBuildAccepted(new LocalBuildStartResult(
+                intentId, acceptedJobId, "running", accepted.PreviewRevision, previewSession.Current!.Fingerprint, true));
+            Assert.NotNull(duplicateAccepted);
+            Assert.Equal(accepted.Sequence, duplicateAccepted.Sequence);
+
+            await previewSession.ValidateAsync(conversionRequest, ct);
+            var acceptedAfterPreviewRefreshResponse = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "snapshot-after-build",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "snapshot", intentId, sinceSequence = accepted.Sequence })), ct);
+            var acceptedAfterPreviewRefresh = JsonSerializer.Deserialize<GuidedIntentSnapshot>(
+                acceptedAfterPreviewRefreshResponse.PayloadJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.False(acceptedAfterPreviewRefresh.Current);
+            Assert.Equal(GuidedIntentState.Building, acceptedAfterPreviewRefresh.State);
+            Assert.Equal(acceptedJobId, acceptedAfterPreviewRefresh.AcceptedBuildJobId);
+
+            var buildRequest = new LocalBuildJobRequest(intentId, accepted.PreviewRevision, acceptedFingerprint);
+            var localCompleted = guidedService.RecordLocalBuildStatus(buildRequest, new LocalBuildStatusResult(
+                acceptedJobId, "completed", "succeeded", 100, null, 1, 1, 0, [], true, true, [], [], false, false));
+            Assert.NotNull(localCompleted);
+            Assert.Equal(acceptedAfterPreviewRefresh.Sequence + 1, localCompleted.Sequence);
+            Assert.Equal(GuidedIntentState.Completed, localCompleted.State);
+            Assert.Equal(GuidedIntentReason.None, localCompleted.Reason);
+            Assert.Equal(GuidedNextAction.None, localCompleted.NextAction);
+            Assert.Equal(acceptedJobId, localCompleted.AcceptedBuildJobId);
+            Assert.False(localCompleted.Current);
+
+            var duplicateStatus = guidedService.RecordLocalBuildStatus(buildRequest, new LocalBuildStatusResult(
+                acceptedJobId, "completed", "succeeded", 100, null, 1, 1, 0, [], true, true, [], [], false, false));
+            Assert.NotNull(duplicateStatus);
+            Assert.Equal(localCompleted.Sequence, duplicateStatus.Sequence);
         }
         finally
         {

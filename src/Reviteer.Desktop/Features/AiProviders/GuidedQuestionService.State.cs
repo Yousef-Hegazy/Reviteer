@@ -71,7 +71,7 @@ public sealed partial class GuidedQuestionService
         intent.DeliveryMode,
         intent.Session.GetQuestionRecords(),
         intent.Session.GetUnresolvedDecisions(),
-        AcceptedBuildJobId: null,
+        AcceptedBuildJobId: intent.AcceptedBuildJobId,
         Current: current,
         HasNewerState: intent.Sequence > sinceSequence,
         ErrorCode: intent.ErrorCode,
