@@ -3,6 +3,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:neon": "wrangler dev --env-file .dev.vars.neon --ip 127.0.0.1",
     "deploy": "wrangler deploy --minify",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
     "check": "wrangler types --env-interface CloudflareBindings && tsc --noEmit",
@@ -14,6 +15,8 @@
     "test:pilot": "node --env-file=.dev.vars scripts/test-pilot.mjs"
   },
   "dependencies": {
+    "@neon/config": "^1.14.17",
+    "@neon/env": "^2.1.20",
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",

@@ -12,6 +12,10 @@ Hono Worker for authenticated budget admission and managed inference. Drizzle ru
 
 The test creates an isolated account and grants that account one monthly job. The mock is available only with loopback auth and database URLs and without Hyperdrive. Local PostgreSQL listens on port 55481. Stop it with `docker compose stop`.
 
+## Local Neon database
+
+Neon CLI stores pooled and direct connection strings in the ignored `.env.local` file. Set the same variables in the ignored `.dev.vars.neon` file along with the Better Auth settings from `.dev.vars.example`. Use the direct connection for migrations. Start the gateway against Neon with `npm run dev:neon`. The regular `npm run dev` command continues to use the local mock settings.
+
 ## Gateway contract
 
 Authenticated requests carry a Better Auth bearer session and the enrolled device hash in `X-Reviteer-Device-Hash`. The entitlement record is the source of the monthly allowance.
