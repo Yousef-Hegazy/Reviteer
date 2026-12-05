@@ -50,7 +50,8 @@ export interface PdfImportExtractionResult {
   readonly fileName: string;
   readonly filePath: string;
   readonly usedCloudOcr: boolean;
-  readonly cloudChecksRemaining: number;
+  readonly cloudChecksRemaining: number | null;
+  readonly cloudOcrAvailable?: boolean;
   readonly rules: readonly ExtractedPdfRule[];
 }
 

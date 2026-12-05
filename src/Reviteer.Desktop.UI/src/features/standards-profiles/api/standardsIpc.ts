@@ -1,6 +1,5 @@
 import type {
   ConfirmPdfRulesInput,
-  ExtractedPdfRule,
   PdfImportExtractionResult,
   SaveStandardsProfileInput,
   StandardsProfileItem,
@@ -37,11 +36,11 @@ export async function importPdfStandards(
 
 export async function rescanLowConfidencePdfRules(
   filePath: string,
-  rules: readonly ExtractedPdfRule[],
+  pageNumbers: readonly number[],
 ): Promise<PdfImportExtractionResult> {
   return photinoBridge.invoke<PdfImportExtractionResult>(
     'standards.recheckCloudOcr',
-    { filePath, rules },
+    { filePath, pageNumbers, cloudConsent: true },
     300_000,
   );
 }

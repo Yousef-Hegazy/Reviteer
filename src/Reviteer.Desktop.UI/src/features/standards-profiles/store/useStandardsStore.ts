@@ -18,7 +18,8 @@ interface StandardsState {
   pdfFileName: string;
   pdfFilePath: string;
   usedCloudOcr: boolean;
-  cloudChecksRemaining: number;
+  cloudChecksRemaining: number | null;
+  cloudOcrAvailable: boolean;
   extractedRules: ExtractedPdfRule[];
   setSelectedProfileId: (id: string) => void;
   setActiveTab: (tab: StandardsEditorTab) => void;
@@ -45,7 +46,8 @@ const INITIAL_STATE = {
   pdfFileName: '',
   pdfFilePath: '',
   usedCloudOcr: false,
-  cloudChecksRemaining: 5,
+  cloudChecksRemaining: null,
+  cloudOcrAvailable: false,
   extractedRules: [] as ExtractedPdfRule[],
 };
 
@@ -64,6 +66,7 @@ export const useStandardsStore = create<StandardsState>((set) => ({
       pdfFilePath: result.filePath,
       usedCloudOcr: result.usedCloudOcr,
       cloudChecksRemaining: result.cloudChecksRemaining,
+      cloudOcrAvailable: result.cloudOcrAvailable ?? false,
       extractedRules: [...result.rules],
     }),
   closePdfDrawer: () => set({ isPdfDrawerOpen: false }),
@@ -85,7 +88,7 @@ export const useStandardsStore = create<StandardsState>((set) => ({
               ...rule,
               targetField,
               targetValue,
-              selected: true,
+              selected: false,
             }
           : rule,
       ),
@@ -94,6 +97,7 @@ export const useStandardsStore = create<StandardsState>((set) => ({
     set({
       usedCloudOcr: result.usedCloudOcr,
       cloudChecksRemaining: result.cloudChecksRemaining,
+      cloudOcrAvailable: result.cloudOcrAvailable ?? false,
       extractedRules: [...result.rules],
     }),
   reset: () => set(INITIAL_STATE),

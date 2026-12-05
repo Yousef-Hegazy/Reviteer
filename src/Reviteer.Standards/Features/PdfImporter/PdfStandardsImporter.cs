@@ -7,7 +7,7 @@ public enum PdfImportSource { Digital, LocalOcr, CloudOcr }
 public sealed record PdfImportPage(int Number, PdfImportSource Source, string Text,
     IReadOnlyList<IReadOnlyList<string>> Rows, double? Confidence, string? Limitation);
 public sealed record PdfImportResult(IReadOnlyList<PdfImportPage> Pages);
-public sealed record PdfImportOptions(bool CloudConsent = false, double MinimumConfidence = 0.8);
+public sealed record PdfImportOptions(bool CloudConsent = false, double MinimumConfidence = 0.8, IReadOnlySet<int>? CloudPages = null);
 
 /// <summary>The implementation must call the authenticated Reviteer HTTPS proxy, never an OCR provider directly.</summary>
 public interface ICloudOcrProxy
@@ -18,6 +18,8 @@ public interface ICloudOcrProxy
 /// <summary>Extracts local digital text first, then offline OCR; cloud access requires explicit consent.</summary>
 public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy? cloudProxy = null)
 {
+    public bool IsCloudOcrAvailable => cloudProxy is not null;
+
     public Task<PdfImportResult> ImportAsync(string path, PdfImportOptions? options = null,
         CancellationToken cancellationToken = default) =>
         ImportAsync(path, options, null, cancellationToken);
@@ -65,7 +67,7 @@ public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy?
             var degraded = string.IsNullOrWhiteSpace(text) || limitation is not null ||
                 confidence is null || confidence < options.MinimumConfidence;
             var source = PdfImportSource.LocalOcr;
-            if (degraded && options.CloudConsent && cloudProxy is not null)
+            if (degraded && options.CloudConsent && options.CloudPages?.Contains(page.Number) == true && cloudProxy is not null)
             {
                 var cloud = await cloudProxy.RecognizePageAsync(path, page.Number, cancellationToken).ConfigureAwait(false);
                 text = cloud.Text;

@@ -1,7 +1,7 @@
 import '@/shared/i18n/i18n';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StandardsProfileManagerView } from '@/features/standards-profiles/components/StandardsProfileManagerView';
 import { useStandardsStore } from '@/features/standards-profiles/store/useStandardsStore';
@@ -158,6 +158,7 @@ describe('StandardsProfileManagerView', () => {
             filePath: 'C:\\Standards\\Office_Standards.pdf',
             usedCloudOcr: false,
             cloudChecksRemaining: 5,
+            cloudOcrAvailable: true,
             rules: [
               {
                 id: 'rule-1',
@@ -200,6 +201,7 @@ describe('StandardsProfileManagerView', () => {
           return extraction;
         }
         if (method === 'standards.recheckCloudOcr') {
+          expect(payload).toMatchObject({ cloudConsent: true, pageNumbers: [14] });
           const extraction: PdfImportExtractionResult = {
             fileName: 'Office_Standards.pdf',
             filePath: 'C:\\Standards\\Office_Standards.pdf',
@@ -294,6 +296,9 @@ describe('StandardsProfileManagerView', () => {
     fireEvent.change(groundInput, { target: { value: '3850' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-scan Low Confidence' }));
+    const prompt = await screen.findByRole('dialog', { name: 'Re-scan Low Confidence' });
+    fireEvent.click(within(prompt).getByRole('checkbox', { name: 'Page 14' }));
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Re-scan Low Confidence' }));
     await waitFor(() => {
       expect(screen.getByText(/4 cloud checks remaining/i)).toBeInTheDocument();
     });

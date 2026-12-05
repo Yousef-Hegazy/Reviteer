@@ -41,6 +41,8 @@ public static class StandardsIpcRegistration
         services.AddSingleton<IIpcRequestHandler, ImportPdfStandardsHandler>();
         services.AddSingleton<IIpcRequestHandler, RecheckCloudOcrHandler>();
         services.AddSingleton<IIpcRequestHandler, ConfirmPdfRulesHandler>();
+        if (OperatingSystem.IsWindows())
+            services.AddSingleton<IIpcRequestHandler, CrossCheckPdfRulesHandler>();
         return services;
     }
 
@@ -49,6 +51,11 @@ public static class StandardsIpcRegistration
         var dir = Path.Combine(AppContext.BaseDirectory, "models");
         var det = Path.Combine(dir, "ch_PP-OCRv4_det_infer.onnx");
         var cls = Path.Combine(dir, "ch_ppocr_mobile_v2.0_cls_infer.onnx");
+        var arabicRec = Path.Combine(dir, "arabic", "recognition.onnx");
+        var arabicKeys = Path.Combine(dir, "arabic", "dictionary.txt");
+        if (File.Exists(det) && File.Exists(cls) && File.Exists(arabicRec) && File.Exists(arabicKeys))
+            return new OcrModelPaths(det, cls, arabicRec, arabicKeys, "RapidOcrNet Arabic", true);
+
         var rec = Path.Combine(dir, "ch_PP-OCRv4_rec_infer.onnx");
         var keys = Path.Combine(dir, "ppocr_keys_v1.txt");
         if (File.Exists(det) && File.Exists(cls) && File.Exists(rec) && File.Exists(keys))

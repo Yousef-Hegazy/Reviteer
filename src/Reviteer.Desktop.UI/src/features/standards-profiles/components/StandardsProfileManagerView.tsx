@@ -9,6 +9,8 @@ import { useStandardsStore } from '@/features/standards-profiles/store/useStanda
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import { Skeleton } from '@/shared/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
+import { RevitTemplateLibraryView } from '@/features/standards-profiles/components/RevitTemplateLibraryView';
 
 export function StandardsProfileManagerView() {
   const { t } = useTranslation();
@@ -61,16 +63,27 @@ export function StandardsProfileManagerView() {
   return (
     <div
       data-testid="standards-view"
-      className="flex min-h-0 flex-1 overflow-hidden bg-background"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <ProfileRail profiles={profiles} />
+      <Tabs defaultValue="profiles" className="flex min-h-0 flex-1 flex-col gap-0">
+        <TabsList className="mx-4 my-2 self-start">
+          <TabsTrigger value="profiles">{t('standards.templates.profiles')}</TabsTrigger>
+          <TabsTrigger value="templates">{t('standards.templates.title')}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="profiles" className="flex min-h-0 flex-1 overflow-hidden">
+          <ProfileRail profiles={profiles} />
       <StandardsEditor
         key={activeItem.id}
         item={activeItem}
         fallbackProfileId={profiles[0].id}
       />
-      <NewProfileDialog profiles={profiles} />
-      <PdfRuleReviewSheet />
+          <NewProfileDialog profiles={profiles} />
+          <PdfRuleReviewSheet />
+        </TabsContent>
+        <TabsContent value="templates" className="flex min-h-0 flex-1 overflow-hidden">
+          <RevitTemplateLibraryView />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

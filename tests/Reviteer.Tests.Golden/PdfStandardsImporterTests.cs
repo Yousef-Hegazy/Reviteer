@@ -26,10 +26,11 @@ public sealed class PdfStandardsImporterTests
     }
 
     [Theory]
-    [InlineData(false, 0.2, PdfImportSource.LocalOcr, 0)]
-    [InlineData(true, 0.9, PdfImportSource.LocalOcr, 0)]
-    [InlineData(true, 0.2, PdfImportSource.CloudOcr, 1)]
-    public async Task CloudRequiresConsentAndDegradedLocalOutput(bool consent, double confidence, PdfImportSource source, int calls)
+    [InlineData(false, 1, 0.2, PdfImportSource.LocalOcr, 0)]
+    [InlineData(true, 1, 0.9, PdfImportSource.LocalOcr, 0)]
+    [InlineData(true, 2, 0.2, PdfImportSource.LocalOcr, 0)]
+    [InlineData(true, 1, 0.2, PdfImportSource.CloudOcr, 1)]
+    public async Task CloudRequiresConsentAndDegradedLocalOutput(bool consent, int selectedPage, double confidence, PdfImportSource source, int calls)
     {
         using var bitmap = new SKBitmap(20, 20);
         using var image = SKImage.FromBitmap(bitmap);
@@ -39,7 +40,7 @@ public sealed class PdfStandardsImporterTests
         var proxy = new Proxy();
         await WithPdf(builder.Build(), async path =>
         {
-            var result = await new PdfStandardsImporter(new Ocr(confidence), proxy).ImportAsync(path, new(consent));
+            var result = await new PdfStandardsImporter(new Ocr(confidence), proxy).ImportAsync(path, new(consent, CloudPages: new HashSet<int> { selectedPage }));
             Assert.Equal(source, Assert.Single(result.Pages).Source);
             Assert.Equal(calls, proxy.Calls);
         });

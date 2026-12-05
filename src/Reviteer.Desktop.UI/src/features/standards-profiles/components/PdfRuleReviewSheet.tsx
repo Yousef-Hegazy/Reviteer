@@ -1,4 +1,5 @@
-import { RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
@@ -11,6 +12,8 @@ import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore
 import { Button } from '@/shared/ui/button';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { cn } from '@/shared/ui/cn';
+import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import {
   Select,
@@ -83,6 +86,7 @@ export function PdfRuleReviewSheet() {
   const pdfFileName = useStandardsStore((s) => s.pdfFileName);
   const pdfFilePath = useStandardsStore((s) => s.pdfFilePath);
   const usedCloudOcr = useStandardsStore((s) => s.usedCloudOcr);
+  const cloudAvailable = useStandardsStore((s) => s.cloudOcrAvailable);
   const cloudChecksRemaining = useStandardsStore((s) => s.cloudChecksRemaining);
   const extractedRules = useStandardsStore((s) => s.extractedRules);
   const toggleRuleSelected = useStandardsStore((s) => s.toggleRuleSelected);
@@ -90,6 +94,15 @@ export function PdfRuleReviewSheet() {
   const updateRuleTarget = useStandardsStore((s) => s.updateRuleTarget);
   const applyRescanResult = useStandardsStore((s) => s.applyRescanResult);
 
+  const [cloudPages, setCloudPages] = useState<number[]>([]);
+  const pages = [...new Set(extractedRules.map((rule) => rule.pageNumber))];
+  const aiCheck = useMutation({
+    mutationFn: async () => ({ filePath: pdfFilePath, result: await photinoBridge.invoke<{ findings: { id: string; status: 'supported' | 'uncertain' | 'conflict' }[] }>(
+      'standards.crossCheckRules',
+      { filePath: pdfFilePath, ruleIds: extractedRules.filter((rule) => rule.selected).map((rule) => rule.id), excerptConsent: true },
+      120_000,
+    ) }),
+  });
   const rescanMutation = useRescanPdfRulesMutation();
   const confirmMutation = useConfirmPdfRulesMutation();
 
@@ -105,8 +118,10 @@ export function PdfRuleReviewSheet() {
     try {
       const result = await rescanMutation.mutateAsync({
         filePath: pdfFilePath,
-        rules: extractedRules,
+        pageNumbers: cloudPages,
       });
+      aiCheck.reset();
+      setCloudPages([]);
       applyRescanResult(result);
       toast.success(t('standards.toasts.cloudRescanDone'));
     } catch (error) {
@@ -179,6 +194,55 @@ export function PdfRuleReviewSheet() {
           </div>
         </div>
 
+        <div className="flex flex-wrap gap-2 px-6 pb-4">
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button type="button" variant="outline" size="sm" disabled={selectedCount === 0 || selectedCount > 20 || aiCheck.isPending}>
+                {t('standards.pdfSheet.checkAi')}
+              </Button>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{t('standards.pdfSheet.checkAi')}</DialogTitle>
+                <DialogDescription>{t('standards.pdfSheet.aiConsent')}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <DialogClose asChild><Button type="button" variant="outline">{t('standards.actions.cancel')}</Button></DialogClose>
+                <DialogClose asChild><Button type="button" onClick={() => aiCheck.mutate()}>{t('standards.pdfSheet.checkAi')}</Button></DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+          {reviewCount > 0 && cloudAvailable && (
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button type="button" variant="outline" size="sm" disabled={cloudChecksRemaining === 0 || rescanMutation.isPending}
+                  onClick={() => setCloudPages([])}>{t('standards.pdfSheet.rescanLowConfidence')}</Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>{t('standards.pdfSheet.rescanLowConfidence')}</DialogTitle>
+                  <DialogDescription>{t('standards.pdfSheet.cloudConsent')}</DialogDescription>
+                </DialogHeader>
+                <div className="max-h-48 space-y-2 overflow-y-auto">
+                  {pages.map((page) => (
+                    <label key={page} className="flex items-center gap-2">
+                      <Checkbox checked={cloudPages.includes(page)} onCheckedChange={(checked) =>
+                        setCloudPages((current) => checked ? [...current, page] : current.filter((value) => value !== page))} />
+                      {t('standards.pdfSheet.cloudPage', { page })}
+                    </label>
+                  ))}
+                </div>
+                <DialogFooter>
+                  <DialogClose asChild><Button type="button" variant="outline">{t('standards.actions.cancel')}</Button></DialogClose>
+                  <DialogClose asChild><Button type="button" disabled={cloudPages.length === 0 || cloudPages.length > 20}
+                    onClick={() => void handleRescan()}>{t('standards.pdfSheet.rescanLowConfidence')}</Button></DialogClose>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+        </div>
+        {reviewCount > 0 && !cloudAvailable && <p className="px-6 pb-4 text-xs text-muted-foreground">{t('standards.pdfSheet.cloudUnavailable')}</p>}
+        {aiCheck.isError && <p role="alert" className="px-6 pb-4 text-sm text-status-red">{t('standards.pdfSheet.aiFailed')}</p>}
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
           <div className="border-y border-border">
             <Table>
@@ -205,7 +269,10 @@ export function PdfRuleReviewSheet() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {extractedRules.map((rule) => (
+                {extractedRules.map((rule) => {
+                  const finding = aiCheck.data?.filePath === pdfFilePath
+                    ? aiCheck.data.result.findings.find((item) => item.id === rule.id) : undefined;
+                  return (
                   <TableRow key={rule.id}>
                     <TableCell>
                       <Checkbox
@@ -217,7 +284,11 @@ export function PdfRuleReviewSheet() {
                       />
                     </TableCell>
                     <TableCell className="text-[13px] text-foreground">
-                      {rule.sourceLabel} · {rule.extractedText}
+                      <span>{t('standards.pdfSheet.cloudPage', { page: rule.pageNumber })}</span>
+                      <p><bdi>{rule.extractedText}</bdi></p>
+                      {finding && <p className={finding.status === 'supported' ? 'text-status-green' : 'text-status-amber'}>
+                        {t(`standards.pdfSheet.${finding.status}`)}
+                      </p>}
                     </TableCell>
                     <TableCell>
                       {rule.targetKind === 'layer' ? (
@@ -257,42 +328,24 @@ export function PdfRuleReviewSheet() {
                       <ConfidenceDot rule={rule} />
                     </TableCell>
                   </TableRow>
-                ))}
+                ); })}
               </TableBody>
             </Table>
           </div>
         </div>
 
         <SheetFooter className="flex-row items-center justify-between border-t border-border px-6 py-4 sm:justify-between">
-          <span className="text-xs text-muted-foreground tabular-nums">
+          {cloudChecksRemaining !== null && <span className="text-xs text-muted-foreground tabular-nums">
             {t('standards.pdfSheet.cloudQuota', { count: cloudChecksRemaining })}
-          </span>
+          </span>}
           <div className="flex items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={closeDrawer}>
               {t('standards.actions.cancel')}
             </Button>
-            {reviewCount > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={cloudChecksRemaining <= 0 || rescanMutation.isPending}
-                onClick={handleRescan}
-              >
-                <RefreshCw
-                  className={cn(
-                    'me-1.5 h-3.5 w-3.5',
-                    rescanMutation.isPending && 'animate-spin',
-                  )}
-                  aria-hidden="true"
-                />
-                {t('standards.pdfSheet.rescanLowConfidence')}
-              </Button>
-            )}
             <Button
               type="button"
               size="sm"
-              disabled={selectedCount === 0 || confirmMutation.isPending}
+              disabled={selectedCount === 0 || confirmMutation.isPending || aiCheck.isPending || rescanMutation.isPending}
               onClick={handleConfirmSave}
             >
               {t('standards.pdfSheet.saveToProfile')}

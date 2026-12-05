@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.StandardsIpc;
 using Reviteer.Enrichment.Features.ComplianceAdvisories;
 using Reviteer.Enrichment.Features.DeterministicMapping;
 using Reviteer.GeometryEngine.Features.MultiStoryStacking;
@@ -300,11 +301,17 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<ICadPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
         services.AddSingleton<IOutputPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
         services.AddSingleton<IPdfPicker>(sp => sp.GetRequiredService<NativeCadPicker>());
+        services.AddSingleton(sp => new RevitTemplateLibrary(
+            sp.GetRequiredService<TrustedPathGuard>(),
+            (roots.GetValueOrDefault(PipelineFileRole.Template) ?? []).ToArray(),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Reviteer", "Templates")));
+        services.AddSingleton<IIpcRequestHandler, RevitTemplatesHandler>();
         services.AddSingleton(sp => new ProfileCatalog(
             roots.GetValueOrDefault(PipelineFileRole.Profile) ?? [],
             sp.GetRequiredService<IFirmProfileLoader>(),
             sp.GetRequiredService<TrustedPathGuard>(),
-            roots.GetValueOrDefault(PipelineFileRole.Template)));
+            roots.GetValueOrDefault(PipelineFileRole.Template),
+            sp.GetRequiredService<RevitTemplateLibrary>()));
         services.AddSingleton<IIpcRequestHandler, BrowseCadHandler>();
         services.AddSingleton<IIpcRequestHandler, BrowseOutputHandler>();
         services.AddSingleton<IIpcRequestHandler, ResolveOutputPathHandler>();

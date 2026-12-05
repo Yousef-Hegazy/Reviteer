@@ -112,15 +112,16 @@ public sealed class ImportPdfStandardsHandler(
                 cancellationToken.ThrowIfCancellationRequested();
                 var result = await importer.ImportAsync(
                     validatedPath,
-                    new PdfImportOptions(CloudConsent: payload.CloudConsent),
+                    new PdfImportOptions(),
                     (processed, total) => progress.Writer.TryWrite((processed, total)),
                     cancellationToken).ConfigureAwait(false);
                 return new PdfImportExtractionResultDto(
                     FileName: Path.GetFileName(validatedPath),
                     FilePath: validatedPath,
                     UsedCloudOcr: result.Pages.Any(p => p.Source == PdfImportSource.CloudOcr),
-                    CloudChecksRemaining: 5,
-                    Rules: PdfRuleExtractor.ExtractRules(result));
+                    CloudChecksRemaining: null,
+                    Rules: PdfRuleExtractor.ExtractRules(result),
+                    CloudOcrAvailable: importer.IsCloudOcrAvailable);
             }
             finally
             {
@@ -159,13 +160,18 @@ public sealed class RecheckCloudOcrHandler(
     {
         var payload = JsonSerializer.Deserialize<RecheckCloudOcrRequest>(request.PayloadJson ?? "null", Options)
             ?? throw new JsonException("PDF recheck payload is required.");
+        if (!payload.CloudConsent || payload.PageNumbers is not { Count: > 0 and <= 20 } ||
+            payload.PageNumbers.Any(page => page <= 0))
+            return new(request.Id, false, Error: "Select pages and confirm cloud OCR first.");
+        if (!importer.IsCloudOcrAvailable)
+            return new(request.Id, false, Error: "Cloud OCR is unavailable. Continue with local results.");
         var validatedPath = guard.Validate(payload.FilePath, PipelineFileRole.Pdf);
 
         var extraction = await Task.Run(async () =>
         {
             var result = await importer.ImportAsync(
                 validatedPath,
-                new PdfImportOptions(CloudConsent: true),
+                new PdfImportOptions(CloudConsent: true, CloudPages: payload.PageNumbers.ToHashSet()),
                 cancellationToken).ConfigureAwait(false);
             var rules = PdfRuleExtractor.ExtractRules(result);
             var usedCloud = result.Pages.Any(p => p.Source == PdfImportSource.CloudOcr);
@@ -173,8 +179,9 @@ public sealed class RecheckCloudOcrHandler(
                 FileName: Path.GetFileName(validatedPath),
                 FilePath: validatedPath,
                 UsedCloudOcr: usedCloud,
-                CloudChecksRemaining: usedCloud ? 4 : 5,
-                Rules: rules);
+                CloudChecksRemaining: null,
+                Rules: rules,
+                CloudOcrAvailable: importer.IsCloudOcrAvailable);
         }, cancellationToken).ConfigureAwait(false);
 
         return new(request.Id, true, JsonSerializer.Serialize(extraction, Options));
@@ -195,10 +202,18 @@ public sealed class ConfirmPdfRulesHandler(StandardsProfileStore store) : IOrder
         var target = all.FirstOrDefault(p => string.Equals(p.Id, payload.ProfileId, StringComparison.OrdinalIgnoreCase))
             ?? (all.Count > 0 ? all[0] : throw new InvalidOperationException("No profile available."));
 
+        var selected = payload.Rules.Where(rule => rule.Selected).ToArray();
+        if (selected.Length == 0)
+            return new(request.Id, false, Error: "Approve at least one rule before saving.");
+        if (selected.Any(rule => !IsSupportedRule(rule)) ||
+            selected.Where(rule => rule.TargetKind == "default").GroupBy(rule => rule.TargetField)
+                .Any(group => group.Select(rule => rule.TargetValue).Distinct(StringComparer.Ordinal).Skip(1).Any()))
+            return new(request.Id, false, Error: "Resolve invalid or conflicting approved rules before saving.");
+
         var defaults = target.Profile.Defaults;
         var layers = target.Profile.LayerMappings;
 
-        foreach (var rule in payload.Rules.Where(r => r.Selected))
+        foreach (var rule in selected)
         {
             if (string.Equals(rule.TargetKind, "layer", StringComparison.OrdinalIgnoreCase))
             {
@@ -223,6 +238,17 @@ public sealed class ConfirmPdfRulesHandler(StandardsProfileStore store) : IOrder
         var saved = await store.SaveAsync(saveRequest, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(saved, Options));
     }
+
+    private static bool IsSupportedRule(ExtractedPdfRuleDto rule) => rule.TargetKind switch
+    {
+        "layer" => rule.TargetField is "wallsExterior" or "wallsInterior" or "parapets" or "doors" or "windows" or "columns" or "slabs" &&
+            !string.IsNullOrWhiteSpace(rule.TargetValue) && rule.TargetValue.Length <= 255 && !rule.TargetValue.Any(char.IsControl),
+        "default" => rule.TargetField is "floorToFloorGroundMm" or "floorToFloorTypicalMm" or "parapetHeightMm"
+            or "doorHeadHeightMm" or "windowSillHeightMm" or "wetAreaSlabDropMm" &&
+            double.TryParse(rule.TargetValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var numeric) &&
+            double.IsFinite(numeric) && numeric is > 0 and <= 100000,
+        _ => false
+    };
 
     private static FirmProfileLayerMappings ApplyLayerRule(
         FirmProfileLayerMappings current,

@@ -6,6 +6,7 @@ using Reviteer.Contracts;
 using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.StandardsIpc;
 using Reviteer.Standards.Features.ProfileLoader;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
@@ -39,6 +40,14 @@ public sealed class NativeCadPicker : ICadPicker, IOutputPicker, IPdfPicker
     {
         var files = await (Window ?? throw new InvalidOperationException("Window is not ready."))
             .ShowOpenFileAsync("Import PDF Standards", initialDirectory ?? string.Empty, false, [("PDF documents", ["*.pdf"])])
+            .ConfigureAwait(false);
+        return files.Length > 0 ? files[0] : null;
+    }
+
+    public async Task<string?> PickTemplateAsync()
+    {
+        var files = await (Window ?? throw new InvalidOperationException("Window is not ready."))
+            .ShowOpenFileAsync("Select Revit template", string.Empty, false, [("Revit templates", ["*.rte"])])
             .ConfigureAwait(false);
         return files.Length > 0 ? files[0] : null;
     }
@@ -264,11 +273,13 @@ public sealed class ProfileCatalog(
     IEnumerable<string> roots,
     IFirmProfileLoader loader,
     TrustedPathGuard guard,
-    IEnumerable<string>? templateRoots = null)
+    IEnumerable<string>? templateRoots = null,
+    RevitTemplateLibrary? templates = null)
 {
     public async Task<object[]> ListAsync(CancellationToken token)
     {
-        var resolvedTemplate = ResolveDefaultTemplate();
+        var resolvedTemplate = (templates is null ? null : await templates.SelectedPathAsync(token).ConfigureAwait(false))
+            ?? ResolveDefaultTemplate();
         var templateName = resolvedTemplate is null ? "" : Path.GetFileName(resolvedTemplate);
         var result = new List<object>();
         foreach (var root in roots)

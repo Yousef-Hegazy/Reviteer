@@ -9,7 +9,6 @@ import {
 } from '@/features/standards-profiles/api/standardsIpc';
 import type {
   ConfirmPdfRulesInput,
-  ExtractedPdfRule,
   SaveStandardsProfileInput,
 } from '@/features/standards-profiles/types';
 import { queryKeys } from '@/shared/query/queryClient';
@@ -53,11 +52,11 @@ export function useRescanPdfRulesMutation() {
   return useMutation({
     mutationFn: ({
       filePath,
-      rules,
+      pageNumbers,
     }: {
       filePath: string;
-      rules: readonly ExtractedPdfRule[];
-    }) => rescanLowConfidencePdfRules(filePath, rules),
+      pageNumbers: readonly number[];
+    }) => rescanLowConfidencePdfRules(filePath, pageNumbers),
   });
 }
 

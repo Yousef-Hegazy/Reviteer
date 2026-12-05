@@ -25,6 +25,15 @@ public static partial class PdfRuleExtractor
         (new Regex(@"(?:wet\s*area\s*(?:slab\s*)?drop|هبوط\s*(?:البلاطة|دورات))[^\d]{0,30}(\d{2,4})\s*(?:mm|مم)", RegexOptions.IgnoreCase | RegexOptions.Compiled), "wetAreaSlabDropMm", "Wet Area Slab Drop"),
     ];
 
+    private static string GetExcerpt(string text, Match match)
+    {
+        var lineStart = text.LastIndexOf('\n', match.Index);
+        var lineEnd = text.IndexOf('\n', match.Index + match.Length);
+        var start = Math.Max(lineStart + 1, match.Index - 65);
+        var end = Math.Min(lineEnd < 0 ? text.Length : lineEnd, match.Index + match.Length + 65);
+        return text[start..end].Trim();
+    }
+
     public static IReadOnlyList<ExtractedPdfRuleDto> ExtractRules(PdfImportResult result)
     {
         var rules = new List<ExtractedPdfRuleDto>();
@@ -61,10 +70,10 @@ public static partial class PdfRuleExtractor
 
                     rules.Add(new ExtractedPdfRuleDto(
                         Id: $"rule-{rules.Count + 1}",
-                        Selected: confidenceLevel == "high",
+                        Selected: false,
                         PageNumber: page.Number,
                         SourceLabel: $"Page {page.Number}",
-                        ExtractedText: layerName,
+                        ExtractedText: GetExcerpt(combinedText, match),
                         TargetKind: "layer",
                         TargetField: field,
                         TargetValue: layerName,
@@ -74,20 +83,20 @@ public static partial class PdfRuleExtractor
                 }
             }
 
-            foreach (var (pattern, field, label) in DimensionMatchers)
+            foreach (var (pattern, field, _) in DimensionMatchers)
             {
                 foreach (Match match in pattern.Matches(combinedText))
                 {
-                    var numericText = match.Groups[1].Value;
+                    var numericText = string.Concat(match.Groups[1].Value.Select(c => (char)('0' + char.GetNumericValue(c))));
                     var dedupeKey = $"default:{field}:{numericText}";
                     if (!seen.Add(dedupeKey)) continue;
 
                     rules.Add(new ExtractedPdfRuleDto(
                         Id: $"rule-{rules.Count + 1}",
-                        Selected: confidenceLevel == "high",
+                        Selected: false,
                         PageNumber: page.Number,
                         SourceLabel: $"Page {page.Number}",
-                        ExtractedText: $"{label}: {numericText} mm",
+                        ExtractedText: GetExcerpt(combinedText, match),
                         TargetKind: "default",
                         TargetField: field,
                         TargetValue: numericText,

@@ -36,6 +36,40 @@ public sealed class StandardsIpcTests : IDisposable
     }
 
     [Fact]
+    public async Task TemplateLibraryRejectsInvalidFilesAndReusesTheSavedSelection()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Path.Combine(tempDir, "library");
+        var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+        var library = new RevitTemplateLibrary(guard, [], directory);
+        var invalid = Path.Combine(tempDir, "invalid.rte");
+        await File.WriteAllBytesAsync(invalid, new byte[1024], token);
+        await Assert.ThrowsAsync<InvalidDataException>(() => library.ImportAsync(invalid, token));
+        Assert.Empty(await library.ListAsync(token));
+
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "Reviteer.sln")))
+            root = root.Parent ?? throw new DirectoryNotFoundException("Reviteer.sln");
+        var valid = Path.Combine(root.FullName, "templates", "reviteer-starter-metric.rte");
+        await library.ImportAsync(valid, token);
+        var item = Assert.Single(await library.ListAsync(token));
+        await library.SelectAsync(item.Id, token);
+        var reopened = new RevitTemplateLibrary(guard, [], directory);
+        Assert.Equal(item, Assert.Single(await reopened.ListAsync(token)));
+    }
+
+    [Fact]
+    public void ArabicDigitsAreNormalizedForRuleApproval()
+    {
+        var rules = PdfRuleExtractor.ExtractRules(new PdfImportResult([
+            new PdfImportPage(1, PdfImportSource.LocalOcr, "الدور الأرضي ٣٦٠٠ مم", [], 0.85, null)
+        ]));
+        var rule = Assert.Single(rules);
+        Assert.Equal("3600", rule.TargetValue);
+        Assert.False(rule.Selected);
+    }
+
+    [Fact]
     public async Task ListAllReturnsBuiltInKsaPresetsAndSavedFirmProfiles()
     {
         var services = new ServiceCollection();

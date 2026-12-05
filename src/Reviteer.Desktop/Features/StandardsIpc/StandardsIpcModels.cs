@@ -43,12 +43,14 @@ public sealed record PdfImportExtractionResultDto(
     string FileName,
     string FilePath,
     bool UsedCloudOcr,
-    int CloudChecksRemaining,
-    IReadOnlyList<ExtractedPdfRuleDto> Rules);
+    int? CloudChecksRemaining,
+    IReadOnlyList<ExtractedPdfRuleDto> Rules,
+    bool CloudOcrAvailable = false);
 
 public sealed record RecheckCloudOcrRequest(
     string FilePath,
-    IReadOnlyList<ExtractedPdfRuleDto>? Rules = null);
+    IReadOnlyList<int>? PageNumbers = null,
+    bool CloudConsent = false);
 
 public sealed record ConfirmPdfRulesRequest(
     string ProfileId,
