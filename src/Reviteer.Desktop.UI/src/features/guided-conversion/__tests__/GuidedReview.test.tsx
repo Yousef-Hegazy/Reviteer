@@ -19,12 +19,12 @@ vi.mock('@/features/guided-conversion/components/GuidedProviderFields', () => ({
 
 const budget = { estimatedMicroUsd: 1500, remainingJobs: 2 };
 
-function renderReview(connected: boolean, prepare: () => Promise<number | null>) {
+function renderReview(connected: boolean, prepare: () => Promise<number | null>, ready = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected={connected}
-        revision={4} ready={false} canPrepare preparing={false} hasDrawing
+        revision={4} ready={ready} canPrepare preparing={false} hasDrawing
         prepare={prepare} onReview={vi.fn()} />
     </QueryClientProvider>,
   );
@@ -62,4 +62,165 @@ it('uses Send for local preparation while Revit is disconnected', async () => {
   await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it('makes a complete streamed question actionable before the turn ends', async () => {
+  let resolveRun: ((value: unknown) => void) | undefined;
+  let listener: ((envelope: { id: string; ok: boolean; payloadJson?: string }) => void) | undefined;
+  vi.spyOn(photinoBridge, 'subscribe').mockImplementation((cb) => {
+    listener = cb;
+    return () => {};
+  });
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
+    const op = (payload as { operation?: string }).operation;
+    if (op === 'snapshot') return { current: true, questions: [], answers: {} };
+    if (op === 'run') return await new Promise((resolve) => { resolveRun = resolve; });
+    if (op === 'answer') return { ok: true };
+    return { ok: true };
+  });
+
+  useGuidedSession.getState().setIntent({
+    id: 'intent-stream-1',
+    revision: 4,
+    provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
+  });
+
+  renderReview(true, vi.fn().mockResolvedValue(4), true);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(resolveRun).toBeDefined());
+
+  const question = {
+    version: 1,
+    id: 'q-stream-1',
+    order: 1,
+    dependencyIds: [],
+    prompt: 'Confirm wall height for A-WALL?',
+    options: [
+      { id: 'verify', label: 'Use 3200 mm' },
+      { id: 'defer', label: 'Defer to Advanced' },
+    ],
+    recommendedOptionId: 'verify',
+    rationale: 'Matches level 1 height.',
+    evidenceIds: ['A-WALL'],
+    uncertainty: null,
+  };
+
+  listener?.({
+    id: 'progress-1',
+    ok: true,
+    payloadJson: JSON.stringify({
+      method: 'ai.guidedQuestions',
+      intentId: 'intent-stream-1',
+      snapshot: { current: true, questions: [question], answers: {} },
+    }),
+  });
+
+  expect(await screen.findByText('Confirm wall height for A-WALL?')).toBeInTheDocument();
+  expect(screen.getByText('Checking conversion decisions…')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('radio', { name: /Use 3200 mm/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      'ai.guidedQuestions',
+      expect.objectContaining({ operation: 'answer', questionId: 'q-stream-1', optionId: 'verify' }),
+      120_000,
+    ),
+  );
+
+  resolveRun?.({ ok: true, complete: true });
+});
+
+it('labels ManagedDeepSeek batch delivery as app-managed and caps at 5 unique cards', async () => {
+  const questions = [1, 2, 3, 4, 5].map((order) => ({
+    version: 1,
+    id: `q-batch-${order}`,
+    order,
+    dependencyIds: [],
+    prompt: `Question ${order}`,
+    options: [
+      { id: 'verify', label: 'Verify' },
+      { id: 'defer', label: 'Defer' },
+    ],
+    recommendedOptionId: 'verify',
+    rationale: 'Matches profile.',
+    evidenceIds: ['A-WALL'],
+    uncertainty: null,
+  }));
+
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
+    const op = (payload as { operation?: string }).operation;
+    if (op === 'snapshot') return { current: true, questions, answers: { 'q-batch-1': 'verify' } };
+    return { ok: true };
+  });
+
+  useGuidedSession.getState().setIntent({
+    id: 'intent-batch-1',
+    revision: 4,
+    provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
+    budget,
+  });
+
+  renderReview(true, vi.fn().mockResolvedValue(4));
+  expect(await screen.findByText('Questions queued by Reviteer')).toBeInTheDocument();
+  expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
+});
+
+it('preserves pending selection, IDs, and source text when switching chat language to Arabic', async () => {
+  const question = {
+    version: 1,
+    id: 'q-lang-1',
+    order: 1,
+    dependencyIds: [],
+    prompt: 'Confirm Door_Family-01 width (900 mm)?',
+    options: [
+      { id: 'verify', label: '900 mm' },
+      { id: 'defer', label: 'Defer' },
+    ],
+    recommendedOptionId: 'verify',
+    rationale: 'Matches schedule.',
+    evidenceIds: ['Door_Family-01'],
+    uncertainty: null,
+  };
+
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
+    const op = (payload as { operation?: string }).operation;
+    if (op === 'snapshot') return { current: true, questions: [question], answers: {} };
+    return { ok: true };
+  });
+
+  useGuidedSession.getState().setIntent({
+    id: 'intent-lang-1',
+    revision: 4,
+    provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
+    budget,
+  });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <GuidedReview t={i18n.getFixedT('en')} language="en" connected revision={4} ready canPrepare
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText('Recommended')).toBeInTheDocument();
+  const radio = screen.getByRole('radio', { name: /900 mm/ });
+  fireEvent.click(radio);
+  expect(useGuidedSession.getState().selections['q-lang-1']).toBe('verify');
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <GuidedReview t={i18n.getFixedT('ar')} language="ar" connected revision={4} ready canPrepare
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByText('موصى به')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeEnabled();
+  expect(screen.getByText('Door_Family-01')).toBeInTheDocument();
+  expect(useGuidedSession.getState().selections['q-lang-1']).toBe('verify');
+  expect(useGuidedSession.getState().intent?.id).toBe('intent-lang-1');
 });

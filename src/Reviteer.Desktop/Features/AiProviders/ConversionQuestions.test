@@ -74,4 +74,37 @@ public sealed class ConversionQuestionsTests
         Assert.Equal("A-WALL", Assert.Single(published.EvidenceIds));
         Assert.Equal("verify", published.RecommendedOptionId);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplayOnReconnectPreservesOneCardPerIdChoicesAndFiveQuestionCap(bool incremental)
+    {
+        var session = new ConversionQuestionSession();
+        for (var order = 1; order <= 5; order++)
+        {
+            Assert.Single(session.Accept(Question(order), incremental: true));
+        }
+        Assert.True(session.Answer("decision-1", "verify"));
+        Assert.True(session.Answer("decision-2", "defer"));
+
+        var replayPayload = incremental
+            ? Question(1)
+            : $$"""{"version":1,"questions":[{{Question(1)}},{{Question(2)}},{{Question(3)}},{{Question(4)}},{{Question(5)}}]}""";
+        var replayed = session.Accept(replayPayload, incremental);
+        Assert.Empty(replayed);
+
+        var overflowPayload = incremental
+            ? Question(6)
+            : $$"""{"version":1,"questions":[{{Question(6)}}]}""";
+        Assert.Empty(session.Accept(overflowPayload, incremental));
+
+        var history = session.GetHistory();
+        Assert.Equal(5, history.Count);
+        Assert.Equal(5, history.Select(q => q.Id).Distinct(StringComparer.Ordinal).Count());
+        var answers = session.GetAnswers();
+        Assert.Equal("verify", answers["decision-1"]);
+        Assert.Equal("defer", answers["decision-2"]);
+        Assert.True(session.RequiresAdvancedReview);
+    }
 }
