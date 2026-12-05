@@ -1,0 +1,126 @@
+import '@/shared/i18n/i18n';
+import i18n from '@/shared/i18n/i18n';
+import { DirectionProvider } from '@radix-ui/react-direction';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
+import { AccountSheet } from '@/features/account/components/AccountSheet';
+import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import type { AccountSessionStatus } from '@/shared/contracts/generated';
+
+function renderAccountSheet(dir: 'ltr' | 'rtl' = 'ltr') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <DirectionProvider dir={dir}>
+      <QueryClientProvider client={client}>
+        <AccountSheet />
+      </QueryClientProvider>
+    </DirectionProvider>,
+  );
+}
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
+  useAccountSheetStore.getState().setOpen(true);
+});
+
+afterEach(() => {
+  useAccountSheetStore.getState().setOpen(false);
+  vi.restoreAllMocks();
+});
+
+it('renders sign-in and create-account toggle when signed out and submits auth.signIn', async () => {
+  const signedOut: AccountSessionStatus = {
+    signedIn: false,
+    entitled: false,
+    deviceHashPrefix: 'a1b2c3d4e5f6',
+  };
+  const signedIn: AccountSessionStatus = {
+    signedIn: true,
+    email: 'pilot@reviteer.app',
+    displayName: 'Pilot',
+    entitled: true,
+    remainingJobs: 4,
+    deviceHashPrefix: 'a1b2c3d4e5f6',
+  };
+
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return signedOut;
+    if (method === 'auth.signIn') return signedIn;
+    throw new Error(`Unexpected method: ${method}`);
+  });
+
+  renderAccountSheet();
+
+  const emailInput = await screen.findByLabelText('Email');
+  const passwordInput = screen.getByLabelText('Password');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+  expect(screen.getByLabelText('Name')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in instead' }));
+
+  fireEvent.change(emailInput, { target: { value: 'pilot@reviteer.app' } });
+  fireEvent.change(passwordInput, { target: { value: 'secret1234' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith('auth.signIn', {
+      email: 'pilot@reviteer.app',
+      password: 'secret1234',
+      name: null,
+      createAccount: false,
+    });
+  });
+
+  await screen.findByText('pilot@reviteer.app');
+});
+
+it('renders entitlement badge, remaining jobs, deviceHashPrefix, and signs out', async () => {
+  const signedIn: AccountSessionStatus = {
+    signedIn: true,
+    email: 'engineer@reviteer.app',
+    displayName: 'Engineer',
+    entitled: false,
+    remainingJobs: 0,
+    deviceHashPrefix: 'deadbeef1234',
+    statusReason: 'Subscription or device entitlement required',
+  };
+  const signedOut: AccountSessionStatus = {
+    signedIn: false,
+    entitled: false,
+    deviceHashPrefix: 'deadbeef1234',
+  };
+
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return signedIn;
+    if (method === 'auth.signOut') return signedOut;
+    throw new Error(`Unexpected method: ${method}`);
+  });
+
+  renderAccountSheet();
+
+  await screen.findByText('engineer@reviteer.app');
+  expect(screen.getByText('Entitlement required')).toBeInTheDocument();
+  expect(screen.getByText('0')).toBeInTheDocument();
+  expect(screen.getByText('deadbeef1234')).toBeInTheDocument();
+  expect(screen.getByText('Subscription or device entitlement required')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.signOut'));
+});
+
+it('renders Arabic RTL direction and localized labels', async () => {
+  await i18n.changeLanguage('ar');
+  vi.spyOn(photinoBridge, 'invoke').mockResolvedValue({
+    signedIn: false,
+    entitled: false,
+    deviceHashPrefix: 'a1b2c3d4e5f6',
+  } satisfies AccountSessionStatus);
+
+  renderAccountSheet('rtl');
+
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toHaveAttribute('dir', 'rtl');
+  expect(screen.getByLabelText('البريد الإلكتروني')).toBeInTheDocument();
+});

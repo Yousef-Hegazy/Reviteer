@@ -1,0 +1,167 @@
+import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
+import { Alert, AlertDescription } from '@/shared/ui/alert';
+import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/button';
+import { Input } from '@/shared/ui/input';
+import { Label } from '@/shared/ui/label';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/shared/ui/sheet';
+
+export function AccountSheet() {
+  const { t } = useTranslation();
+  const open = useAccountSheetStore((s) => s.open);
+  const setOpen = useAccountSheetStore((s) => s.setOpen);
+  const account = useAccountSession();
+
+  const [createAccount, setCreateAccount] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+
+  const status = account.data;
+  const errorMessage =
+    account.signIn.error instanceof Error
+      ? account.signIn.error.message
+      : account.signOut.error instanceof Error
+        ? account.signOut.error.message
+        : null;
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await account.signIn.mutateAsync({
+      email: email.trim(),
+      password,
+      name: createAccount ? (name.trim() || null) : null,
+      createAccount,
+    });
+    setPassword('');
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetContent className="flex flex-col gap-5 p-6">
+        <SheetHeader className="p-0 text-start">
+          <SheetTitle>{t('account.title')}</SheetTitle>
+          <SheetDescription>{t('account.subtitle')}</SheetDescription>
+        </SheetHeader>
+
+        {errorMessage && (
+          <Alert variant="destructive">
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        )}
+
+        {status?.signedIn ? (
+          <div className="flex flex-col gap-4 text-start">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {status.email ?? t('account.signedIn')}
+                </p>
+                {status.displayName && (
+                  <p className="truncate text-xs text-muted-foreground">{status.displayName}</p>
+                )}
+              </div>
+              <Badge variant={status.entitled ? 'default' : 'secondary'}>
+                {status.entitled ? t('account.entitledActive') : t('account.entitlementRequired')}
+              </Badge>
+            </div>
+
+            {status.statusReason && (
+              <Alert variant={status.entitled ? 'default' : 'destructive'}>
+                <AlertDescription>{status.statusReason}</AlertDescription>
+              </Alert>
+            )}
+
+            <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 text-xs">
+              <div>
+                <dt className="text-muted-foreground">{t('account.remainingJobs')}</dt>
+                <dd className="mt-1 font-medium text-foreground">
+                  {status.remainingJobs ?? '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">{t('account.deviceId')}</dt>
+                <dd className="mt-1 font-mono text-foreground">{status.deviceHashPrefix}</dd>
+              </div>
+            </dl>
+
+            <Button
+              type="button"
+              variant="outline"
+              disabled={account.signOut.isPending}
+              onClick={() => void account.signOut.mutateAsync()}
+            >
+              {t('account.signOut')}
+            </Button>
+          </div>
+        ) : (
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4 text-start">
+            {createAccount && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="account-name">{t('account.name')}</Label>
+                <Input
+                  id="account-name"
+                  type="text"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="account-email">{t('account.email')}</Label>
+              <Input
+                id="account-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="account-password">{t('account.password')}</Label>
+              <Input
+                id="account-password"
+                type="password"
+                required
+                autoComplete={createAccount ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+
+            {status?.deviceHashPrefix && (
+              <p className="text-xs text-muted-foreground">
+                {t('account.deviceId')}: <span className="font-mono text-foreground">{status.deviceHashPrefix}</span>
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <Button type="submit" disabled={account.signIn.isPending}>
+                {createAccount ? t('account.createAccountSubmit') : t('account.signIn')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setCreateAccount((prev) => !prev)}
+              >
+                {createAccount ? t('account.signInInstead') : t('account.createAccount')}
+              </Button>
+            </div>
+          </form>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}

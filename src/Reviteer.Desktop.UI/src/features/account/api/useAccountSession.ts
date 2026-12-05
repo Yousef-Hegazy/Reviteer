@@ -1,0 +1,50 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { create } from 'zustand';
+import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import type { AccountSessionStatus, AccountSignInRequest } from '@/shared/contracts/generated';
+
+export const ACCOUNT_STATUS_QUERY_KEY = ['account', 'status'] as const;
+
+interface AccountSheetState {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}
+
+export const useAccountSheetStore = create<AccountSheetState>((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+}));
+
+export function useAccountSession() {
+  const queryClient = useQueryClient();
+
+  const statusQuery = useQuery({
+    queryKey: ACCOUNT_STATUS_QUERY_KEY,
+    queryFn: () => photinoBridge.invoke<AccountSessionStatus>('auth.status'),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const signInMutation = useMutation({
+    mutationFn: (request: AccountSignInRequest) =>
+      photinoBridge.invoke<AccountSessionStatus>('auth.signIn', request),
+    onSuccess: (data) => {
+      queryClient.setQueryData(ACCOUNT_STATUS_QUERY_KEY, data);
+      void queryClient.invalidateQueries({ queryKey: ['ai-providers'] });
+    },
+  });
+
+  const signOutMutation = useMutation({
+    mutationFn: () => photinoBridge.invoke<AccountSessionStatus>('auth.signOut'),
+    onSuccess: (data) => {
+      queryClient.setQueryData(ACCOUNT_STATUS_QUERY_KEY, data);
+      void queryClient.invalidateQueries({ queryKey: ['ai-providers'] });
+    },
+  });
+
+  return {
+    ...statusQuery,
+    signIn: signInMutation,
+    signOut: signOutMutation,
+  };
+}

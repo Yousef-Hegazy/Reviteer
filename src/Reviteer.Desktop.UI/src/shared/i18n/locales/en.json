@@ -16,6 +16,23 @@
     "mode2d": "2D Plan",
     "mode3d": "3D Orbit"
   },
+  "account": {
+    "title": "Reviteer Account",
+    "subtitle": "Sign in to check your Managed DeepSeek allowance and device entitlement.",
+    "email": "Email",
+    "password": "Password",
+    "name": "Name",
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "signedIn": "Signed in",
+    "createAccount": "Create account",
+    "createAccountSubmit": "Create account",
+    "signInInstead": "Sign in instead",
+    "entitledActive": "Active",
+    "entitlementRequired": "Entitlement required",
+    "remainingJobs": "Remaining monthly jobs",
+    "deviceId": "Device ID"
+  },
   "common": {
     "close": "Close"
   },

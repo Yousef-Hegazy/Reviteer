@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { DirectionProvider } from '@radix-ui/react-direction';
+import { AccountSheet } from '@/features/account/components/AccountSheet';
 import { EnvironmentHealthAlert } from '@/features/environment-health/components/EnvironmentHealth';
 import { GuidedConversionPanel } from '@/features/guided-conversion/components/GuidedConversionPanel';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
@@ -61,6 +62,7 @@ export function App() {
             )}
           </main>
         </div>
+        <AccountSheet />
         <Toaster theme={theme} dir={dir} />
       </TooltipProvider>
     </DirectionProvider>

@@ -1,5 +1,6 @@
 import { Moon, RefreshCw, Sun, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { ConversionModeSelect } from '@/features/guided-conversion/components/ConversionModeSelect';
 import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
 import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
@@ -21,6 +22,7 @@ export function HealthShell() {
   const setTheme = useShellStore((s) => s.setTheme);
   const setLocale = useShellStore((s) => s.setLocale);
   const setActiveView = useShellStore((s) => s.setActiveView);
+  const setAccountOpen = useAccountSheetStore((s) => s.setOpen);
 
   const { data, isFetching, isError, refetch } = usePingQuery();
   const revit = useRevitStatus();
@@ -184,7 +186,7 @@ export function HealthShell() {
           variant="default"
           size="icon-sm"
           className="rounded-xl"
-          onClick={() => setActiveView('settings')}
+          onClick={() => setAccountOpen(true)}
           aria-label={t('app.accountSettings')}
         >
           <User className="h-3.5 w-3.5" aria-hidden="true" />

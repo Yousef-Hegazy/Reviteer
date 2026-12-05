@@ -16,6 +16,23 @@
     "mode2d": "مخطط ثنائي الأبعاد",
     "mode3d": "عرض ثلاثي الأبعاد"
   },
+  "account": {
+    "title": "حساب Reviteer",
+    "subtitle": "سجّل الدخول للتحقق من رصيد DeepSeek المُدار وأهلية الجهاز.",
+    "email": "البريد الإلكتروني",
+    "password": "كلمة المرور",
+    "name": "الاسم",
+    "signIn": "تسجيل الدخول",
+    "signOut": "تسجيل الخروج",
+    "signedIn": "تم تسجيل الدخول",
+    "createAccount": "إنشاء حساب",
+    "createAccountSubmit": "إنشاء حساب",
+    "signInInstead": "تسجيل الدخول بدلاً من ذلك",
+    "entitledActive": "نشط",
+    "entitlementRequired": "مطلوب اشتراك أو تفعيل",
+    "remainingJobs": "المهام الشهرية المتبقية",
+    "deviceId": "معرف الجهاز"
+  },
   "common": {
     "close": "إغلاق"
   },
