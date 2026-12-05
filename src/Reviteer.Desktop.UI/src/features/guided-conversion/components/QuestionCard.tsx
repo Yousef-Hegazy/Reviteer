@@ -29,13 +29,13 @@ export function QuestionCard({ question, selected, answer, disabled, t, onSelect
   return (
     <Card className="min-w-0 py-3">
       <CardContent className="space-y-3 px-3">
-        <h3 id={id} className="font-semibold break-words"><bdi>{question.prompt}</bdi></h3>
+        <h3 id={id} className="font-semibold break-words"><bdi dir="auto">{question.prompt}</bdi></h3>
         {(question.evidenceIds.length > 0 || question.uncertainty) && (
           <div className="space-y-1 text-sm text-muted-foreground">
             <div className="flex flex-wrap gap-1">
-              {question.evidenceIds.map((evidence) => <Badge key={evidence} variant="outline"><bdi>{evidence}</bdi></Badge>)}
+              {question.evidenceIds.map((evidence) => <Badge key={evidence} variant="outline"><bdi dir="auto">{evidence}</bdi></Badge>)}
             </div>
-            {question.uncertainty && <p><bdi>{question.uncertainty}</bdi></p>}
+            {question.uncertainty && <p><bdi dir="auto">{question.uncertainty}</bdi></p>}
           </div>
         )}
         <RadioGroup aria-labelledby={id} value={answer ?? selected ?? ''} disabled={disabled || Boolean(answer)}
@@ -49,10 +49,10 @@ export function QuestionCard({ question, selected, answer, disabled, t, onSelect
                   aria-describedby={recommended ? `${id}-rationale` : undefined} />
                 <div className="min-w-0 space-y-1">
                   <Label htmlFor={optionId} className="flex flex-wrap">
-                    <bdi>{option.label}</bdi>
+                    <bdi dir="auto">{option.label}</bdi>
                     {recommended && <Badge variant="secondary">{t('guided.recommended')}</Badge>}
                   </Label>
-                  {recommended && <p id={`${id}-rationale`} className="text-sm text-muted-foreground"><bdi>{question.rationale}</bdi></p>}
+                  {recommended && <p id={`${id}-rationale`} className="text-sm text-muted-foreground"><bdi dir="auto">{question.rationale}</bdi></p>}
                 </div>
               </div>
             );

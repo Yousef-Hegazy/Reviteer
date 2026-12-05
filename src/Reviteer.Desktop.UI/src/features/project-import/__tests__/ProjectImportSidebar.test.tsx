@@ -3,6 +3,8 @@ import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
+import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
@@ -28,8 +30,7 @@ function ViewportProbe() {
   return <div data-testid="viewport-probe">{data ? data.rawCadGraph.entities[0]?.id ?? 'loaded' : 'empty'}</div>;
 }
 
-function renderSidebar(withDrawer = false) {
-  const client = createQueryClient();
+function renderSidebar(withDrawer = false, client = createQueryClient()) {
   return {
     client,
     ...render(
@@ -64,10 +65,100 @@ describe('ProjectImportSidebar', () => {
       outputPath: 'output/Reviteer_Model.rvt',
     });
     useProjectImportStore.getState().resetProgress();
+    useGuidedSession.setState({ intent: null, selections: {} });
+    useConversionMode.setState({ mode: 'advanced', language: 'en' });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('keeps the primary action in a fixed dock after five answered clarifications', async () => {
+    const questions = Array.from({ length: 5 }, (_, index) => ({
+      version: 1,
+      id: `question-${index + 1}`,
+      order: index + 1,
+      dependencyIds: [],
+      prompt: `Clarification ${index + 1}`,
+      options: [
+        { id: 'accept', label: 'Use the detected value' },
+        { id: 'verify', label: 'Verify the source' },
+        { id: 'defer', label: 'Review in Advanced' },
+      ],
+      recommendedOptionId: 'accept',
+      rationale: 'CAD evidence supports this choice.',
+      evidenceIds: [`region-${index + 1}`],
+    }));
+    const answers = Object.fromEntries(questions.map((question, index) => [
+      question.id,
+      index === 4 ? 'verify' : 'accept',
+    ]));
+    useProjectImportStore.setState({ validationRevision: 5 });
+    useGuidedSession.getState().setIntent({
+      id: 'intent-sidebar-dock',
+      revision: 5,
+      provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
+      complete: true,
+      advanced: true,
+    });
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+      if (method === 'ai.guidedQuestions') {
+        return { current: true, questions, answers };
+      }
+      if (method === 'profiles.list') {
+        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+      }
+      return true;
+    });
+
+    renderSidebar();
+
+    const action = await screen.findByRole('button', { name: /Convert & Build/i });
+    expect(await screen.findByRole('button', { name: /Completed history \(4\)/i })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+    const dock = screen.getByTestId('project-import-action-dock');
+    const scrollBody = screen.getByTestId('project-import-scroll-body');
+    expect(dock).toContainElement(action);
+    expect(scrollBody).not.toContainElement(action);
+    expect(dock).toHaveClass('shrink-0');
+    expect(scrollBody).toHaveClass('overflow-y-auto');
+  });
+
+  it('keeps Audit enabled and routes its detail action to preflight review', async () => {
+    renderSidebar();
+
+    const auditTab = screen.getByRole('tab', { name: /Audit/i });
+    expect(auditTab).toBeEnabled();
+    fireEvent.click(auditTab);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Open Layer Mapper/i }));
+    expect(usePreflightStore.getState().drawerOpen).toBe(true);
+  });
+
+  it('groups warnings by cause and keeps the detail list collapsed until requested', () => {
+    useProjectImportStore.setState({
+      jobStatus: 'completed',
+      percent: 100,
+      warnings: [
+        'Unmapped layer: A-WALL-EXT',
+        'Unhosted opening: opening-000001',
+        '2 CAD hatch layers defaulted',
+      ],
+    });
+
+    renderSidebar();
+
+    const warnings = screen.getByRole('button', { name: 'Warnings (3)' });
+    expect(warnings).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('2 CAD hatch layers defaulted')).not.toBeInTheDocument();
+
+    fireEvent.click(warnings);
+
+    expect(screen.getByText(/Layer Mappings/)).toBeInTheDocument();
+    expect(screen.getByText(/Key Defaults/)).toBeInTheDocument();
+    expect(screen.getByText('1 unhosted openings — skipped or review in Exceptions')).toBeInTheDocument();
+    expect(screen.getByText('2 CAD hatch layers defaulted')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Review & Map/i })).toBeEnabled();
   });
 
   it('accepts dropped DWG/DXF files, shows status badges, and starts conversion', async () => {
@@ -124,6 +215,7 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
 
     await waitFor(() => expect(screen.getByText('100%')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Warnings (1)' }));
     expect(screen.getByText('2 CAD hatch layers defaulted')).toBeInTheDocument();
   });
 
@@ -273,6 +365,7 @@ describe('ProjectImportSidebar', () => {
     expect(noMappedText.className).toContain('whitespace-normal');
     expect(noMappedText.className).toContain('break-words');
 
+    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
     const reviewBtn = screen.getByRole('button', { name: /2 unmapped layers — Review & Map/i });
     const openMapperBtn = screen.getByRole('button', { name: 'Open Layer Mapper' });
     expect(openMapperBtn).toBeInTheDocument();
@@ -324,6 +417,7 @@ describe('ProjectImportSidebar', () => {
 
     renderSidebar();
 
+    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
     expect(
       screen.getByText('8 unhosted openings — skipped or review in Exceptions'),
     ).toBeInTheDocument();
@@ -378,6 +472,7 @@ describe('ProjectImportSidebar', () => {
     expect(screen.queryByText('Revit build succeeded')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
     fireEvent.click(screen.getByRole('button', { name: /1 unmapped layers — Review & Map/i }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getAllByText('Loading pre-flight diagnostics…').length).toBeGreaterThan(0);
@@ -669,6 +764,7 @@ describe('ProjectImportSidebar', () => {
     await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Warnings/ }));
     fireEvent.click(await screen.findByRole('button', { name: /1 unmapped layers — Review & Map/i }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText('0 Ready').length).toBeGreaterThan(0));
