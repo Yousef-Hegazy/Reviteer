@@ -16,6 +16,7 @@ import { CoordinationDecisionCard } from '@/features/project-import/components/C
 import { FirmProfileSection } from '@/features/project-import/components/FirmProfileSection';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
+import { PreflightSummaryCard } from '@/features/preflight-exceptions/components/PreflightSummaryCard';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import {
   usePreflightDiagnosticsQuery,
@@ -145,7 +146,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
             <TabsTrigger value="layers" className="text-xs">
               {t('projectImport.tabs.layers')}
             </TabsTrigger>
-            <TabsTrigger value="audit" className="text-xs" disabled>
+            <TabsTrigger value="audit" className="text-xs" onClick={() => setActiveTab('audit')}>
               {t('projectImport.tabs.audit')}
             </TabsTrigger>
           </TabsList>
@@ -169,35 +170,12 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
         <TabsContent value="layers" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"><LayerControls /></TabsContent>
 
         <TabsContent value="import" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div data-testid="project-import-scroll-body" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
             <div className="min-w-0 space-y-3 p-3">
               <CadIntakeSection />
               <FirmProfileSection />
               <AdvancedClarifications />
               <CoordinationDecisionCard isFetching={coordinationQuery.isFetching} />
-
-              <div className="flex min-w-0 items-center gap-2">
-                <Button
-                  type="button"
-                  className="min-w-0 flex-1 text-xs"
-                  disabled={!canExecute || startMutation.isPending || isScopeBlocked || isCoordinationBlocked}
-                  onClick={handleConvert}
-                >
-                  <Zap className="size-3.5" aria-hidden="true" />
-                  <span>{t('projectImport.convertAndBuild')}</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="shrink-0 text-xs"
-                  disabled={!canExecute || validateMutation.isPending}
-                  onClick={handleValidate}
-                >
-                  <CheckSquare className="size-3.5" aria-hidden="true" />
-                  <span>{t('projectImport.validate')}</span>
-                </Button>
-              </div>
 
               {hasValidatedCurrentInputs && diagnosticsQuery.isFetching && !diagnostics && (
                 <Alert className="min-w-0 border-border bg-muted px-2.5 py-2">
@@ -246,6 +224,60 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
             </div>
           </div>
         </TabsContent>
+
+        <TabsContent value="audit" className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+          <div className="min-w-0 space-y-2 p-3">
+            {diagnostics ? (
+              <PreflightSummaryCard
+                buildSummary={diagnostics.buildSummary}
+                excludedSummary={diagnostics.excludedSummary}
+                unknownLayers={diagnostics.unknownLayers}
+                regions={diagnostics.regions}
+                selectedRegionId={diagnostics.selectedRegionId}
+                amberCount={diagnostics.amberCount}
+                canBuildModel={diagnostics.redCount === 0 && buildableCount > 0}
+              />
+            ) : (
+              <Alert className="min-w-0 border-border bg-muted px-2.5 py-2">
+                <AlertDescription className="min-w-0 text-xs text-muted-foreground">
+                  {t('preflight.validationRequired')}
+                </AlertDescription>
+              </Alert>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
+            >
+              {t('preflight.openLayerMapper')}
+            </Button>
+          </div>
+        </TabsContent>
+
+        <div data-testid="project-import-action-dock" className="flex shrink-0 items-center gap-2 border-t border-border bg-card p-3">
+          <Button
+            type="button"
+            className="min-w-0 flex-1 text-xs"
+            disabled={!canExecute || startMutation.isPending || isScopeBlocked || isCoordinationBlocked}
+            onClick={handleConvert}
+          >
+            <Zap className="size-3.5" aria-hidden="true" />
+            <span>{t('projectImport.convertAndBuild')}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            className="shrink-0 text-xs"
+            disabled={!canExecute || validateMutation.isPending}
+            onClick={handleValidate}
+          >
+            <CheckSquare className="size-3.5" aria-hidden="true" />
+            <span>{t('projectImport.validate')}</span>
+          </Button>
+        </div>
       </Tabs>
 
       <ProfileRulesSheet />

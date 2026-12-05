@@ -108,7 +108,9 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
   const revitVersion = revitInfo?.preferredVersion ?? '2027';
   const unmapped = warnings.filter(w => w.startsWith('Unmapped layer:'));
   const unhostedOpenings = warnings.filter(w => w.startsWith('Unhosted opening:'));
-  const otherWarnings = warnings.filter(w => !w.startsWith('Unmapped layer:') && !w.startsWith('Unhosted opening:'));
+  const remainingWarnings = warnings.filter(w => !w.startsWith('Unmapped layer:') && !w.startsWith('Unhosted opening:'));
+  const defaultedWarnings = remainingWarnings.filter((warning) => /\b(default(?:ed)?|assumption)\b/i.test(warning));
+  const otherWarnings = remainingWarnings.filter((warning) => !defaultedWarnings.includes(warning));
 
   if (jobStatus === 'idle') {
     return null;
@@ -145,31 +147,55 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
             : 'bg-primary';
 
   const warningDetails = (
-    <>
-      {(otherWarnings.length > 0 || unhostedOpenings.length > 0) && (
-        <ul className="w-full min-w-0 space-y-1">
-          {otherWarnings.map((warning) => (
-            <li key={warning} className="whitespace-normal break-words">{warning}</li>
-          ))}
-          {unhostedOpenings.length > 0 && (
-            <li className="whitespace-normal break-words">
-              {t('projectImport.unhostedOpeningsSummary', { count: unhostedOpenings.length })}
-            </li>
-          )}
-        </ul>
-      )}
+    <div className="space-y-2">
       {unmapped.length > 0 && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="h-auto max-w-full whitespace-normal break-words py-1 text-start"
-          onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
-        >
-          {t('preflight.reviewLayers', { count: unmapped.length })}
-        </Button>
+        <section className="space-y-1.5 rounded-md border border-status-amber-border bg-card p-2">
+          <h4 className="font-semibold">{t('projectImport.layerMappingsHeading')} ({unmapped.length})</h4>
+          <ul className="space-y-1">
+            {unmapped.map((warning) => <li key={warning} className="whitespace-normal break-words"><bdi dir="auto">{warning}</bdi></li>)}
+          </ul>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="h-auto max-w-full whitespace-normal break-words py-1 text-start"
+            onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
+          >
+            {t('preflight.reviewLayers', { count: unmapped.length })}
+          </Button>
+        </section>
       )}
-    </>
+      {unhostedOpenings.length > 0 && (
+        <section className="space-y-1 rounded-md border border-status-amber-border bg-card p-2">
+          <h4 className="font-semibold">{t('projectImport.warningGroupUnhosted', {
+            count: unhostedOpenings.length,
+            defaultValue: `Unhosted openings (${unhostedOpenings.length})`,
+          })}</h4>
+          <p className="whitespace-normal break-words">
+            {t('projectImport.unhostedOpeningsSummary', { count: unhostedOpenings.length })}
+          </p>
+        </section>
+      )}
+      {defaultedWarnings.length > 0 && (
+        <section className="space-y-1 rounded-md border border-status-amber-border bg-card p-2">
+          <h4 className="font-semibold">{t('projectImport.defaultsHeading')} ({defaultedWarnings.length})</h4>
+          <ul className="space-y-1">
+            {defaultedWarnings.map((warning) => <li key={warning} className="whitespace-normal break-words"><bdi dir="auto">{warning}</bdi></li>)}
+          </ul>
+        </section>
+      )}
+      {otherWarnings.length > 0 && (
+        <section className="space-y-1 rounded-md border border-status-amber-border bg-card p-2">
+          <h4 className="font-semibold">{t('projectImport.warningGroupOther', {
+            count: otherWarnings.length,
+            defaultValue: `Other notes (${otherWarnings.length})`,
+          })}</h4>
+          <ul className="space-y-1">
+            {otherWarnings.map((warning) => <li key={warning} className="whitespace-normal break-words"><bdi dir="auto">{warning}</bdi></li>)}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 
   return (
@@ -330,7 +356,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
         ))}
       </ul>}
 
-      {warnings.length > 0 && (compact ? (
+      {warnings.length > 0 && (
         <Collapsible className="rounded-md border border-status-amber-border bg-status-amber-bg text-status-amber">
           <CollapsibleTrigger asChild>
             <Button type="button" variant="ghost" size="sm"
@@ -347,14 +373,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
             </div>
           </CollapsibleContent>
         </Collapsible>
-      ) : (
-        <Alert className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
-          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          <AlertDescription className="min-w-0 text-xs text-status-amber">
-            {warningDetails}
-          </AlertDescription>
-        </Alert>
-      ))}
+      )}
 
       {error === 'REVIT_NOT_CONNECTED' && <div className="min-w-0 space-y-2 rounded-md border bg-card p-3 text-xs">
         {revitInfo?.state === 'addin_not_registered' || revitInfo?.state === 'addin_assembly_missing' ? (
