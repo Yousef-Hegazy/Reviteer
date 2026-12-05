@@ -26,15 +26,28 @@ public interface IManagedSessionCredentialProvider
     Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>Reads a pilot session provisioned by Reviteer auth, encrypted to the current Windows user.</summary>
+/// <summary>Reads and persists a pilot session provisioned by Reviteer auth, encrypted to the current Windows user.</summary>
 public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath = null) : IManagedSessionCredentialProvider
 {
     private sealed record StoredSession(string SessionToken, string HardwareFingerprintHash, DateTimeOffset ExpiresAtUtc);
     private static readonly JsonSerializerOptions SessionJson = new(JsonSerializerDefaults.Web);
 
+    public string ResolveSessionPath()
+    {
+        if (!string.IsNullOrWhiteSpace(sessionPath))
+            return sessionPath;
+        var envPath = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_SESSION_FILE");
+        if (!string.IsNullOrWhiteSpace(envPath))
+            return envPath;
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Reviteer",
+            "managed-session.bin");
+    }
+
     public async Task<ManagedSessionCredential?> GetSessionCredentialAsync(CancellationToken cancellationToken)
     {
-        var path = sessionPath ?? Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_SESSION_FILE");
+        var path = ResolveSessionPath();
         if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
             return null;
         try
@@ -56,6 +69,34 @@ public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath 
         {
             return null;
         }
+    }
+
+    public async Task SaveSessionAsync(
+        string sessionToken,
+        string hardwareFingerprintHash,
+        DateTimeOffset expiresAtUtc,
+        CancellationToken cancellationToken)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("DPAPI session storage requires Windows.");
+
+        var path = ResolveSessionPath();
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(directory))
+            Directory.CreateDirectory(directory);
+
+        var payload = JsonSerializer.Serialize(
+            new StoredSession(sessionToken, hardwareFingerprintHash, expiresAtUtc),
+            SessionJson);
+        var protectedBytes = OcrSessionTokenProtection.Protect(payload);
+        await File.WriteAllBytesAsync(path, protectedBytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    public void ClearSession()
+    {
+        var path = ResolveSessionPath();
+        if (File.Exists(path))
+            File.Delete(path);
     }
 }
 
@@ -103,9 +144,29 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
 
     public bool IsConfigured =>
         options.ManagedInferenceEnabled
-        && !string.IsNullOrWhiteSpace(options.ProxyBaseUrl)
-        && Uri.TryCreate(options.ProxyBaseUrl, UriKind.Absolute, out var uri)
-        && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        && IsAllowedGatewayUrl(options.ProxyBaseUrl);
+
+    internal static bool IsAllowedGatewayUrl(string? proxyBaseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(proxyBaseUrl)
+            || !Uri.TryCreate(proxyBaseUrl, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+#if DEBUG
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+#endif
+        return false;
+    }
 
     public bool CanHandle(AiProviderKind providerKind) =>
         providerKind == AiProviderKind.ManagedDeepSeek;
@@ -418,7 +479,14 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
     public static ManagedAiGatewayOptions ReadOptionsFromEnvironment()
     {
         var url = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL");
-        var enabled = string.Equals(Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED"), "1", StringComparison.Ordinal);
+        var enabledRaw = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED");
+#if DEBUG
+        if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(enabledRaw))
+        {
+            return new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true);
+        }
+#endif
+        var enabled = string.Equals(enabledRaw, "1", StringComparison.Ordinal);
         return new ManagedAiGatewayOptions(url, enabled);
     }
 

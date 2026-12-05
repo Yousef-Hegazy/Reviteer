@@ -1,0 +1,333 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.Health;
+
+namespace Reviteer.Desktop.Features.AiProviders;
+
+[SupportedOSPlatform("windows")]
+public sealed class ManagedAccountService : IDisposable
+{
+    private const string DeviceSalt = "reviteer-device-v1:";
+    private static readonly TimeSpan DefaultSessionLifetime = TimeSpan.FromDays(7);
+
+    private readonly ManagedAiGatewayOptions options;
+    private readonly DefaultManagedSessionCredentialProvider sessionProvider;
+    private readonly HttpClient httpClient;
+    private readonly string deviceHash;
+    private readonly string deviceHashPrefix;
+
+    private string? cachedEmail;
+    private string? cachedDisplayName;
+
+    public ManagedAccountService(
+        ManagedAiGatewayOptions options,
+        DefaultManagedSessionCredentialProvider sessionProvider,
+        HttpMessageHandler? messageHandler = null)
+    {
+        this.options = options ?? throw new ArgumentNullException(nameof(options));
+        this.sessionProvider = sessionProvider ?? throw new ArgumentNullException(nameof(sessionProvider));
+        httpClient = messageHandler is null
+            ? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) }
+            : new HttpClient(messageHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+        deviceHash = ComputeDeviceHash();
+        deviceHashPrefix = deviceHash[..12];
+    }
+
+    public async Task<AccountSessionStatus> GetStatusAsync(CancellationToken cancellationToken)
+    {
+        if (!ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl(options.ProxyBaseUrl))
+        {
+            return new AccountSessionStatus(
+                SignedIn: false,
+                Email: null,
+                DisplayName: null,
+                Entitled: false,
+                RemainingJobs: null,
+                DeviceHashPrefix: deviceHashPrefix,
+                StatusReason: "Managed AI gateway is not configured.");
+        }
+
+        var credential = await sessionProvider.GetSessionCredentialAsync(cancellationToken).ConfigureAwait(false);
+        if (credential is null)
+        {
+            return SignedOutStatus();
+        }
+
+        return await QueryStatusWithTokenAsync(credential.SessionToken, credential.HardwareFingerprintHash, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<AccountSessionStatus> SignInAsync(AccountSignInRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl(options.ProxyBaseUrl))
+        {
+            throw new InvalidOperationException("Managed AI gateway is not configured.");
+        }
+
+        var email = request.Email?.Trim();
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(request.Password))
+        {
+            throw new ArgumentException("Email and password are required.");
+        }
+
+        var baseUri = new Uri(options.ProxyBaseUrl!, UriKind.Absolute);
+        var route = request.CreateAccount ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email";
+        var endpoint = new Uri(baseUri, route);
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        httpRequest.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
+        httpRequest.Content = request.CreateAccount
+            ? JsonContent.Create(new { email, password = request.Password, name = string.IsNullOrWhiteSpace(request.Name) ? email : request.Name.Trim() })
+            : JsonContent.Create(new { email, password = request.Password });
+
+        using var response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            var reason = ExtractAuthError(body) ?? $"Authentication failed ({(int)response.StatusCode}).";
+            throw new InvalidOperationException(reason);
+        }
+
+        var token = ExtractBearerToken(response, body);
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new InvalidOperationException("Authentication succeeded but no session token was returned.");
+        }
+
+        ExtractUserProfile(body, email);
+        await sessionProvider.SaveSessionAsync(
+            token,
+            deviceHash,
+            DateTimeOffset.UtcNow.Add(DefaultSessionLifetime),
+            cancellationToken).ConfigureAwait(false);
+
+        return await QueryStatusWithTokenAsync(token, deviceHash, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<AccountSessionStatus> SignOutAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        sessionProvider.ClearSession();
+        cachedEmail = null;
+        cachedDisplayName = null;
+        return Task.FromResult(SignedOutStatus());
+    }
+
+    private async Task<AccountSessionStatus> QueryStatusWithTokenAsync(
+        string token,
+        string activeDeviceHash,
+        CancellationToken cancellationToken)
+    {
+        var baseUri = new Uri(options.ProxyBaseUrl!, UriKind.Absolute);
+        var endpoint = new Uri(baseUri, "/v1/ai/status");
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        httpRequest.Headers.TryAddWithoutValidation("X-Reviteer-Device-Hash", activeDeviceHash);
+        httpRequest.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+
+        try
+        {
+            using var response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                sessionProvider.ClearSession();
+                cachedEmail = null;
+                cachedDisplayName = null;
+                return SignedOutStatus("Session expired. Please sign in again.");
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return new AccountSessionStatus(
+                    SignedIn: true,
+                    Email: cachedEmail,
+                    DisplayName: cachedDisplayName,
+                    Entitled: false,
+                    RemainingJobs: null,
+                    DeviceHashPrefix: deviceHashPrefix,
+                    StatusReason: $"Unable to verify entitlement ({(int)response.StatusCode}).");
+            }
+
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var entitled = root.TryGetProperty("entitled", out var entProp) && entProp.ValueKind == JsonValueKind.True;
+            int? remainingJobs = root.TryGetProperty("remainingJobs", out var remProp) && remProp.TryGetInt32(out var rem)
+                ? rem
+                : null;
+
+            return new AccountSessionStatus(
+                SignedIn: true,
+                Email: cachedEmail,
+                DisplayName: cachedDisplayName,
+                Entitled: entitled,
+                RemainingJobs: remainingJobs,
+                DeviceHashPrefix: deviceHashPrefix,
+                StatusReason: entitled ? null : "Subscription or device entitlement required");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return new AccountSessionStatus(
+                SignedIn: true,
+                Email: cachedEmail,
+                DisplayName: cachedDisplayName,
+                Entitled: false,
+                RemainingJobs: null,
+                DeviceHashPrefix: deviceHashPrefix,
+                StatusReason: "Gateway unreachable.");
+        }
+    }
+
+    private AccountSessionStatus SignedOutStatus(string? reason = null) =>
+        new(
+            SignedIn: false,
+            Email: null,
+            DisplayName: null,
+            Entitled: false,
+            RemainingJobs: null,
+            DeviceHashPrefix: deviceHashPrefix,
+            StatusReason: reason);
+
+    private void ExtractUserProfile(string body, string fallbackEmail)
+    {
+        cachedEmail = fallbackEmail;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("user", out var user) && user.ValueKind == JsonValueKind.Object)
+            {
+                if (user.TryGetProperty("email", out var emailProp) && emailProp.ValueKind == JsonValueKind.String)
+                    cachedEmail = emailProp.GetString() ?? fallbackEmail;
+                if (user.TryGetProperty("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String)
+                    cachedDisplayName = nameProp.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    private static string? ExtractBearerToken(HttpResponseMessage response, string body)
+    {
+        if (response.Headers.TryGetValues("set-auth-token", out var headerValues))
+        {
+            var headerToken = headerValues.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(headerToken))
+                return headerToken.Trim();
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("token", out var tokenProp) && tokenProp.ValueKind == JsonValueKind.String)
+                return tokenProp.GetString()?.Trim();
+        }
+        catch (JsonException)
+        {
+        }
+
+        return null;
+    }
+
+    private static string? ExtractAuthError(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
+                return msg.GetString();
+            if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
+                return err.GetString();
+        }
+        catch (JsonException)
+        {
+        }
+
+        return null;
+    }
+
+    public static string ComputeDeviceHash()
+    {
+        string? machineGuid = null;
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
+            machineGuid = key?.GetValue("MachineGuid") as string;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+        }
+
+        var raw = $"{DeviceSalt}{machineGuid ?? "unknown-guid"}:{Environment.MachineName}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
+        return Convert.ToHexStringLower(hash);
+    }
+
+    public void Dispose() => httpClient.Dispose();
+}
+
+[SupportedOSPlatform("windows")]
+public sealed class AuthStatusHandler(ManagedAccountService accountService) : IIpcRequestHandler
+{
+    public string Method => "auth.status";
+
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var status = await accountService.GetStatusAsync(cancellationToken).ConfigureAwait(false);
+        return new IpcResponseEnvelope(
+            request.Id,
+            true,
+            JsonSerializer.Serialize(status, ReviteerJsonContext.Default.AccountSessionStatus));
+    }
+}
+
+[SupportedOSPlatform("windows")]
+public sealed class AuthSignInHandler(ManagedAccountService accountService) : IOrderedIpcRequestHandler
+{
+    public string Method => "auth.signIn";
+
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Deserialize(
+            request.PayloadJson ?? "null",
+            ReviteerJsonContext.Default.AccountSignInRequest)
+            ?? throw new JsonException("Sign-in payload is required.");
+
+        try
+        {
+            var status = await accountService.SignInAsync(payload, cancellationToken).ConfigureAwait(false);
+            return new IpcResponseEnvelope(
+                request.Id,
+                true,
+                JsonSerializer.Serialize(status, ReviteerJsonContext.Default.AccountSessionStatus));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or HttpRequestException)
+        {
+            return new IpcResponseEnvelope(request.Id, false, Error: ex.Message);
+        }
+    }
+}
+
+[SupportedOSPlatform("windows")]
+public sealed class AuthSignOutHandler(ManagedAccountService accountService) : IOrderedIpcRequestHandler
+{
+    public string Method => "auth.signOut";
+
+    public async Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var status = await accountService.SignOutAsync(cancellationToken).ConfigureAwait(false);
+        return new IpcResponseEnvelope(
+            request.Id,
+            true,
+            JsonSerializer.Serialize(status, ReviteerJsonContext.Default.AccountSessionStatus));
+    }
+}

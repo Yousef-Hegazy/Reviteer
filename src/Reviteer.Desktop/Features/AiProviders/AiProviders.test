@@ -723,6 +723,103 @@ public sealed class AiProvidersTests
         }
     }
 
+    [Fact]
+    public async Task ManagedAccountService_SignsIn_PersistsDpapiSession_QueriesStatus_AndSignsOut_WithoutExposingToken()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("reviteer-auth-test-");
+        var sessionFile = Path.Combine(tempDir.FullName, "managed-session.bin");
+        const string secretBearer = "better-auth-secret-token-xyz";
+        try
+        {
+            using var handler = new StubHttpMessageHandler((req, _, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/auth/sign-in/email")
+                {
+                    var response = JsonResponse(HttpStatusCode.OK, """{"user":{"email":"pilot@reviteer.app","name":"Pilot User"}}""");
+                    response.Headers.Add("set-auth-token", secretBearer);
+                    return response;
+                }
+                if (req.RequestUri.AbsolutePath == "/v1/ai/status")
+                {
+                    return JsonResponse(HttpStatusCode.OK, """{"entitled":true,"remainingJobs":4,"monthlyJobs":5}""");
+                }
+                return JsonResponse(HttpStatusCode.NotFound, "{}");
+            });
+
+            var sessionProvider = new DefaultManagedSessionCredentialProvider(sessionFile);
+            using var accountService = new ManagedAccountService(
+                new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true),
+                sessionProvider,
+                handler);
+
+            var signInHandler = new AuthSignInHandler(accountService);
+            var statusHandler = new AuthStatusHandler(accountService);
+            var signOutHandler = new AuthSignOutHandler(accountService);
+
+            var signInResp = await signInHandler.HandleAsync(new IpcRequestEnvelope(
+                "auth-1",
+                "auth.signIn",
+                JsonSerializer.Serialize(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ReviteerJsonContext.Default.AccountSignInRequest)), ct);
+            Assert.True(signInResp.Ok);
+            Assert.DoesNotContain(secretBearer, signInResp.PayloadJson!, StringComparison.Ordinal);
+            Assert.True(File.Exists(sessionFile));
+
+            var signedIn = JsonSerializer.Deserialize(signInResp.PayloadJson!, ReviteerJsonContext.Default.AccountSessionStatus)!;
+            Assert.True(signedIn.SignedIn);
+            Assert.Equal("pilot@reviteer.app", signedIn.Email);
+            Assert.True(signedIn.Entitled);
+            Assert.Equal(4, signedIn.RemainingJobs);
+            Assert.False(string.IsNullOrWhiteSpace(signedIn.DeviceHashPrefix));
+
+            var statusResp = await statusHandler.HandleAsync(new IpcRequestEnvelope("auth-2", "auth.status"), ct);
+            Assert.True(statusResp.Ok);
+            Assert.DoesNotContain(secretBearer, statusResp.PayloadJson!, StringComparison.Ordinal);
+            var status = JsonSerializer.Deserialize(statusResp.PayloadJson!, ReviteerJsonContext.Default.AccountSessionStatus)!;
+            Assert.True(status.SignedIn);
+            Assert.True(status.Entitled);
+
+            var signOutResp = await signOutHandler.HandleAsync(new IpcRequestEnvelope("auth-3", "auth.signOut"), ct);
+            Assert.True(signOutResp.Ok);
+            Assert.False(File.Exists(sessionFile));
+            var signedOut = JsonSerializer.Deserialize(signOutResp.PayloadJson!, ReviteerJsonContext.Default.AccountSessionStatus)!;
+            Assert.False(signedOut.SignedIn);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ManagedDeepSeekGatewayClient_DebugLoopback_IsConfiguredAndDefaultsWhenEnvUnset()
+    {
+        var originalUrl = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL");
+        var originalEnabled = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED");
+        try
+        {
+            Environment.SetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL", null);
+            Environment.SetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED", null);
+
+            var defaults = ManagedDeepSeekGatewayClient.ReadOptionsFromEnvironment();
+#if DEBUG
+            Assert.True(defaults.ManagedInferenceEnabled);
+            Assert.Equal("http://127.0.0.1:8787", defaults.ProxyBaseUrl);
+            using var loopbackClient = new ManagedDeepSeekGatewayClient(defaults);
+            Assert.True(loopbackClient.IsConfigured);
+#else
+            Assert.False(defaults.ManagedInferenceEnabled);
+            using var loopbackClient = new ManagedDeepSeekGatewayClient(new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true));
+            Assert.False(loopbackClient.IsConfigured);
+#endif
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL", originalUrl);
+            Environment.SetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED", originalEnabled);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 

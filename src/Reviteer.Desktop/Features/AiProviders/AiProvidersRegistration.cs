@@ -22,8 +22,14 @@ public static class AiProvidersRegistration
             TimeProvider.System,
             sp.GetService<ILogger<ProviderProfileStore>>()));
         services.TryAddSingleton<AiJobPinRegistry>();
-        services.TryAddSingleton<IManagedSessionCredentialProvider, DefaultManagedSessionCredentialProvider>();
+        services.TryAddSingleton<DefaultManagedSessionCredentialProvider>();
+        services.TryAddSingleton<IManagedSessionCredentialProvider>(sp =>
+            sp.GetRequiredService<DefaultManagedSessionCredentialProvider>());
         services.TryAddSingleton(managedOptions ?? ManagedDeepSeekGatewayClient.ReadOptionsFromEnvironment());
+        services.TryAddSingleton<ManagedAccountService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, AuthStatusHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, AuthSignInHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, AuthSignOutHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAiProviderClient, OpenAiCompatibleProviderClient>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAiProviderClient, ManagedDeepSeekGatewayClient>());
         services.TryAddSingleton<IAiToolExecutor>(sp =>
