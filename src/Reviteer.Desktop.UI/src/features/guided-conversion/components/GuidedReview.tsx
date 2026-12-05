@@ -4,10 +4,12 @@ import { type GuidedProvider, useGuidedQuestions, useGuidedSession } from '@/fea
 import { GuidedProviderFields } from '@/features/guided-conversion/components/GuidedProviderFields';
 import { QuestionCard } from '@/features/guided-conversion/components/QuestionCard';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
-import type { LocaleCode } from '@/shared/stores/useShellStore';
+import { getLocaleDirection, type LocaleCode } from '@/shared/stores/useShellStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
-import { Checkbox } from '@/shared/ui/checkbox';
+import {
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 
@@ -25,7 +27,6 @@ export function GuidedReview({ t, language, connected, ready, revision, onReview
   const selections = useGuidedSession((s) => s.selections);
   const select = useGuidedSession((s) => s.select);
   const setMode = useConversionMode((s) => s.setMode);
-  const [consent, setConsent] = useState(false);
   const [note, setNote] = useState('');
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
   const { snapshot, mutation, answer } = useGuidedQuestions(intent);
@@ -54,19 +55,33 @@ export function GuidedReview({ t, language, connected, ready, revision, onReview
     <section className="space-y-3">
       <GuidedProviderFields t={t} locked={Boolean(intent) || busy} pinned={intent?.provider} onSelection={setProvider} />
       {!intent && (
-        <>
-          <div className="flex items-start gap-2">
-            <Checkbox id="guided-consent" checked={consent} onCheckedChange={(checked) => setConsent(checked === true)} />
-            <Label htmlFor="guided-consent" className="leading-snug">{t('guided.consent')}</Label>
-          </div>
-          <Button type="button" disabled={!connected || !ready || !consent || !provider || busy} onClick={() => {
-            if (provider) mutation.mutate({
-              kind: 'prepare',
-              consent,
-              intent: { id: crypto.randomUUID(), revision, provider },
-            });
-          }}>{t('guided.checkEstimate')}</Button>
-        </>
+        <Dialog>
+          <DialogTrigger asChild>
+            <Button type="button" disabled={!connected || !ready || !provider || busy}>
+              {t(provider?.providerKind === 'ManagedDeepSeek' ? 'guided.checkEstimate' : 'guided.setUpReview')}
+            </Button>
+          </DialogTrigger>
+          <DialogContent lang={language} dir={getLocaleDirection(language)} className="sm:max-w-sm" showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>{t('guided.permissionTitle')}</DialogTitle>
+              <DialogDescription>{t('guided.permissionBody')}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">{t('guided.permissionCancel')}</Button>
+              </DialogClose>
+              <DialogClose asChild>
+                <Button type="button" disabled={!connected || !ready || !provider || busy} onClick={() => {
+                  if (provider) mutation.mutate({
+                    kind: 'prepare',
+                    consent: true,
+                    intent: { id: crypto.randomUUID(), revision, provider },
+                  });
+                }}>{t('guided.permissionAllow')}</Button>
+              </DialogClose>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {intent && current && (
         <>

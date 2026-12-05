@@ -23,7 +23,7 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   };
 }
 
-function renderAcceptanceUi(locale: 'en' | 'ar') {
+function renderAcceptanceUi(locale: 'en' | 'ar', compact = false) {
   const client = createQueryClient();
   client.setQueryData(PREFLIGHT_QUERY_KEY, buildFallbackPreflightSnapshot());
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
@@ -33,7 +33,7 @@ function renderAcceptanceUi(locale: 'en' | 'ar') {
         <div dir={dir}>
           <PreflightStatusTrigger />
           <AmberExceptionDrawer />
-          <BuildProgressSection onRetry={vi.fn()} onRetryValidate={vi.fn()} />
+          <BuildProgressSection compact={compact} onRetry={vi.fn()} onRetryValidate={vi.fn()} />
         </div>
       </QueryClientProvider>
     </DirectionProvider>,
@@ -58,6 +58,7 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
       percent: 45,
       error: null,
       lastResult: null,
+      warnings: [],
     });
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
       if (method === 'revit.status') return { connected: true, version: '2027' };
@@ -69,6 +70,25 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(['en', 'ar'] as const)('keeps Simplified warning details collapsed in %s', async (locale) => {
+    await i18n.changeLanguage(locale);
+    const warning = '[Stairs] Confirm the stair direction.';
+    useProjectImportStore.setState({
+      jobStatus: 'validated',
+      warnings: [warning, 'Unmapped layer: TX'],
+    });
+    renderAcceptanceUi(locale, true);
+
+    const toggle = screen.getByRole('button', { name: i18n.t('guided.warningCount', { count: 2 }) });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: i18n.t('guided.warningDetails') })).toHaveTextContent(warning);
+    expect(screen.getByRole('button', { name: i18n.t('preflight.reviewLayers', { count: 1 }) })).toBeInTheDocument();
   });
 
   it.each(['en', 'ar'] as const)('supports keyboard Tab, Escape, and progress state review in %s', async (locale) => {

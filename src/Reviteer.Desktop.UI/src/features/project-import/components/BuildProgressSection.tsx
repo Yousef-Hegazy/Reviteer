@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
+  ChevronDown,
   Clock,
   ExternalLink,
   Loader2,
@@ -30,6 +31,7 @@ import type { PipelineStageItem } from '@/features/project-import/types';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 import { Progress } from '@/shared/ui/progress';
 
 function formatElapsed(elapsedMs: number): string {
@@ -71,7 +73,11 @@ function StageMarker({ state }: { state: PipelineStageItem['state'] }) {
   return <span className="size-4 shrink-0 rounded-full border border-border bg-card" />;
 }
 
-export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () => void; onRetryValidate?: () => void}) {
+export function BuildProgressSection({ onRetry, onRetryValidate, compact = false }: {
+  onRetry?: () => void;
+  onRetryValidate?: () => void;
+  compact?: boolean;
+}) {
   const { t } = useTranslation();
   const jobId = useProjectImportStore((s) => s.jobId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
@@ -138,6 +144,34 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
             ? 'bg-status-red'
             : 'bg-primary';
 
+  const warningDetails = (
+    <>
+      {(otherWarnings.length > 0 || unhostedOpenings.length > 0) && (
+        <ul className="w-full min-w-0 space-y-1">
+          {otherWarnings.map((warning) => (
+            <li key={warning} className="whitespace-normal break-words">{warning}</li>
+          ))}
+          {unhostedOpenings.length > 0 && (
+            <li className="whitespace-normal break-words">
+              {t('projectImport.unhostedOpeningsSummary', { count: unhostedOpenings.length })}
+            </li>
+          )}
+        </ul>
+      )}
+      {unmapped.length > 0 && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="h-auto max-w-full whitespace-normal break-words py-1 text-start"
+          onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
+        >
+          {t('preflight.reviewLayers', { count: unmapped.length })}
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <section
       className="min-w-0 space-y-2.5 rounded-lg border border-border bg-muted p-3"
@@ -147,12 +181,13 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
         <div className="flex items-center gap-1.5">
           <span className={cn('size-2 rounded-full', statusDotClass)} aria-hidden="true" />
           <h3 className="text-xs font-semibold text-foreground">
-            {isValidationMode ? t('projectImport.validationTitle') : t('projectImport.progressTitle')}
+            {compact && jobStatus === 'validated' ? t('guided.checkComplete') :
+              isValidationMode ? t('projectImport.validationTitle') : t('projectImport.progressTitle')}
           </h3>
         </div>
-        <span className="font-mono text-xs font-semibold tabular-nums text-primary">
-          {percent}%
-        </span>
+        {(!compact || jobStatus === 'validating' || jobStatus === 'running') && (
+          <span className="font-mono text-xs font-semibold tabular-nums text-primary">{percent}%</span>
+        )}
       </div>
 
       {jobStatus === 'validating' && (
@@ -168,7 +203,7 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
           )}
         </div>
       )}
-      {jobStatus === 'validated' && (
+      {!compact && jobStatus === 'validated' && (
         <p className="text-xs font-medium text-foreground">
           {t('projectImport.validationCompleteStatus')}
         </p>
@@ -268,9 +303,11 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
         </div>
       )}
 
-      <Progress value={percent} className="h-1.5" />
+      {(!compact || jobStatus === 'validating' || jobStatus === 'running') && (
+        <Progress value={percent} className="h-1.5" />
+      )}
 
-      <ul className="space-y-2">
+      {!compact && <ul className="space-y-2">
         {stages.map((stage) => (
           <li key={stage.id} className="flex items-start gap-2">
             <div className="pt-0.5">
@@ -291,38 +328,33 @@ export function BuildProgressSection({onRetry, onRetryValidate}: {onRetry?: () =
             </div>
           </li>
         ))}
-      </ul>
+      </ul>}
 
-      {warnings.length > 0 && (
+      {warnings.length > 0 && (compact ? (
+        <Collapsible className="rounded-md border border-status-amber-border bg-status-amber-bg text-status-amber">
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="ghost" size="sm"
+              className="group h-auto w-full justify-start whitespace-normal px-2 py-1.5 text-start text-xs text-status-amber">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{t('guided.warningCount', { count: warnings.length })}</span>
+              <ChevronDown className="size-3.5 shrink-0 group-data-[state=open]:rotate-180" aria-hidden="true" />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="border-t border-status-amber-border p-2 text-xs">
+            <div role="region" aria-label={t('guided.warningDetails')} tabIndex={0}
+              className="max-h-32 space-y-2 overflow-y-auto overscroll-contain focus-visible:outline-ring">
+              {warningDetails}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      ) : (
         <Alert className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
           <AlertDescription className="min-w-0 text-xs text-status-amber">
-            {(otherWarnings.length > 0 || unhostedOpenings.length > 0) && (
-              <ul className="w-full min-w-0 space-y-1">
-                {otherWarnings.map((warning) => (
-                  <li key={warning} className="whitespace-normal break-words">{warning}</li>
-                ))}
-                {unhostedOpenings.length > 0 && (
-                  <li className="whitespace-normal break-words">
-                    {t('projectImport.unhostedOpeningsSummary', { count: unhostedOpenings.length })}
-                  </li>
-                )}
-              </ul>
-            )}
-            {unmapped.length > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="h-auto max-w-full whitespace-normal break-words py-1 text-start"
-                onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
-              >
-                {t('preflight.reviewLayers', { count: unmapped.length })}
-              </Button>
-            )}
+            {warningDetails}
           </AlertDescription>
         </Alert>
-      )}
+      ))}
 
       {error === 'REVIT_NOT_CONNECTED' && <div className="min-w-0 space-y-2 rounded-md border bg-card p-3 text-xs">
         {revitInfo?.state === 'addin_not_registered' || revitInfo?.state === 'addin_assembly_missing' ? (

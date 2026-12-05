@@ -90,7 +90,7 @@ export function GuidedConversionPanel() {
             {blocked ? t('guided.localPrep') : t('guided.checkReadiness')}
           </Button>
         </div>
-        <BuildProgressSection onRetry={() => setDrawerOpen(true)} onRetryValidate={prepare} />
+        <BuildProgressSection compact onRetry={() => setDrawerOpen(true)} onRetryValidate={prepare} />
         <GuidedReview t={t} language={language} connected={!revit.isError && revit.data?.connected === true}
           ready={hasValidatedCurrentInputs && !busy} revision={revision} onReview={() => setDrawerOpen(true)} />
       </div>

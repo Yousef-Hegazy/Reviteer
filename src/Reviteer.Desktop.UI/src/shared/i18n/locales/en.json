@@ -709,7 +709,6 @@
     "review": "Review conversion",
     "handoff": "Continue in Advanced",
     "retryCatalog": "Retry loading AI connections",
-    "consent": "Share preflight diagnostic codes and any note you enter with the selected AI provider.",
     "checkEstimate": "Check estimate and allowance",
     "estimate": "Conversion estimate",
     "allowance": "Remaining monthly conversions",
@@ -729,6 +728,14 @@
     "useDefaultTemplate": "Use default template",
     "templateError": "Could not load the selected Revit template.",
     "reviewRequired": "Complete guided review or continue in Advanced.",
-    "note": "Note for this review (optional)"
+    "note": "Note for this review (optional)",
+    "checkComplete": "Drawing check complete",
+    "warningCount": "Warnings ({{count}})",
+    "warningDetails": "Warning details",
+    "setUpReview": "Set up AI review",
+    "permissionTitle": "Allow AI review for this conversion?",
+    "permissionBody": "The AI provider receives a short list of issues Reviteer found and any notes you submit. Your drawing and Revit model stay on this computer.",
+    "permissionCancel": "Not now",
+    "permissionAllow": "Allow AI review"
   }
 }
