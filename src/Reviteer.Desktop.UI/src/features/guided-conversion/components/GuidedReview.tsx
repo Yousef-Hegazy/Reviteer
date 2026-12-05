@@ -33,7 +33,7 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
   const select = useGuidedSession((s) => s.select);
   const setMode = useConversionMode((s) => s.setMode);
   const account = useAccountSession();
-  const setAccountOpen = useAccountSheetStore((s) => s.setOpen);
+  const openAccountFromSend = useAccountSheetStore((s) => s.openFromSend);
   const [note, setNote] = useState('');
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [permissionOpen, setPermissionOpen] = useState(false);
@@ -58,7 +58,7 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
         { onSuccess: () => setNote('') });
     } else if (connected) {
       if (provider?.providerKind === 'ManagedDeepSeek' && !account.data?.signedIn) {
-        setAccountOpen(true);
+        openAccountFromSend();
         return;
       }
       setPermissionOpen(true);
@@ -72,7 +72,7 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
     setPrepareError(null);
     if (!provider || !connected) return;
     if (provider.providerKind === 'ManagedDeepSeek' && !account.data?.signedIn) {
-      setAccountOpen(true);
+      openAccountFromSend();
       return;
     }
     const prep = await prepare();
@@ -157,6 +157,11 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
                 }} />
             ))}
           </div>
+          {intent.complete && questions.length === 0 && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {t('guided.reviewCompleteNoQuestions')}
+            </p>
+          )}
           {intent.complete && <Button type="button" disabled={!connected || !ready || busy} onClick={onReview}>
             {t('guided.review')}
           </Button>}

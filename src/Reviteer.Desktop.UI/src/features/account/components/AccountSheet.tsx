@@ -17,6 +17,7 @@ import {
 export function AccountSheet() {
   const { t } = useTranslation();
   const open = useAccountSheetStore((s) => s.open);
+  const returnToSend = useAccountSheetStore((s) => s.returnToSend);
   const setOpen = useAccountSheetStore((s) => s.setOpen);
   const account = useAccountSession();
 
@@ -35,13 +36,16 @@ export function AccountSheet() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await account.signIn.mutateAsync({
+    const result = await account.signIn.mutateAsync({
       email: email.trim(),
       password,
       name: createAccount ? (name.trim() || null) : null,
       createAccount,
     });
     setPassword('');
+    if (returnToSend && result?.entitled) {
+      setOpen(false);
+    }
   }
 
   return (

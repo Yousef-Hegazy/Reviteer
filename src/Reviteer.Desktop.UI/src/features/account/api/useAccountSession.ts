@@ -7,12 +7,16 @@ export const ACCOUNT_STATUS_QUERY_KEY = ['account', 'status'] as const;
 
 interface AccountSheetState {
   open: boolean;
+  returnToSend: boolean;
   setOpen: (open: boolean) => void;
+  openFromSend: () => void;
 }
 
 export const useAccountSheetStore = create<AccountSheetState>((set) => ({
   open: false,
-  setOpen: (open) => set({ open }),
+  returnToSend: false,
+  setOpen: (open) => set((state) => ({ open, returnToSend: open ? state.returnToSend : false })),
+  openFromSend: () => set({ open: true, returnToSend: true }),
 }));
 
 export function useAccountSession() {

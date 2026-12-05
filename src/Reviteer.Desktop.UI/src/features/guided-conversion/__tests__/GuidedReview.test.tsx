@@ -403,3 +403,17 @@ it('keeps Send disabled while auth.status is still loading for ManagedDeepSeek',
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(useAccountSheetStore.getState().open).toBe(false);
 });
+
+it('shows a clear completion banner when AI review finishes with no follow-up questions', async () => {
+  useGuidedSession.getState().setIntent({
+    id: 'intent-done-1',
+    revision: 4,
+    provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
+    complete: true,
+  });
+  vi.spyOn(photinoBridge, 'invoke').mockResolvedValue({ current: true, questions: [], answers: {} });
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
+
+  expect(await screen.findByText(/AI review complete/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Review conversion' })).toBeEnabled();
+});

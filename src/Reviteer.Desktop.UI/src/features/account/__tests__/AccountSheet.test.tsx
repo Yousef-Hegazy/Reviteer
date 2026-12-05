@@ -124,3 +124,24 @@ it('renders Arabic RTL direction and localized labels', async () => {
   expect(dialog).toHaveAttribute('dir', 'rtl');
   expect(screen.getByLabelText('البريد الإلكتروني')).toBeInTheDocument();
 });
+
+it('auto-closes when opened from Send and sign-in succeeds with an active plan', async () => {
+  useAccountSheetStore.getState().openFromSend();
+  const signedOut: AccountSessionStatus = { signedIn: false, entitled: false, deviceHashPrefix: 'a1b2c3d4e5f6' };
+  const signedIn: AccountSessionStatus = {
+    signedIn: true,
+    email: 'pilot@reviteer.app',
+    entitled: true,
+    remainingJobs: 5,
+    deviceHashPrefix: 'a1b2c3d4e5f6',
+  };
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) =>
+    method === 'auth.status' ? signedOut : signedIn);
+
+  renderAccountSheet();
+  fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'pilot@reviteer.app' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret1234' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+  await waitFor(() => expect(useAccountSheetStore.getState().open).toBe(false));
+});
