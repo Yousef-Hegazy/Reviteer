@@ -966,6 +966,12 @@ public sealed class AiProvidersTests
                     provider = new { providerKind = AiProviderKind.ManagedDeepSeek, modelId = "deepseek-chat" }
                 })), ct);
             Assert.True(prepareResp.Ok);
+            using var preparedBudget = JsonDocument.Parse(prepareResp.PayloadJson!);
+            Assert.True(preparedBudget.RootElement.TryGetProperty("budget", out var quote));
+            Assert.Equal("Admitted", quote.GetProperty("status").GetString());
+            Assert.Equal(50_000, quote.GetProperty("estimatedMicroUsd").GetInt32());
+            Assert.Equal(4, quote.GetProperty("remainingJobs").GetInt32());
+            Assert.Equal(JsonValueKind.Null, quote.GetProperty("refusalCode").ValueKind);
 
             var runResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
                 "run-1",
@@ -985,6 +991,88 @@ public sealed class AiProvidersTests
         finally
         {
             dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ManagedBudgetRefusalIsPublishedBeforePaidDispatch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-guided-budget-refused-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var cadPath = Path.Combine(tempRoot, "plan.dxf");
+            var profilePath = Path.Combine(tempRoot, "profile.json");
+            await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [tempRoot],
+                [PipelineFileRole.Profile] = [tempRoot],
+                [PipelineFileRole.Output] = [tempRoot]
+            });
+            var preview = new PreviewSession(new ConversionPipelineFacade(guard, new LayerDiagnosticStubStages()));
+            await preview.ValidateAsync(new ConversionRequest([cadPath], profilePath, null, Path.Combine(tempRoot, "out.rvt")), ct);
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var quoteCalls = 0;
+            var reserveCalls = 0;
+            var chatCalls = 0;
+            using var httpHandler = new StubHttpMessageHandler((request, _, _) =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/v1/ai/quote", StringComparison.Ordinal))
+                {
+                    quoteCalls++;
+                    return JsonResponse(HttpStatusCode.PaymentRequired,
+                        """{"reason":"monthly_allowance_exhausted","remainingJobs":0}""");
+                }
+                if (path.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                {
+                    reserveCalls++;
+                    return JsonResponse(HttpStatusCode.OK, "{}" );
+                }
+                if (path.EndsWith("/v1/ai/chat", StringComparison.Ordinal))
+                {
+                    chatCalls++;
+                    return JsonResponse(HttpStatusCode.OK, "{}");
+                }
+                return JsonResponse(HttpStatusCode.NoContent, "");
+            });
+            using var managedClient = new ManagedDeepSeekGatewayClient(
+                new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [managedClient],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                readinessService: readiness);
+            using var service = new GuidedQuestionService(preview, readiness, orchestrator);
+            var handler = new GuidedQuestionHandler(service);
+            var intentId = Guid.NewGuid().ToString("D");
+
+            var response = await handler.HandleAsync(new IpcRequestEnvelope("prepare-budget-refused", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind = AiProviderKind.ManagedDeepSeek, modelId = "deepseek-chat" }
+                })), ct);
+            using var snapshot = JsonDocument.Parse(response.PayloadJson!);
+            Assert.True(snapshot.RootElement.TryGetProperty("budget", out var budget));
+            Assert.Equal("Refused", budget.GetProperty("status").GetString());
+            Assert.Equal("monthly_allowance_exhausted", budget.GetProperty("refusalCode").GetString());
+            Assert.Equal(0, budget.GetProperty("remainingJobs").GetInt32());
+            Assert.Equal(1, quoteCalls);
+            Assert.Equal(0, reserveCalls);
+            Assert.Equal(0, chatCalls);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
         }
     }
 
@@ -1283,6 +1371,28 @@ public sealed class AiProvidersTests
             Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
     }
 
+    private sealed class ExistingProfileMappedStubStages : IConversionStages
+    {
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph
+            {
+                Entities = [new CadEntity("wall-entity", "A-WALL", "Line", [new Point3(0, 0, 0), new Point3(1000, 0, 0)])]
+            }]);
+
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(
+            IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((
+                new SemanticBuildingModel
+                {
+                    Levels = [new BuildingLevel("level-1", "Level 1", 0)],
+                    Walls = [new WallElement("wall-1", "level-1", new Point2(0, 0), new Point2(1000, 0), 200, 3000) { SourceLayer = "A-WALL" }]
+                }, [], [new PreflightDiagnostic("wall-entity", PreflightSeverity.Green, "PROFILE_MAPPING", [])]));
+
+        public Task<BuildRevitModelResponse> BuildRevitAsync(
+            SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
+    }
+
     [Fact]
     public async Task ManagedDeepSeekGatewayClient_MapsProviderKeyMissing_ToActionableMessage()
     {
@@ -1439,6 +1549,184 @@ public sealed class AiProvidersTests
     }
 
     [Fact]
+    public async Task QuestionsOnlyThenEmptyResponseWithoutBuildableOutputRequiresRecovery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-guided-no-buildable-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var cadPath = Path.Combine(tempRoot, "plan.dxf");
+            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var outputPath = Path.Combine(tempRoot, "out.rvt");
+            await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [tempRoot],
+                [PipelineFileRole.Profile] = [tempRoot],
+                [PipelineFileRole.Output] = [tempRoot]
+            });
+            var preview = new PreviewSession(new ConversionPipelineFacade(guard, new LayerDiagnosticStubStages()));
+            await preview.ValidateAsync(new ConversionRequest([cadPath], profilePath, null, outputPath), ct);
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+            var providerCalls = 0;
+            const string question = """{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Use the current wall mapping?","options":[{"id":"resolve","label":"Use the current profile mapping","action":"resolve"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall mapping"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"resolve","rationale":"A wall mapping is needed","evidenceIds":[],"uncertainty":null}]}""";
+            const string empty = """{"version":1,"questions":[]}""";
+            using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                providerCalls++;
+                var content = providerCalls == 1 ? question : empty;
+                return JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new
+                {
+                    choices = new[] { new { message = new { role = "assistant", content }, finish_reason = "stop" } },
+                    usage = new { prompt_tokens = 10, completion_tokens = 5, total_tokens = 15 }
+                }));
+            });
+            using var client = new OpenAiCompatibleProviderClient(httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [client],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                toolExecutor: new ScopedMcpAiToolExecutor(new ScopedMcpToolHost(
+                    [new StubMcpTool("reviteer.preflight.get", _ => """{"ok":true,"items":[]}""")])),
+                readinessService: readiness);
+            using var service = new GuidedQuestionService(preview, readiness, orchestrator);
+            var handler = new GuidedQuestionHandler(service);
+            var intentId = Guid.NewGuid().ToString("D");
+            await handler.HandleAsync(new IpcRequestEnvelope("prepare-no-buildable", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind = AiProviderKind.PersonalDeepSeek, profileId = profile.ProfileId, modelId = "deepseek-chat" }
+                })), ct);
+
+            var run = await handler.HandleAsync(new IpcRequestEnvelope("run-no-buildable", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "run", operationId = "run-no-buildable-1", intentId, locale = "en" })), ct);
+            var awaiting = JsonSerializer.Deserialize<GuidedIntentSnapshot>(run.PayloadJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.True(awaiting.State == GuidedIntentState.AwaitingAnswer,
+                $"Expected the question batch; got {awaiting.State}, reason={awaiting.Reason}, error={awaiting.ErrorCode}, retryable={awaiting.Retryable}, providerCalls={providerCalls}.");
+            Assert.Single(awaiting.Questions);
+
+            var answer = await handler.HandleAsync(new IpcRequestEnvelope("answer-no-buildable", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "answer",
+                    operationId = "answer-no-buildable-1",
+                    intentId,
+                    questionId = "decision-1",
+                    cardRevision = awaiting.Questions[0].CardRevision,
+                    optionId = "resolve"
+                })), ct);
+            var continued = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(answer.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+            Assert.True(continued.Accepted);
+            Assert.Equal(2, providerCalls);
+            Assert.Equal(GuidedIntentState.AdvancedRequired, continued.Snapshot.State);
+            Assert.Equal("NoBuildableOutput", continued.Snapshot.Reason.ToString());
+            Assert.Equal(GuidedNextAction.ReviewInAdvanced, continued.Snapshot.NextAction);
+            Assert.Null(continued.Snapshot.AcceptedBuildJobId);
+            Assert.False(File.Exists(outputPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExistingProfileMappedPlanPublishesReviewEvidenceAndStaleRevisionInvalidatesIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-guided-review-plan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var cadPath = Path.Combine(tempRoot, "plan.dxf");
+            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var outputPath = Path.Combine(tempRoot, "out.rvt");
+            await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [tempRoot],
+                [PipelineFileRole.Profile] = [tempRoot],
+                [PipelineFileRole.Output] = [tempRoot]
+            });
+            var preview = new PreviewSession(new ConversionPipelineFacade(guard, new ExistingProfileMappedStubStages()));
+            using var overrides = new OverrideStore(guard, Path.Combine(tempRoot, "state"));
+            var scopeRegistry = new McpScopeRegistry(guard);
+            var localAuthority = new LocalBuildAuthorityService(scopeRegistry, preview, overrides, []);
+            var request = new ConversionRequest([cadPath], profilePath, null, outputPath);
+            await preview.ValidateAsync(request, ct);
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+            var providerCalls = 0;
+            const string emptyResponse = """{"choices":[{"message":{"role":"assistant","content":"{\"version\":1,\"questions\":[]}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""";
+            using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                providerCalls++;
+                return JsonResponse(HttpStatusCode.OK, emptyResponse);
+            });
+            using var client = new OpenAiCompatibleProviderClient(httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [client],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                readinessService: readiness);
+            using var service = new GuidedQuestionService(preview, readiness, orchestrator, scopeRegistry, localAuthority);
+            var handler = new GuidedQuestionHandler(service);
+            var intentId = Guid.NewGuid().ToString("D");
+            await handler.HandleAsync(new IpcRequestEnvelope("prepare-review-plan", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind = AiProviderKind.PersonalDeepSeek, profileId = profile.ProfileId, modelId = "deepseek-chat" }
+                })), ct);
+
+            var run = await handler.HandleAsync(new IpcRequestEnvelope("run-review-plan", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "run", operationId = "run-review-plan-1", intentId, locale = "en" })), ct);
+            using var planSnapshot = JsonDocument.Parse(run.PayloadJson!);
+            Assert.Equal("ReadyForApproval", planSnapshot.RootElement.GetProperty("state").GetString());
+            Assert.True(planSnapshot.RootElement.TryGetProperty("buildPlan", out var reviewPlan));
+            Assert.Equal(1, reviewPlan.GetProperty("buildableGeometryCount").GetInt32());
+            Assert.Equal(0, reviewPlan.GetProperty("excludedElementCount").GetInt32());
+            Assert.Equal(0, reviewPlan.GetProperty("defaultedItemCount").GetInt32());
+            Assert.Equal(0, reviewPlan.GetProperty("unresolvedItemCount").GetInt32());
+            Assert.True(reviewPlan.GetProperty("validated").GetBoolean());
+            Assert.False(planSnapshot.RootElement.TryGetProperty("acceptedBuildJobId", out var acceptedJob) && acceptedJob.ValueKind != JsonValueKind.Null);
+            Assert.False(File.Exists(outputPath));
+            Assert.Equal(0, providerCalls);
+
+            await preview.ValidateAsync(request, ct);
+            var stale = await handler.HandleAsync(new IpcRequestEnvelope("snapshot-stale-review-plan", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "snapshot", intentId, sinceSequence = 0 })), ct);
+            using var staleSnapshot = JsonDocument.Parse(stale.PayloadJson!);
+            Assert.Equal("PreviewChanged", staleSnapshot.RootElement.GetProperty("reason").GetString());
+            Assert.False(staleSnapshot.RootElement.GetProperty("current").GetBoolean());
+            Assert.True(!staleSnapshot.RootElement.TryGetProperty("buildPlan", out var stalePlan) || stalePlan.ValueKind == JsonValueKind.Null);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task GuidedQuestionService_UsesReadOnlyTools_AndReturnsSequencedAuthoritativeSnapshot()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1577,9 +1865,12 @@ public sealed class AiProvidersTests
             Assert.True(runResp.Ok);
             var completed = JsonSerializer.Deserialize<GuidedIntentSnapshot>(runResp.PayloadJson!,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-            Assert.Equal(GuidedIntentState.ReadyForApproval, completed.State);
-            Assert.Equal(GuidedNextAction.ApproveBuild, completed.NextAction);
+            Assert.Equal(GuidedIntentState.AdvancedRequired, completed.State);
+            Assert.Equal(GuidedIntentReason.NoBuildableOutput, completed.Reason);
+            Assert.Equal(GuidedNextAction.ReviewInAdvanced, completed.NextAction);
+            Assert.False(completed.BuildPlan?.Validated ?? true);
             Assert.Null(completed.AcceptedBuildJobId);
+            Assert.False(File.Exists(outPath));
             Assert.True(toolCalls > 0);
             Assert.Equal(2, providerCalls);
             Assert.NotEmpty(progressSnapshots);
@@ -1727,6 +2018,22 @@ public sealed class AiProvidersTests
             Assert.Equal(GuidedDecisionStatus.Blocked, awaiting.Questions[1].Status);
             Assert.Equal(1, providerCalls);
 
+            var blockedAnswer = await handler.HandleAsync(new IpcRequestEnvelope("answer-blocked-dependency", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "answer",
+                    operationId = "answer-blocked-dependency-1",
+                    intentId,
+                    questionId = "decision-2",
+                    cardRevision = awaiting.Questions[1].CardRevision,
+                    optionId = "resolve"
+                })), ct);
+            var blocked = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(blockedAnswer.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.False(blocked.Accepted);
+            Assert.Equal(GuidedIntentReason.EvidenceRequired, blocked.RejectionReason);
+            Assert.Equal(1, providerCalls);
+
             var answerPayload = JsonSerializer.Serialize(new
             {
                 operation = "answer",
@@ -1755,6 +2062,159 @@ public sealed class AiProvidersTests
             Assert.True(duplicate.Accepted);
             Assert.True(duplicate.Duplicate);
             Assert.Equal(accepted.Snapshot.Sequence, duplicate.Snapshot.Sequence);
+            Assert.Equal(2, providerCalls);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FourQuestionBatchAdvancesThroughAnswersAndRunsOneFinalContinuation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-guided-four-questions-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var cadPath = Path.Combine(tempRoot, "plan.dxf");
+            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var outputPath = Path.Combine(tempRoot, "out.rvt");
+            await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [tempRoot],
+                [PipelineFileRole.Profile] = [tempRoot],
+                [PipelineFileRole.Output] = [tempRoot]
+            });
+            var preview = new PreviewSession(new ConversionPipelineFacade(guard, new LayerDiagnosticStubStages()));
+            await preview.ValidateAsync(new ConversionRequest([cadPath], profilePath, null, outputPath), ct);
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+            object Question(string id, int order) => new
+            {
+                version = 1,
+                id,
+                decisionId = id,
+                order,
+                dependencyIds = Array.Empty<string>(),
+                prompt = $"Confirm mapping {order}?",
+                options = new[]
+                {
+                    new { id = "resolve", label = "Use current profile mapping", action = "resolve", verificationTask = (string?)null },
+                    new { id = "verify", label = "Verify", action = "verify", verificationTask = (string?)"Confirm the profile mapping" },
+                    new { id = "defer", label = "Defer", action = "defer", verificationTask = (string?)null }
+                },
+                recommendedOptionId = "resolve",
+                rationale = "The current profile has a concrete mapping",
+                evidenceIds = Array.Empty<string>(),
+                uncertainty = (string?)null
+            };
+            var firstBatch = JsonSerializer.Serialize(new
+            {
+                version = 1,
+                questions = new[] { Question("decision-1", 1), Question("decision-2", 2), Question("decision-3", 3), Question("decision-4", 4) }
+            });
+            const string empty = """{"version":1,"questions":[]}""";
+            var providerCalls = 0;
+            using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                providerCalls++;
+                var content = providerCalls == 1 ? firstBatch : empty;
+                return JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new
+                {
+                    choices = new[] { new { message = new { role = "assistant", content }, finish_reason = "stop" } },
+                    usage = new { prompt_tokens = 10, completion_tokens = 8, total_tokens = 18 }
+                }));
+            });
+            using var client = new OpenAiCompatibleProviderClient(httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [client],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                toolExecutor: new ScopedMcpAiToolExecutor(new ScopedMcpToolHost(
+                    [new StubMcpTool("reviteer.preflight.get", _ => """{"ok":true,"items":[]}""")])),
+                readinessService: readiness);
+            using var service = new GuidedQuestionService(preview, readiness, orchestrator);
+            var handler = new GuidedQuestionHandler(service);
+            var intentId = Guid.NewGuid().ToString("D");
+            await handler.HandleAsync(new IpcRequestEnvelope("prepare-four", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind = AiProviderKind.PersonalDeepSeek, profileId = profile.ProfileId, modelId = "deepseek-chat" }
+                })), ct);
+            var run = await handler.HandleAsync(new IpcRequestEnvelope("run-four", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "run", operationId = "run-four-1", intentId, locale = "en" })), ct);
+            var awaiting = JsonSerializer.Deserialize<GuidedIntentSnapshot>(run.PayloadJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.Equal(GuidedIntentState.AwaitingAnswer, awaiting.State);
+            Assert.Equal(4, awaiting.Questions.Count);
+            Assert.Equal(1, providerCalls);
+
+            GuidedQuestionAnswerResponse? finalAnswer = null;
+            string? finalAnswerPayload = null;
+            for (var index = 0; index < 4; index++)
+            {
+                var question = awaiting.Questions.Single(item => item.Question.Id == $"decision-{index + 1}");
+                finalAnswerPayload = JsonSerializer.Serialize(new
+                {
+                    operation = "answer",
+                    operationId = $"answer-four-{index + 1}",
+                    intentId,
+                    questionId = question.Question.Id,
+                    cardRevision = question.CardRevision,
+                    optionId = "resolve"
+                });
+                var answerEnvelope = new IpcRequestEnvelope($"answer-four-{index + 1}", "ai.guidedQuestions", finalAnswerPayload);
+                var answer = await handler.HandleAsync(answerEnvelope, ct);
+                finalAnswer = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(answer.PayloadJson!,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.True(finalAnswer.Accepted);
+                Assert.False(finalAnswer.Duplicate);
+                Assert.Equal(index + 1, finalAnswer.Snapshot.Questions.Count(item => item.Status == GuidedDecisionStatus.Resolved));
+                Assert.Equal(index < 3 ? 1 : 2, providerCalls);
+                if (index < 3)
+                {
+                    Assert.Equal(GuidedIntentState.AwaitingAnswer, finalAnswer.Snapshot.State);
+                    awaiting = finalAnswer.Snapshot;
+                }
+            }
+
+            Assert.NotNull(finalAnswer);
+            Assert.Equal(GuidedIntentState.AdvancedRequired, finalAnswer.Snapshot.State);
+            Assert.Equal("NoBuildableOutput", finalAnswer.Snapshot.Reason.ToString());
+            Assert.Equal(GuidedNextAction.ReviewInAdvanced, finalAnswer.Snapshot.NextAction);
+            Assert.Equal(2, providerCalls);
+
+            var replay = await handler.HandleAsync(new IpcRequestEnvelope("answer-four-replay", "ai.guidedQuestions", finalAnswerPayload!), ct);
+            var replayed = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(replay.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.True(replayed.Accepted);
+            Assert.True(replayed.Duplicate);
+            Assert.Equal(2, providerCalls);
+
+            var doubleClickPayload = JsonSerializer.Serialize(new
+            {
+                operation = "answer",
+                operationId = "answer-four-4-double-click",
+                intentId,
+                questionId = "decision-4",
+                cardRevision = finalAnswer.Snapshot.Questions.Single(item => item.Question.Id == "decision-4").CardRevision,
+                optionId = "resolve"
+            });
+            var doubleClick = await handler.HandleAsync(new IpcRequestEnvelope("answer-four-double-click", "ai.guidedQuestions", doubleClickPayload), ct);
+            var doubleClickResult = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(doubleClick.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.True(doubleClickResult.Accepted);
+            Assert.True(doubleClickResult.Duplicate);
             Assert.Equal(2, providerCalls);
         }
         finally

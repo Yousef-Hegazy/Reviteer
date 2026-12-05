@@ -75,7 +75,9 @@ public sealed partial class GuidedQuestionService
         Current: current,
         HasNewerState: intent.Sequence > sinceSequence,
         ErrorCode: intent.ErrorCode,
-        Retryable: intent.Retryable);
+        Retryable: intent.Retryable,
+        BuildPlan: intent.BuildPlan,
+        Budget: intent.Budget);
 
     private GuidedIntentSnapshot EmptySnapshot(
         string intentId,

@@ -22,7 +22,11 @@ public sealed partial class GuidedQuestionService
         if (locale is not ("en" or "ar") || payload.Note is { Length: > 600 } || preview.Current is not { } current)
             return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.InvalidProviderResponse,
                 GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
-        lock (intent.Sync) intent.Locale = locale;
+        lock (intent.Sync)
+        {
+            intent.Locale = locale;
+            intent.BuildPlan = null;
+        }
 
         PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
             GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
@@ -39,15 +43,6 @@ public sealed partial class GuidedQuestionService
         if (intent.Session.GetAvailableQuestions().Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
-        if (!intent.Session.HasQueuedQuestions && !intent.Session.HasVerificationPending)
-        {
-            if (intent.Session.GetQuestionRecords().Count > 0)
-            {
-                await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-                return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
-                    GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
-            }
-        }
 
         var entityLayers = current.RawCadGraph.Entities
             .GroupBy(entity => entity.Id, StringComparer.Ordinal)
@@ -78,10 +73,10 @@ public sealed partial class GuidedQuestionService
                 $"{groups.Length - 31} additional diagnostic groups are not included in the guided evidence summary."));
 
         if (evidence.Count == 0 && string.IsNullOrWhiteSpace(payload.Note) &&
-            !intent.Session.HasVerificationPending && !intent.Session.HasQueuedQuestions)
+            !intent.Session.HasVerificationPending && !intent.Session.HasQueuedQuestions &&
+            intent.Session.GetQuestionRecords().Count == 0)
         {
-            return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
-                GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
+            return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
         }
 
         var request = preview.ActiveRequest;
@@ -146,9 +141,7 @@ public sealed partial class GuidedQuestionService
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
 
-        await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-        return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
-            GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
+        return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
     }
 
 }

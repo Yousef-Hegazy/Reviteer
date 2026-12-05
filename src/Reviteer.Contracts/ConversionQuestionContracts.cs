@@ -9,11 +9,13 @@ public enum GuidedDecisionStatus { Open, VerificationPending, Resolved, Deferred
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentState>))]
 public enum GuidedIntentState { Preparing, AwaitingAnswer, Checking, ReadyForApproval, AdvancedRequired, Building, Completed, Retryable, Failed, Cancelled }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentReason>))]
-public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled }
+public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedNextAction>))]
 public enum GuidedNextAction { None, AnswerQuestion, ContinueCheck, ReviewInAdvanced, ApproveBuild, MonitorBuild, Retry }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedDeliveryMode>))]
 public enum GuidedDeliveryMode { NativeEvents, AppManagedBatch }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedBudgetStatus>))]
+public enum GuidedBudgetStatus { Admitted, Refused }
 
 public sealed record ConversionQuestionOption(
     string Id,
@@ -53,6 +55,23 @@ public sealed record GuidedUnresolvedDecision(
     GuidedDecisionStatus Status,
     GuidedIntentReason Reason);
 
+public sealed record GuidedBudgetSnapshot(
+    GuidedBudgetStatus Status,
+    int? EstimatedMicroUsd,
+    int? RemainingJobs,
+    string? RefusalCode = null);
+
+public sealed record GuidedBuildPlanSummary(
+    long PreviewRevision,
+    int BuildableGeometryCount,
+    int ExcludedElementCount,
+    int DefaultedItemCount,
+    int UnresolvedItemCount,
+    IReadOnlyList<string> MissingCategories,
+    bool? PartialExportAvailable,
+    bool? OutputExists,
+    bool Validated);
+
 public sealed record GuidedIntentSnapshot(
     int Version,
     string IntentId,
@@ -68,7 +87,9 @@ public sealed record GuidedIntentSnapshot(
     bool Current = true,
     bool HasNewerState = false,
     AiProviderErrorCode ErrorCode = AiProviderErrorCode.None,
-    bool Retryable = false);
+    bool Retryable = false,
+    GuidedBuildPlanSummary? BuildPlan = null,
+    GuidedBudgetSnapshot? Budget = null);
 
 public sealed record GuidedQuestionAnswerRequest(
     string IntentId,

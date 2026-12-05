@@ -569,11 +569,32 @@ export interface GridLine {
   readonly end: Point2;
 }
 
+export interface GuidedBudgetSnapshot {
+  readonly status: GuidedBudgetStatus;
+  readonly estimatedMicroUsd?: number | null;
+  readonly remainingJobs?: number | null;
+  readonly refusalCode?: string | null;
+}
+
+export type GuidedBudgetStatus = 'Admitted' | 'Refused';
+
+export interface GuidedBuildPlanSummary {
+  readonly previewRevision: number;
+  readonly buildableGeometryCount: number;
+  readonly excludedElementCount: number;
+  readonly defaultedItemCount: number;
+  readonly unresolvedItemCount: number;
+  readonly missingCategories: ReadonlyArray<string>;
+  readonly partialExportAvailable?: boolean | null;
+  readonly outputExists?: boolean | null;
+  readonly validated: boolean;
+}
+
 export type GuidedDecisionStatus = 'Open' | 'VerificationPending' | 'Resolved' | 'Deferred' | 'Blocked';
 
 export type GuidedDeliveryMode = 'NativeEvents' | 'AppManagedBatch';
 
-export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled';
+export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable';
 
 export interface GuidedIntentSnapshot {
   readonly version: number;
@@ -591,6 +612,8 @@ export interface GuidedIntentSnapshot {
   readonly hasNewerState: boolean;
   readonly errorCode: AiProviderErrorCode;
   readonly retryable: boolean;
+  readonly buildPlan?: GuidedBuildPlanSummary | null;
+  readonly budget?: GuidedBudgetSnapshot | null;
 }
 
 export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';

@@ -15,11 +15,12 @@ public sealed partial class GuidedQuestionService(
     PreviewSession preview,
     IRevitReadinessService readiness,
     AiToolCallingOrchestrator orchestrator,
-    McpScopeRegistry? scopeRegistry = null) : IDisposable
+    McpScopeRegistry? scopeRegistry = null,
+    LocalBuildAuthorityService? localBuildAuthority = null) : IDisposable
 {
     internal const int OutputLimit = 4096;
     internal const int AttemptLimit = 16;
-    private const int SnapshotVersion = 1;
+    private const int SnapshotVersion = 2;
     private const int CachedOperationLimit = 64;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -33,7 +34,7 @@ public sealed partial class GuidedQuestionService(
         long previewRevision,
         GuidedQuestionProviderSelection provider,
         ConversionQuestionSession session,
-        ManagedBudgetSummary? budget,
+        GuidedBudgetSnapshot? budget,
         string? fileScopeId,
         GuidedDeliveryMode deliveryMode)
     {
@@ -42,10 +43,11 @@ public sealed partial class GuidedQuestionService(
         public long PreviewRevision { get; set; } = previewRevision;
         public GuidedQuestionProviderSelection Provider { get; } = provider;
         public ConversionQuestionSession Session { get; } = session;
-        public ManagedBudgetSummary? Budget { get; } = budget;
+        public GuidedBudgetSnapshot? Budget { get; } = budget;
         public string? FileScopeId { get; } = fileScopeId;
         public GuidedDeliveryMode DeliveryMode { get; } = deliveryMode;
         public string? AcceptedBuildJobId { get; set; }
+        public GuidedBuildPlanSummary? BuildPlan { get; set; }
         public object Sync { get; } = new();
         public long Sequence { get; set; } = 1;
         public GuidedIntentState State { get; set; } = GuidedIntentState.Preparing;
@@ -84,6 +86,7 @@ public sealed partial class GuidedQuestionService(
                 intent.NextAction = GuidedNextAction.Retry;
                 intent.ErrorCode = AiProviderErrorCode.ValidationError;
                 intent.Retryable = false;
+                intent.BuildPlan = null;
                 intent.Sequence++;
             }
             return CreateSnapshot(intent, sinceSequence, IsPreviewCurrent(intent));
@@ -210,11 +213,15 @@ public sealed partial class GuidedQuestionService(
             }
         }
 
-        ManagedBudgetSummary? budget = null;
+        GuidedBudgetSnapshot? budget = null;
         if (provider.ProviderKind == AiProviderKind.ManagedDeepSeek)
         {
             var quote = await orchestrator.PrepareGuidedBudgetAsync(payload.IntentId, false, token).ConfigureAwait(false);
-            budget = quote.Summary;
+            budget = new GuidedBudgetSnapshot(
+                quote.Succeeded ? GuidedBudgetStatus.Admitted : GuidedBudgetStatus.Refused,
+                quote.Summary.EstimatedMicroUsd,
+                quote.Summary.RemainingJobs,
+                quote.Succeeded ? null : quote.Summary.Reason ?? "managed_budget_refused");
             var delivery = DeliveryMode(provider.ProviderKind, scopeRegistry is not null);
             var intent = new Intent(payload.IntentId, fingerprint, revision, provider, new(), budget, fileScopeId, delivery);
             Volatile.Write(ref active, intent);
