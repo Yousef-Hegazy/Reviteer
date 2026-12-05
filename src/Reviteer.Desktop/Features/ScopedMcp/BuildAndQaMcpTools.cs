@@ -27,45 +27,44 @@ public sealed class BuildStartMcpTool(
               ?? throw new McpToolException("INVALID_ARGUMENT", "ArgumentsJson is invalid.");
 
         var scope = registry.ResolveFileScope(args.FileScopeId);
-        var idempotencyKey = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? args.IdempotencyKey : request.IdempotencyKey;
-        if (!string.IsNullOrWhiteSpace(idempotencyKey))
-        {
-            var validatedKey = ScopedMcpInputGuard.ValidateOpaqueId(idempotencyKey, "INVALID_ARGUMENT", nameof(args.IdempotencyKey));
-            if (registry.TryGetBuildIdempotent(scope.FileScopeId, args.ExpectedRevision, args.ExpectedFingerprint, validatedKey, out var existing)
-                && existing is not null)
-            {
-                var deduped = existing with { Deduplicated = true };
-                return new McpToolCallResponse(
-                    Ok: true,
-                    ToolName: Descriptor.Name,
-                    PayloadJson: JsonSerializer.Serialize(deduped, ReviteerJsonContext.Default.McpStartBuildResponse));
-            }
-            idempotencyKey = validatedKey;
-        }
-
         var (_, activeRequest, preview, generation) = ActivePreviewScopeHelper.CaptureValidated(
             registry, session, scope.FileScopeId, args.ExpectedRevision, args.ExpectedFingerprint);
 
-        var settings = await overrideStore.LoadAsync(activeRequest, cancellationToken).ConfigureAwait(false);
-        var hasPartialContent =
-            preview.Diagnostics.Any(p => p.Severity != PreflightSeverity.Green)
-            || preview.Warnings.Any(w =>
-                w.StartsWith("Unmapped layer:", StringComparison.OrdinalIgnoreCase)
-                || w.StartsWith("Unhosted opening:", StringComparison.OrdinalIgnoreCase)
-                || w.StartsWith("Curved polyline skipped:", StringComparison.OrdinalIgnoreCase))
-            || (settings.ExcludedElementIds is { Count: > 0 });
-
-        if (hasPartialContent && !args.AllowPartialExport)
+        if (registry.TryGetAcceptedBuild(scope.FileScopeId, generation, preview.Fingerprint!, out var accepted)
+            && accepted is not null)
         {
-            throw new McpToolException("PARTIAL_EXPORT_APPROVAL_REQUIRED", "Partial export acknowledgment is required because unresolved or excluded items exist.");
+            return BuildResponse(accepted with { Deduplicated = true });
         }
 
-        registry.ValidateBuildApproval(
-            scope.FileScopeId,
-            generation,
-            preview.Fingerprint!,
-            args.ApprovalToken,
-            requiresPartialExportConsent: hasPartialContent);
+        if (!args.OverwriteExisting && File.Exists(activeRequest.OutputPath))
+        {
+            throw new McpToolException("OVERWRITE_APPROVAL_REQUIRED", "The reviewed output already exists. Approve overwrite explicitly or choose another output path.");
+        }
+
+        var settings = await overrideStore.LoadAsync(activeRequest, cancellationToken).ConfigureAwait(false);
+        var hasPartialContent = HasPartialContent(preview, settings);
+
+        try
+        {
+            registry.ValidateBuildApproval(
+                scope.FileScopeId,
+                generation,
+                preview.Fingerprint!,
+                args.ApprovalToken,
+                requiresPartialExportConsent: hasPartialContent,
+                overwriteExisting: args.OverwriteExisting,
+                allowPartialExport: args.AllowPartialExport);
+        }
+        catch (McpToolException ex) when (ex.ErrorCode == "APPROVAL_CONSUMED")
+        {
+            if (registry.TryGetAcceptedBuild(scope.FileScopeId, generation, preview.Fingerprint!, out var acceptedAfterApprovalRace)
+                && acceptedAfterApprovalRace is not null)
+            {
+                return BuildResponse(acceptedAfterApprovalRace with { Deduplicated = true });
+            }
+
+            throw;
+        }
 
         var readiness = await readinessService.CheckAsync(cancellationToken).ConfigureAwait(false);
         if (!readiness.Ready)
@@ -82,35 +81,37 @@ public sealed class BuildStartMcpTool(
             JobId = internalJobId
         };
 
-        string startedId;
+        McpStartBuildResponse response;
         try
         {
-            startedId = conversionJobs.Start(buildRequest);
+            response = registry.StartOrGetAcceptedBuild(
+                scope.FileScopeId,
+                generation,
+                preview.Fingerprint!,
+                buildRequest.OutputPath,
+                args.ApprovalToken,
+                () => conversionJobs.Start(buildRequest));
         }
         catch (InvalidOperationException ex) when (ex.Message == "CONVERSION_ALREADY_RUNNING")
         {
             throw new McpToolException("CONVERSION_ALREADY_RUNNING", "Another Revit build job is currently running.");
         }
 
-        var jobBinding = registry.RegisterJob(scope.FileScopeId, startedId, buildRequest.OutputPath);
-        var response = new McpStartBuildResponse(
-            JobScopeId: jobBinding.JobScopeId,
-            FileScopeId: scope.FileScopeId,
-            ApprovedRevision: generation,
-            ApprovedFingerprint: preview.Fingerprint!,
-            Status: "running",
-            Deduplicated: false);
-
-        if (!string.IsNullOrWhiteSpace(idempotencyKey))
-        {
-            registry.RecordBuildIdempotent(scope.FileScopeId, generation, preview.Fingerprint!, idempotencyKey, response);
-        }
-
-        return new McpToolCallResponse(
-            Ok: true,
-            ToolName: Descriptor.Name,
-            PayloadJson: JsonSerializer.Serialize(response, ReviteerJsonContext.Default.McpStartBuildResponse));
+        return BuildResponse(response);
     }
+
+    internal static bool HasPartialContent(ConversionPreview preview, ConversionOverrides settings) =>
+        preview.Diagnostics.Any(p => p.Severity != PreflightSeverity.Green)
+        || preview.Warnings.Any(w =>
+            w.StartsWith("Unmapped layer:", StringComparison.OrdinalIgnoreCase)
+            || w.StartsWith("Unhosted opening:", StringComparison.OrdinalIgnoreCase)
+            || w.StartsWith("Curved polyline skipped:", StringComparison.OrdinalIgnoreCase))
+        || (settings.ExcludedElementIds is { Count: > 0 });
+
+    private McpToolCallResponse BuildResponse(McpStartBuildResponse response) => new(
+        Ok: true,
+        ToolName: Descriptor.Name,
+        PayloadJson: JsonSerializer.Serialize(response, ReviteerJsonContext.Default.McpStartBuildResponse));
 }
 
 public sealed class BuildStatusMcpTool(
@@ -247,8 +248,8 @@ public sealed class ReopenQaMcpTool(
     public McpToolDescriptor Descriptor { get; } = new(
         Name: "reviteer.qa.reopen",
         Description: "Reopen the saved RVT for an authorized job in Revit and reconcile reopened element counts against committed build counts.",
-        IsMutation: false,
-        RequiresUserApproval: false);
+        IsMutation: true,
+        RequiresUserApproval: true);
 
     public async Task<McpToolCallResponse> ExecuteAsync(McpToolCallRequest request, CancellationToken cancellationToken)
     {
@@ -332,7 +333,8 @@ public sealed class ReopenQaMcpTool(
             SectionCount: reopened.Sections?.Count ?? 0,
             CountChecks: checks,
             Discrepancies: discrepancies.Take(ScopedMcpInputGuard.MaxTextWarningsOrErrors).ToArray(),
-            Message: ScopedMcpInputGuard.RedactPaths(reopened.Message));
+            Message: ScopedMcpInputGuard.RedactPaths(reopened.Message),
+            ReopenedLevels: reopened.Levels?.Select(level => new McpReopenLevelEvidence(level.Name, level.ElevationMm)).ToArray());
 
         return new McpToolCallResponse(
             Ok: true,

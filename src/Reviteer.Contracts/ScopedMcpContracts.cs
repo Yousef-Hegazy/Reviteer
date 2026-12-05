@@ -258,6 +258,8 @@ public sealed record McpReopenCountCheck(
     int ReopenedCount,
     int Delta);
 
+public sealed record McpReopenLevelEvidence(string Name, double ElevationMm);
+
 public sealed record McpReopenQaResponse(
     string JobScopeId,
     bool Opened,
@@ -278,4 +280,5 @@ public sealed record McpReopenQaResponse(
     int SectionCount,
     IReadOnlyList<McpReopenCountCheck> CountChecks,
     IReadOnlyList<string> Discrepancies,
-    string? Message);
+    string? Message,
+    IReadOnlyList<McpReopenLevelEvidence>? ReopenedLevels = null);

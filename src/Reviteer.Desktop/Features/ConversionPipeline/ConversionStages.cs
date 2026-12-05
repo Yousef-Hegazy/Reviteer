@@ -32,6 +32,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 request.CoordinationOverrides,
                 request.ArabicCadNormalization,
                 request.RequireCoordinateAlignment,
+                request.ProfilePath,
                 token).ConfigureAwait(false);
             return (result.Graphs, result.Decision);
         }

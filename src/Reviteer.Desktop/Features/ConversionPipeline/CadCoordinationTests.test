@@ -99,11 +99,12 @@ public sealed class CadCoordinationTests
                 [PipelineFileRole.Output] = [root]
             });
 
-            var coordination = new CadCoordinationService(new AcadSharpIngestionProvider(), guard);
+            var profileLoader = new TestProfileLoader();
+            var coordination = new CadCoordinationService(new AcadSharpIngestionProvider(), guard, profileLoader);
             var bridge = new RecordingBridge();
             var stages = new ConversionStages(
                 new AcadSharpIngestionProvider(),
-                new TestProfileLoader(),
+                profileLoader,
                 new DeterministicRuleMapper(),
                 new WallCenterlineSolver(),
                 new OpeningsAndJoinsSolver(),
@@ -126,7 +127,7 @@ public sealed class CadCoordinationTests
             var inspectHandler = new InspectCoordinationHandler(coordination);
             var inspectRes = await inspectHandler.HandleAsync(
                 new IpcRequestEnvelope("1", "coordination.inspect", JsonSerializer.Serialize(
-                    new InspectCadCoordinationRequest([hostPath], req.CoordinationOverrides),
+                    new InspectCadCoordinationRequest([hostPath], req.CoordinationOverrides, ProfilePath: profilePath),
                     ReviteerJsonContext.Default.InspectCadCoordinationRequest)),
                 token);
             Assert.True(inspectRes.Ok);
@@ -176,7 +177,7 @@ public sealed class CadCoordinationTests
                 doc.Entities.Add(new Insert(blk) { InsertPoint = new CSMath.XYZ(0, 0, 0) });
             });
             var untrustedDecision = await coordination.InspectAsync(
-                new InspectCadCoordinationRequest([untrustedHost]),
+                new InspectCadCoordinationRequest([untrustedHost], ProfilePath: profilePath),
                 token);
             Assert.False(untrustedDecision.CanBuild);
             Assert.Contains(untrustedDecision.XrefDiagnostics, d => d.Code == "UntrustedXrefPath");

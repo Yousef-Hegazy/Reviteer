@@ -36,6 +36,11 @@ public sealed partial class AcceptanceMatrixTests
     private static string ShippedProfile => Path.Combine(
         RepoRoot, "src", "Reviteer.Desktop", "Profiles", "metric-residential.json");
 
+    private static string GlobalAiaProfile => Path.Combine(
+        RepoRoot, "src", "Reviteer.Standards", "Features", "KsaPresets", "Packs", "global-aia-metric.reviteer-profile.json");
+
+    private static readonly double[] GlobalAiaExpectedElevationsMm = [300, 3600, 6900];
+
     [Fact]
     public async Task BilingualArchitectureEndToEndPreviewPreservesNotesAndCompletesUnderTwoSeconds()
     {
@@ -86,7 +91,7 @@ public sealed partial class AcceptanceMatrixTests
         try
         {
             var inspection = await coordination.InspectAsync(
-                new InspectCadCoordinationRequest([fixture]),
+                new InspectCadCoordinationRequest([fixture], ProfilePath: ShippedProfile),
                 token);
             Assert.NotNull(inspection.Regions);
             Assert.True(inspection.Regions.Count >= 3);
@@ -117,6 +122,72 @@ public sealed partial class AcceptanceMatrixTests
     }
 
     [Fact]
+    public async Task BilingualCoordinationInspectionAndBuiltModelUseTheSelectedProfileAndExplicitElevationOverrides()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var fixture = Path.Combine(FixtureRoot, "01-bilingual-architecture.dxf");
+        var bridge = new RecordingBuildBridge();
+        OverrideStore? overrideStore = null;
+        var (_, facade, coordination, outDir) = CreateHarness(
+            FixtureRoot,
+            createOverrides: (guard, directory) => overrideStore = new OverrideStore(guard, Path.Combine(directory, "state")),
+            bridge: bridge);
+        try
+        {
+            var globalInspection = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([fixture], ProfilePath: GlobalAiaProfile), token);
+            var globalLevels = globalInspection.LevelAssignments ?? throw new InvalidOperationException("Global AIA coordination omitted level assignments.");
+            var globalRequest = new ConversionRequest([fixture], GlobalAiaProfile, null, Path.Combine(outDir, "global-aia.rvt"));
+            await overrideStore!.SetTier1Async(globalRequest, new Tier1Override("layer-A-WALL", "A-WALL", true, "Walls", "Basic Wall", "Ground Floor", 3600, 0), token);
+            var globalBuild = await facade.ConvertAsync(globalRequest, cancellationToken: token);
+            Assert.True(globalBuild.Build.Succeeded);
+            Assert.Equal(GlobalAiaExpectedElevationsMm, globalLevels.Select(level => level.ElevationMm));
+            Assert.Equal(
+                globalLevels.Select(level => level.ElevationMm),
+                bridge.LastBuildRequest!.Model.Levels.Select(level => level.ElevationMm));
+            Assert.True(File.Exists(globalRequest.OutputPath));
+
+            var alternateInspection = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([fixture], ProfilePath: ShippedProfile), token);
+            var alternateLevels = alternateInspection.LevelAssignments ?? throw new InvalidOperationException("Alternate profile coordination omitted level assignments.");
+            var alternateRequest = new ConversionRequest([fixture], ShippedProfile, null, Path.Combine(outDir, "alternate-profile.rvt"));
+            await overrideStore.SetTier1Async(alternateRequest, new Tier1Override("layer-A-WALL", "A-WALL", true, "Walls", "Basic Wall", "Ground Floor", 3600, 0), token);
+            var alternateBuild = await facade.ConvertAsync(alternateRequest, cancellationToken: token);
+            Assert.True(alternateBuild.Build.Succeeded);
+            Assert.Equal(
+                alternateLevels.Select(level => level.ElevationMm),
+                bridge.LastBuildRequest!.Model.Levels.Select(level => level.ElevationMm));
+            Assert.False(globalLevels.Select(level => level.ElevationMm).SequenceEqual(alternateLevels.Select(level => level.ElevationMm)));
+
+            var firstStorey = globalInspection.Regions!.First(region => region.Role == CadRegionRole.Storey);
+            var explicitElevationMm = globalLevels[0].ElevationMm + 125;
+            var overrides = new[]
+            {
+                new CadFileCoordinationOverride(
+                    fixture,
+                    Regions: [new CadRegionOverride(firstStorey.RegionId, CadRegionRole.Storey, firstStorey.AssignedLevelName, explicitElevationMm)])
+            };
+            var overriddenInspection = await coordination.InspectAsync(
+                new InspectCadCoordinationRequest([fixture], Overrides: overrides, ProfilePath: GlobalAiaProfile), token);
+            var overriddenRequest = globalRequest with
+            {
+                OutputPath = Path.Combine(outDir, "explicit-elevation.rvt"),
+                CoordinationOverrides = overrides
+            };
+            await overrideStore.SetTier1Async(overriddenRequest, new Tier1Override("layer-A-WALL", "A-WALL", true, "Walls", "Basic Wall", "Ground Floor", 3600, 0), token);
+            var overriddenBuild = await facade.ConvertAsync(overriddenRequest, cancellationToken: token);
+            Assert.True(overriddenBuild.Build.Succeeded);
+            Assert.Equal(explicitElevationMm, overriddenInspection.LevelAssignments![0].ElevationMm);
+            Assert.Equal(explicitElevationMm, bridge.LastBuildRequest!.Model.Levels[0].ElevationMm);
+        }
+        finally
+        {
+            overrideStore?.Dispose();
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        }
+    }
+
+    [Fact]
     public async Task SurveyOffsetsAndXrefsReportCoordinationScaleAndOmissions()
     {
         var token = TestContext.Current.CancellationToken;
@@ -126,13 +197,13 @@ public sealed partial class AcceptanceMatrixTests
         try
         {
             var surveyInspection = await coordination.InspectAsync(
-                new InspectCadCoordinationRequest([surveyFixture]),
+                new InspectCadCoordinationRequest([surveyFixture], ProfilePath: ShippedProfile),
                 token);
             Assert.Equal(1000.0, surveyInspection.Files[0].EffectiveMillimetersPerUnit, 6);
             Assert.True(surveyInspection.Files[0].Transform.IsRebased);
 
             var xrefInspection = await coordination.InspectAsync(
-                new InspectCadCoordinationRequest([xrefFixture]),
+                new InspectCadCoordinationRequest([xrefFixture], ProfilePath: ShippedProfile),
                 token);
             Assert.Contains(xrefInspection.XrefDiagnostics, d => d.Code == "MissingXref");
             Assert.Contains(xrefInspection.XrefDiagnostics, d => d.Code == "XrefCycle");
@@ -176,14 +247,15 @@ public sealed partial class AcceptanceMatrixTests
         var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
         {
             [PipelineFileRole.Cad] = [cadRoot],
-            [PipelineFileRole.Profile] = [Path.GetDirectoryName(ShippedProfile)!],
+            [PipelineFileRole.Profile] = [Path.GetDirectoryName(ShippedProfile)!, Path.GetDirectoryName(GlobalAiaProfile)!],
             [PipelineFileRole.Output] = [outDir]
         });
         var provider = new AcadSharpIngestionProvider();
-        var coordination = new CadCoordinationService(provider, guard);
+        var profileLoader = new FirmProfileLoader();
+        var coordination = new CadCoordinationService(provider, guard, profileLoader);
         var stages = new ConversionStages(
             provider,
-            new FirmProfileLoader(),
+            profileLoader,
             new DeterministicRuleMapper(),
             new WallCenterlineSolver(),
             new OpeningsAndJoinsSolver(),
@@ -209,5 +281,42 @@ public sealed partial class AcceptanceMatrixTests
             JsonTypeInfo<TResponse> responseTypeInfo,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<TResponse?>(default);
+    }
+
+    private sealed class RecordingBuildBridge : IRevitIpcClient
+    {
+        public BuildRevitModelRequest? LastBuildRequest { get; private set; }
+
+        public Task<IpcResponseEnvelope> SendAsync(IpcRequestEnvelope request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<PongResponse> PingAsync(string? clientTimestamp = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async Task<TResponse?> SendCommandAsync<TRequest, TResponse>(
+            string method,
+            TRequest payload,
+            JsonTypeInfo<TRequest> requestTypeInfo,
+            JsonTypeInfo<TResponse> responseTypeInfo,
+            CancellationToken cancellationToken = default)
+        {
+            if (!string.Equals(method, "buildModel", StringComparison.Ordinal))
+            {
+                throw new NotSupportedException(method);
+            }
+
+            var buildRequest = (BuildRevitModelRequest)(object)payload!;
+            LastBuildRequest = buildRequest;
+            await File.WriteAllBytesAsync(buildRequest.OutputRvtPath, [1, 2, 3], cancellationToken);
+            var response = new BuildRevitModelResponse(
+                Succeeded: true,
+                OutputRvtPath: buildRequest.OutputRvtPath,
+                Passes: [],
+                Warnings: [],
+                Errors: [],
+                ElapsedMs: 1,
+                Outcome: BuildOutcome.Usable);
+            return (TResponse)(object)response;
+        }
     }
 }

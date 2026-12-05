@@ -2,6 +2,7 @@ using Reviteer.Contracts;
 using Reviteer.Ingestion.Features.AcadSharpImport;
 using Reviteer.Ingestion.Features.Normalization;
 using Reviteer.Ingestion.Features.XrefResolution;
+using Reviteer.Standards.Features.ProfileLoader;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
@@ -15,7 +16,10 @@ public sealed record CoordinatedIngestionOutput(
     IReadOnlyList<RawCadGraph> Graphs,
     CadCoordinationDecision Decision);
 
-public sealed class CadCoordinationService(ICadIngestionProvider ingestion, TrustedPathGuard paths)
+public sealed class CadCoordinationService(
+    ICadIngestionProvider ingestion,
+    TrustedPathGuard paths,
+    IFirmProfileLoader? profileLoader = null)
 {
     private const double FarOriginThresholdMm = 1_000_000.0;
 
@@ -24,11 +28,17 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.ProfilePath))
+        {
+            throw new InvalidOperationException("PROFILE_REQUIRED: Coordination inspection requires the selected local firm profile.");
+        }
+
         var output = await IngestCoordinatedAsync(
             request.CadPaths,
             request.Overrides,
             request.ArabicCadNormalization,
             request.RequireCoordinateAlignment,
+            request.ProfilePath,
             cancellationToken).ConfigureAwait(false);
         return output.Decision;
     }
@@ -38,10 +48,13 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
         IReadOnlyList<CadFileCoordinationOverride>? overrides = null,
         bool arabicCadNormalization = true,
         bool requireCoordinateAlignment = false,
+        string? profilePath = null,
         CancellationToken cancellationToken = default)
     {
         if (cadPaths is null || cadPaths.Count == 0)
             throw new ArgumentException("At least one CAD file is required.", nameof(cadPaths));
+
+        var profileDefaults = await LoadProfileDefaultsAsync(profilePath, cancellationToken).ConfigureAwait(false);
 
         var validatedPaths = cadPaths.Select(p => paths.Validate(p, PipelineFileRole.Cad)).ToArray();
         var overridesByPath = BuildOverrideMap(overrides);
@@ -296,7 +309,7 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
             Files: summaries,
             XrefDiagnostics: allXrefDiagnostics);
 
-        var planResolution = MultiStoryPlanResolver.Resolve(finalGraphs, decision, overrides, new FirmProfileDefaults());
+        var planResolution = MultiStoryPlanResolver.Resolve(finalGraphs, decision, overrides, profileDefaults);
         decision = decision with
         {
             Regions = planResolution.Regions,
@@ -304,6 +317,26 @@ public sealed class CadCoordinationService(ICadIngestionProvider ingestion, Trus
         };
 
         return new CoordinatedIngestionOutput(finalGraphs, decision);
+    }
+
+    private async Task<FirmProfileDefaults> LoadProfileDefaultsAsync(string? profilePath, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(profilePath))
+        {
+            return new FirmProfileDefaults();
+        }
+
+        var validatedProfilePath = paths.Validate(profilePath, PipelineFileRole.Profile);
+        await using var stream = new FileStream(
+            validatedProfilePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 4096,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var loader = profileLoader ?? new FirmProfileLoader();
+        var profile = await loader.LoadAsync(stream, cancellationToken).ConfigureAwait(false);
+        return profile.Defaults ?? new FirmProfileDefaults();
     }
 
     private XrefPathValidationResult ValidateTrustedXref(string candidateFullPath)

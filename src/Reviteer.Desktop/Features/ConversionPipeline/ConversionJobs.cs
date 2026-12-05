@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.ScopedMcp;
 using Reviteer.Desktop.Features.StandardsIpc;
 using Reviteer.Enrichment.Features.ComplianceAdvisories;
 using Reviteer.Enrichment.Features.DeterministicMapping;
@@ -265,7 +266,11 @@ public abstract class ConversionHandler(ConversionJobs jobs) : IIpcRequestHandle
 public sealed class StartConversionHandler(ConversionJobs jobs) : ConversionHandler(jobs)
 {
     public override string Method => "conversion.start";
-    public override Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) => Reply(request, new ConversionJobId(Jobs.Start(Parse<ConversionRequest>(request))));
+    public override Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken) =>
+        Task.FromResult(new IpcResponseEnvelope(
+            request.Id,
+            Ok: false,
+            Error: "BUILD_APPROVAL_REQUIRED: Use conversion.build.startApproved after reviewing the current revision and output scope."));
 }
 
 public sealed class PollConversionHandler(ConversionJobs jobs) : ConversionHandler(jobs)
