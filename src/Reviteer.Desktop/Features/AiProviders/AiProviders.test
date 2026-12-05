@@ -18,6 +18,30 @@ public sealed class AiProvidersTests
     private const string InvalidKeyToken = "deepseek-personal-invalid-9999";
 
     [Fact]
+    public async Task ManagedConnectionProbeChecksSessionWithoutDispatchingChat()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var requestedPaths = new List<string>();
+        using var handler = new StubHttpMessageHandler((request, _, _) =>
+        {
+            requestedPaths.Add(request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            Assert.True(request.Headers.Contains("X-Reviteer-Device-Hash"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        });
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), handler);
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: "session-test", hardwareFingerprintHash: new string('a', 64));
+
+        var probe = await client.TestConnectionAsync(context, "deepseek-chat", ct);
+
+        Assert.True(probe.Succeeded);
+        Assert.False(probe.VerifiedToolCalling);
+        Assert.Equal("/v1/ai/status", Assert.Single(requestedPaths));
+    }
+
+    [Fact]
     public void CatalogExposesManagedAndPersonalProvidersAndBlocksUnsafeEndpoints()
     {
         var providers = AiProviderCatalog.GetProviders();

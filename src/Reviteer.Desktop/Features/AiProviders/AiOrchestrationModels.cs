@@ -53,7 +53,9 @@ public sealed record AiOrchestrationRequest(
     AiResponseFormatKind ResponseFormat = AiResponseFormatKind.Text,
     int MaxOutputTokens = 2048,
     double Temperature = 0.0,
-    int MaxToolRounds = 6);
+    int MaxToolRounds = 6,
+    bool ManagedSharingApproved = false,
+    IProgress<ManagedBudgetSummary>? ManagedBudgetProgress = null);
 
 public sealed record AiExecutedToolTrace(
     string CallId,
@@ -68,4 +70,5 @@ public sealed record AiOrchestrationResult(
     AiTokenUsageSummary Usage,
     AiExecutionTelemetryRecord Telemetry,
     AiProviderErrorCode ErrorCode = AiProviderErrorCode.None,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    ManagedBudgetSummary? ManagedBudget = null);

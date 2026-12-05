@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: reviteer_dev
+      POSTGRES_PASSWORD: reviteer_dev
+      POSTGRES_DB: reviteer_dev
+    ports:
+      - "127.0.0.1:55481:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "reviteer_dev", "-d", "reviteer_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres:/var/lib/postgresql/data
+volumes:
+  postgres:
