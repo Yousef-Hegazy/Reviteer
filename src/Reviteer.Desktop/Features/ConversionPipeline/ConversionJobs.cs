@@ -304,9 +304,11 @@ public static class ConversionPipelineRegistration
             roots.GetValueOrDefault(PipelineFileRole.Profile) ?? [],
             sp.GetRequiredService<IFirmProfileLoader>(),
             sp.GetRequiredService<TrustedPathGuard>(),
-            roots.GetValueOrDefault(PipelineFileRole.Template)));
+            roots.GetValueOrDefault(PipelineFileRole.Template),
+            sp.GetService<Reviteer.Desktop.Features.StandardsIpc.StandardsProfileStore>()));
         services.AddSingleton<IIpcRequestHandler, BrowseCadHandler>();
         services.AddSingleton<IIpcRequestHandler, BrowseOutputHandler>();
+        services.AddSingleton<IIpcRequestHandler, BrowseTemplateHandler>();
         services.AddSingleton<IIpcRequestHandler, ResolveOutputPathHandler>();
         services.AddSingleton<IIpcRequestHandler, ListProfilesHandler>();
         services.AddSingleton<IIpcRequestHandler, OpenInRevitHandler>();

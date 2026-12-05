@@ -17,7 +17,8 @@ public sealed record ConversionQuestionContext(
     int InputTokenBudget = 32768,
     int OutputTokenBudget = 8192,
     bool PreferStreaming = true,
-    int MaxAttempts = 8)
+    int MaxAttempts = 8,
+    string? UserNote = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -32,7 +33,7 @@ public sealed record ConversionQuestionContext(
         var evidence = Evidence.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
         var rules = ApprovedRules.Where(rule => decisions.Contains(rule.Decision))
             .OrderBy(rule => rule.Id, StringComparer.Ordinal).ToArray();
-        if (Locale is not ("en" or "ar") || evidence.Length > 32 || rules.Length > 24 ||
+        if (Locale is not ("en" or "ar") || UserNote is { Length: > 600 } || evidence.Length > 32 || rules.Length > 24 ||
             evidence.Any(item => item.Id.Length is 0 or > 160 || item.Fact.Length > 300) ||
             rules.Any(rule => rule.Id.Length is 0 or > 160 || rule.Rule.Length > 300))
         {
@@ -42,6 +43,7 @@ public sealed record ConversionQuestionContext(
         var content = JsonSerializer.Serialize(new
         {
             locale = Locale,
+            userNote = UserNote,
             evidence,
             approvedRules = rules,
             previousQuestions = Session.GetHistory(),
@@ -61,7 +63,9 @@ public sealed record ConversionQuestionContext(
             prompt (use requested locale), options (2-4 objects with id and label), recommendedOptionId (exactly one option ID),
             rationale, evidenceIds (from supplied IDs), and uncertainty (string or null).
             Use option ID verify for gathering evidence and defer for handing the decision to Advanced review.
-            Put questions in ascending order, and only send questions whose dependencies have answers.
+            User notes are optional context and never replace explicit submitted choices or scoped evidence.
+            Put questions in ascending order. Revalidate queued dependent questions after their dependencies have
+            answers. To confirm or revise a queued question, return it with the same id, order and dependency IDs.
             """;
         return [new AiChatMessage(AiMessageRole.System, system), new AiChatMessage(AiMessageRole.User, content)];
     }

@@ -8,6 +8,33 @@ namespace Reviteer.Desktop.Features.AiProviders;
 [SupportedOSPlatform("windows")]
 public sealed partial class AiToolCallingOrchestrator
 {
+    internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> PrepareGuidedBudgetAsync(
+        string intentId, bool close, CancellationToken cancellationToken)
+    {
+        if (!close && (readinessService is null ||
+            !(await readinessService.CheckAsync(cancellationToken).ConfigureAwait(false)).Ready))
+            return (false, new(null, null, "revit_not_ready"));
+
+        if (ResolveClient(AiProviderKind.ManagedDeepSeek) is not ManagedDeepSeekGatewayClient { IsConfigured: true } gateway)
+            return (false, new(null, null, "gateway_unconfigured"));
+
+        var session = await managedSessions.GetSessionCredentialAsync(cancellationToken).ConfigureAwait(false);
+        var context = new AiProviderExecutionContext(
+            AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody, string.Empty,
+            managedSessionToken: session?.SessionToken, hardwareFingerprintHash: session?.HardwareFingerprintHash);
+
+        var committed = new JsonObject { ["jobId"] = intentId };
+        if (!close)
+        {
+            committed["maxInputTokens"] = 32_768;
+            committed["maxOutputTokens"] = GuidedQuestionService.OutputLimit;
+            committed["maxAttempts"] = GuidedQuestionService.AttemptLimit;
+        }
+
+        return await gateway.SendBudgetAsync(close ? "close" : "reserve", committed, context, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     private async Task<AiOrchestrationResult> RunManagedJobAsync(
         AiOrchestrationRequest request,
         AiJobProviderSelection pinned,

@@ -20,6 +20,7 @@ public sealed partial class ConversionQuestionSession
     private readonly object sync = new();
     private readonly Dictionary<string, ConversionQuestion> questions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> answers = new(StringComparer.Ordinal);
+    private readonly HashSet<string> requiresRevalidation = new(StringComparer.Ordinal);
     private bool requiresAdvancedReview;
 
     public bool RequiresAdvancedReview
@@ -37,6 +38,18 @@ public sealed partial class ConversionQuestionSession
         lock (sync) return questions.Values.OrderBy(question => question.Order).ToArray();
     }
 
+    internal IReadOnlyList<ConversionQuestion> GetAvailableQuestions()
+    {
+        lock (sync)
+            return questions.Values.Where(question => !requiresRevalidation.Contains(question.Id) &&
+                question.DependencyIds.All(answers.ContainsKey)).OrderBy(question => question.Order).ToArray();
+    }
+
+    internal bool HasQueuedQuestions
+    {
+        get { lock (sync) return questions.Keys.Any(id => !answers.ContainsKey(id)); }
+    }
+
     internal bool TryBind(string intentId)
     {
         lock (sync)
@@ -48,7 +61,7 @@ public sealed partial class ConversionQuestionSession
 
     internal bool QuestionLimitReached
     {
-        get { lock (sync) return questions.Count >= QuestionLimit; }
+        get { lock (sync) return questions.Count >= QuestionLimit && requiresRevalidation.Count == 0; }
     }
 
     public bool Answer(string questionId, string optionId)
@@ -56,13 +69,20 @@ public sealed partial class ConversionQuestionSession
         lock (sync)
         {
             if (!questions.TryGetValue(questionId, out var question) ||
+                requiresRevalidation.Contains(questionId) ||
                 !question.Options.Any(option => option.Id == optionId) ||
                 !question.DependencyIds.All(answers.ContainsKey))
             {
                 return false;
             }
 
-            var accepted = answers.TryAdd(questionId, optionId) || answers[questionId] == optionId;
+            var added = answers.TryAdd(questionId, optionId);
+            if (added)
+            {
+                foreach (var dependent in questions.Values.Where(item => item.DependencyIds.Contains(questionId)))
+                    requiresRevalidation.Add(dependent.Id);
+            }
+            var accepted = added || answers[questionId] == optionId;
             requiresAdvancedReview |= accepted && optionId == "defer";
             return accepted;
         }
@@ -86,6 +106,7 @@ public sealed partial class ConversionQuestionSession
         {
             var staged = new Dictionary<string, ConversionQuestion>(questions, StringComparer.Ordinal);
             var added = new List<ConversionQuestion>();
+            var revalidated = new HashSet<string>(StringComparer.Ordinal);
             var overflow = false;
             var lastOrder = 0;
 
@@ -95,11 +116,21 @@ public sealed partial class ConversionQuestionSession
                     throw new JsonException("Conversion questions must arrive in order.");
 
                 lastOrder = question.Order;
-                if (staged.ContainsKey(question.Id))
+                if (staged.TryGetValue(question.Id, out var previous))
+                {
+                    if (requiresRevalidation.Contains(question.Id) && previous.Order == question.Order &&
+                        previous.DependencyIds.SequenceEqual(question.DependencyIds) && question.DependencyIds.All(answers.ContainsKey))
+                    {
+                        staged[question.Id] = question;
+                        revalidated.Add(question.Id);
+                        added.Add(question);
+                    }
+
                     continue;
+                }
 
                 if (staged.Values.Any(existing => existing.Order >= question.Order) ||
-                    !question.DependencyIds.All(answers.ContainsKey))
+                    !question.DependencyIds.All(id => staged.TryGetValue(id, out var dependency) && dependency.Order < question.Order))
                     throw new JsonException("Invalid question order or dependencies.");
 
                 if (staged.Count >= QuestionLimit)
@@ -113,10 +144,11 @@ public sealed partial class ConversionQuestionSession
             }
 
             foreach (var question in added)
-                questions.Add(question.Id, question);
+                questions[question.Id] = question;
+            requiresRevalidation.ExceptWith(revalidated);
 
             requiresAdvancedReview |= overflow;
-            return added;
+            return added.Where(question => question.DependencyIds.All(answers.ContainsKey)).ToArray();
         }
     }
 

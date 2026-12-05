@@ -6,6 +6,7 @@ using Reviteer.Contracts;
 using Reviteer.Desktop.Features.DesktopSettings;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.StandardsIpc;
 using Reviteer.Standards.Features.ProfileLoader;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
@@ -39,6 +40,14 @@ public sealed class NativeCadPicker : ICadPicker, IOutputPicker, IPdfPicker
     {
         var files = await (Window ?? throw new InvalidOperationException("Window is not ready."))
             .ShowOpenFileAsync("Import PDF Standards", initialDirectory ?? string.Empty, false, [("PDF documents", ["*.pdf"])])
+            .ConfigureAwait(false);
+        return files.Length > 0 ? files[0] : null;
+    }
+
+    public async Task<string?> PickTemplateAsync()
+    {
+        var files = await (Window ?? throw new InvalidOperationException("Window is not ready."))
+            .ShowOpenFileAsync("Select Revit template", string.Empty, false, [("Revit templates", ["*.rte"])])
             .ConfigureAwait(false);
         return files.Length > 0 ? files[0] : null;
     }
@@ -264,12 +273,28 @@ public sealed class ProfileCatalog(
     IEnumerable<string> roots,
     IFirmProfileLoader loader,
     TrustedPathGuard guard,
-    IEnumerable<string>? templateRoots = null)
+    IEnumerable<string>? templateRoots = null,
+    StandardsProfileStore? standards = null)
 {
     public async Task<object[]> ListAsync(CancellationToken token)
     {
         var resolvedTemplate = ResolveDefaultTemplate();
         var templateName = resolvedTemplate is null ? "" : Path.GetFileName(resolvedTemplate);
+        if (standards is not null)
+        {
+            var items = await standards.ListForConversionAsync(token).ConfigureAwait(false);
+            return items.Select(entry => (object)new
+            {
+                id = entry.Item.IsReadOnlyPreset ? entry.Item.Id : entry.Path,
+                path = entry.Path,
+                profile = entry.Item.Profile,
+                units = "mm",
+                templateName,
+                templatePath = resolvedTemplate,
+                revitTarget = "Revit 2027"
+            }).ToArray();
+        }
+
         var result = new List<object>();
         foreach (var root in roots)
         {

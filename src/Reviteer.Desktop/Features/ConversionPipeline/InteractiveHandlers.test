@@ -2,12 +2,14 @@ using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.RevitIpc;
+using Reviteer.Desktop.Features.StandardsIpc;
 using Reviteer.Enrichment.Features.DeterministicMapping;
 using Reviteer.Enrichment.Features.PreflightDiagnostics;
 using Reviteer.GeometryEngine.Features.OpeningsAndJoins;
 using Reviteer.GeometryEngine.Features.SingleFloorModel;
 using Reviteer.GeometryEngine.Features.WallCenterlines;
 using Reviteer.Ingestion.Features.AcadSharpImport;
+using Reviteer.Standards.Features.KsaPresets;
 using Reviteer.Standards.Features.ProfileLoader;
 using Xunit;
 
@@ -35,6 +37,32 @@ public sealed class InteractiveHandlersTests
         var response = await new ListProfilesHandler(catalog).HandleAsync(new("1", "profiles.list"), TestContext.Current.CancellationToken);
         using var json = JsonDocument.Parse(response.PayloadJson!);
         Assert.Equal("Test", json.RootElement[0].GetProperty("profile").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task WorkspaceUsesTheStandardsCatalog()
+    {
+        using var fixture = new Fixture();
+        var token = TestContext.Current.CancellationToken;
+        var loader = new FirmProfileLoader();
+        var standards = new StandardsProfileStore(new KsaPresetCatalog(loader), loader, fixture.Guard, fixture.Root);
+        var catalog = new ProfileCatalog([fixture.Root], loader, fixture.Guard, standards: standards);
+        var items = await standards.ListAllAsync(token);
+        var response = await new ListProfilesHandler(catalog).HandleAsync(new("1", "profiles.list"), token);
+        using var json = JsonDocument.Parse(response.PayloadJson!);
+        var profiles = json.RootElement.EnumerateArray().ToArray();
+
+        Assert.Contains(items, item => !item.IsReadOnlyPreset);
+        Assert.Contains(items, item => item.IsReadOnlyPreset);
+        Assert.Equal(items.Select(item => item.Profile.Name),
+            profiles.Select(item => item.GetProperty("profile").GetProperty("name").GetString()));
+        foreach (var item in profiles)
+        {
+            var path = fixture.Guard.Validate(item.GetProperty("path").GetString()!, PipelineFileRole.Profile);
+            await using var stream = File.OpenRead(path);
+            Assert.Equal(item.GetProperty("profile").GetProperty("name").GetString(),
+                (await loader.LoadAsync(stream, token)).Name);
+        }
     }
 
     [Fact]

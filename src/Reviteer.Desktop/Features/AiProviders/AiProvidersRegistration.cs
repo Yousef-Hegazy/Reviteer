@@ -32,6 +32,8 @@ public static class AiProvidersRegistration
             return host is null ? new NullAiToolExecutor() : new ScopedMcpAiToolExecutor(host);
         });
         services.TryAddSingleton<AiToolCallingOrchestrator>();
+        services.TryAddSingleton<GuidedQuestionService>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, GuidedQuestionHandler>());
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, GetAiProviderCatalogHandler>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, SavePersonalProviderProfileHandler>());
