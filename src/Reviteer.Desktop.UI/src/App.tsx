@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { EnvironmentHealthAlert } from '@/features/environment-health/components/EnvironmentHealth';
+import { GuidedConversionPanel } from '@/features/guided-conversion/components/GuidedConversionPanel';
+import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import { HealthShell } from '@/features/health-shell/components/HealthShell';
 import { ProjectImportSidebar } from '@/features/project-import/components/ProjectImportSidebar';
 import { QaReportView } from '@/features/qa-reports/components/QaReportView';
@@ -17,6 +19,7 @@ export function App() {
   const locale = useShellStore((s) => s.locale);
   const theme = useShellStore((s) => s.theme);
   const activeView = useShellStore((s) => s.activeView);
+  const mode = useConversionMode((s) => s.mode);
   const dir = getLocaleDirection(locale);
 
   return (
@@ -36,11 +39,12 @@ export function App() {
                 activeView !== 'workspace' && 'hidden',
               )}
             >
-              <ProjectImportSidebar />
+              <ProjectImportSidebar backgroundOnly={mode === 'simplified'} />
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <EnvironmentHealthAlert />
                 <ViewportCanvas />
               </div>
+              {mode === 'simplified' && <GuidedConversionPanel />}
             </div>
 
             {activeView === 'standards' && <StandardsProfileManagerView />}

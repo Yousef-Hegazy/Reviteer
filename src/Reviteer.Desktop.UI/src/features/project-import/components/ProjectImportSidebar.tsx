@@ -1,5 +1,6 @@
 import { AlertCircle, CheckSquare, Loader2, PanelLeftClose, PanelLeftOpen, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { AdvancedClarifications } from '@/features/guided-conversion/components/AdvancedClarifications';
 import {
   useCadCoordinationQuery,
   useConversionPollQuery,
@@ -28,7 +29,7 @@ import { Button } from '@/shared/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 
-export function ProjectImportSidebar() {
+export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnly?: boolean } = {}) {
   const { t } = useTranslation();
 
   const activeTab = useProjectImportStore((s) => s.activeTab);
@@ -100,6 +101,8 @@ export function ProjectImportSidebar() {
     }
   };
 
+  if (backgroundOnly) return null;
+
   if (isCollapsed) {
     return (
       <aside
@@ -170,6 +173,7 @@ export function ProjectImportSidebar() {
             <div className="min-w-0 space-y-3 p-3">
               <CadIntakeSection />
               <FirmProfileSection />
+              <AdvancedClarifications />
               <CoordinationDecisionCard isFetching={coordinationQuery.isFetching} />
 
               <div className="flex min-w-0 items-center gap-2">

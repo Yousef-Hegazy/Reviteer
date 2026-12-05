@@ -38,7 +38,7 @@ public sealed partial class AiToolCallingOrchestrator
                 Math.Clamp(questions.MaxAttempts, 1, 24)))
                 return QuestionFailure(request, AiProviderErrorCode.QuotaExhausted, "Conversion question budget exhausted.");
 
-            var before = session.GetHistory().Count;
+            var before = session.GetAvailableQuestions().ToDictionary(question => question.Id);
             var result = await ExecuteCoreAsync(request with
             {
                 Messages = messages,
@@ -71,7 +71,8 @@ public sealed partial class AiToolCallingOrchestrator
             return result with
             {
                 Content = null,
-                Questions = session.GetHistory().Skip(before).ToArray(),
+                Questions = session.GetAvailableQuestions().Where(question =>
+                    !before.TryGetValue(question.Id, out var previous) || !ReferenceEquals(previous, question)).ToArray(),
                 RequiresAdvancedReview = session.RequiresAdvancedReview
             };
         }

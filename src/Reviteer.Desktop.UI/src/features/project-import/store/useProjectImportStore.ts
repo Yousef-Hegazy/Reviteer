@@ -149,6 +149,7 @@ export interface ProjectImportState {
   requireCoordinateAlignment: boolean;
   editingCoordinationFileId: string | null;
   selectedProfileId: string;
+  templateOverride: string | null;
   outputPath: string;
   autoRenamedFrom: string | null;
   runMode: PipelineRunMode;
@@ -183,6 +184,7 @@ export interface ProjectImportState {
   setEditingCoordinationFileId: (id: string | null) => void;
   setOutputPath: (outputPath: string, autoRenamedFrom?: string | null) => void;
   selectProfile: (profileId: string) => void;
+  selectTemplate: (templateOverride: string | null) => void;
   startValidation: (inputKey?: string | null) => void;
   finishValidation: (outcome: ValidationOutcome, inputKey?: string | null, expectedRevision?: number) => void;
   failValidation: (message: string, expectedRevision?: number) => void;
@@ -256,6 +258,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   requireCoordinateAlignment: false,
   editingCoordinationFileId: null,
   selectedProfileId: DEFAULT_FIRM_PROFILES[0]?.id ?? '',
+  templateOverride: null,
   outputPath: 'output/Reviteer_Model.rvt',
   autoRenamedFrom: null,
   runMode: 'idle',
@@ -474,6 +477,14 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         ...idleInputReset(state.validationRevision),
       };
     }),
+
+  selectTemplate: (templateOverride) => set((state) => {
+    if (state.templateOverride === templateOverride || state.jobStatus === 'running' || state.isStartingJob) return state;
+    useViewportStore.getState().clearPreviewState();
+    usePreflightStore.getState().clearTemporaryMappings();
+    void clearConversionPreview([state.outputPath]);
+    return { templateOverride, importRevision: state.importRevision + 1, ...idleInputReset(state.validationRevision) };
+  }),
 
   selectProfile: (selectedProfileId) =>
     set((state) => {

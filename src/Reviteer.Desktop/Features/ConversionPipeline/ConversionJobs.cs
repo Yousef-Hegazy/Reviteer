@@ -311,9 +311,11 @@ public static class ConversionPipelineRegistration
             sp.GetRequiredService<IFirmProfileLoader>(),
             sp.GetRequiredService<TrustedPathGuard>(),
             roots.GetValueOrDefault(PipelineFileRole.Template),
+            sp.GetService<StandardsProfileStore>(),
             sp.GetRequiredService<RevitTemplateLibrary>()));
         services.AddSingleton<IIpcRequestHandler, BrowseCadHandler>();
         services.AddSingleton<IIpcRequestHandler, BrowseOutputHandler>();
+        services.AddSingleton<IIpcRequestHandler, BrowseTemplateHandler>();
         services.AddSingleton<IIpcRequestHandler, ResolveOutputPathHandler>();
         services.AddSingleton<IIpcRequestHandler, ListProfilesHandler>();
         services.AddSingleton<IIpcRequestHandler, OpenInRevitHandler>();

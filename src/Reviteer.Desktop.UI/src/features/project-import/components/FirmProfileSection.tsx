@@ -16,6 +16,7 @@ import { Skeleton } from '@/shared/ui/skeleton';
 export function FirmProfileSection() {
   const { t } = useTranslation();
   const { data: profiles = [], isLoading } = useFirmProfilesQuery();
+  const templateOverride = useProjectImportStore((s) => s.templateOverride);
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
@@ -70,7 +71,7 @@ export function FirmProfileSection() {
             {t('projectImport.unitsLabel', { units: selected.units })}
           </Badge>
           <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal">
-            {selected.templateName}
+            {templateOverride?.split(/[/\\]/).at(-1) ?? selected.templateName}
           </Badge>
           <Badge variant="secondary" className="whitespace-nowrap rounded-sm px-1.5 py-0.5 font-mono text-[11px] text-primary">
             {selected.revitTarget}

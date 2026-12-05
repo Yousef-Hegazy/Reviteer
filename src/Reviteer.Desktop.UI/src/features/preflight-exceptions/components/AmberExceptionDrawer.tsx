@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ChevronDown, Loader2, Maximize2, Minimize2, Search, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
+import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
+import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
 import {
   BUILDING_SUGGESTION_CATEGORIES,
   useAcceptSuggestedMappingsMutation,
@@ -82,6 +85,10 @@ export function AmberExceptionDrawer() {
   const selectViewportElement = useViewportStore((s) => s.select);
 
   const { request, importRevision, validationRevision, hasFiles, needsValidation } = usePreflightValidationState();
+  const mode = useConversionMode((s) => s.mode);
+  const intent = useGuidedSession((s) => s.intent);
+  const revit = useRevitStatus();
+  const guidedApproved = mode === 'advanced' || Boolean(intent?.complete && intent.revision === validationRevision);
   const diagnosticsQuery = usePreflightDiagnosticsQuery();
   const validateMutation = useValidateConversionMutation();
   const startMutation = useStartConversionMutation();
@@ -286,7 +293,7 @@ export function AmberExceptionDrawer() {
       reasonFilter === 'all',
   );
 
-  const handleAcceptAndBuild = () => {
+  const handleAcceptAndBuild = async () => {
     if (isBuildSubmitting) {
       return;
     }
@@ -317,6 +324,18 @@ export function AmberExceptionDrawer() {
     if (buildableCount === 0) {
       setBlockedReason(t('preflight.noBuildableElements'));
       return;
+    }
+    if (mode === 'simplified') {
+      if (!guidedApproved) {
+        setBlockedReason(t('guided.reviewRequired'));
+        return;
+      }
+      const checked = await revit.refetch();
+      if (checked.isError || checked.data?.connected !== true ||
+        useProjectImportStore.getState().validationRevision !== validationRevision) {
+        setBlockedReason(t('guided.disconnected'));
+        return;
+      }
     }
     setBlockedReason(null);
     startMutation.mutate(request, {

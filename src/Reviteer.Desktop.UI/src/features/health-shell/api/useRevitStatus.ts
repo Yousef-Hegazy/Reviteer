@@ -21,14 +21,14 @@ export interface RevitAvailabilityStatus {
   readonly addinManifestPath?: string | null;
 }
 
-export function useRevitStatus() {
+export function useRevitStatus(refetchInterval = 15000) {
   return useQuery({
     queryKey: ['revit', 'status'],
     queryFn: async (): Promise<RevitAvailabilityStatus> =>
       isNativeHost()
         ? photinoBridge.invoke<RevitAvailabilityStatus>('revit.status', undefined, 2500)
         : { connected: false, state: 'revit_not_running' },
-    refetchInterval: 15000,
+    refetchInterval,
     retry: false,
   });
 }

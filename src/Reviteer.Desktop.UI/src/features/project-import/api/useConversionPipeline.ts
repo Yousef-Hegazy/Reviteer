@@ -27,11 +27,12 @@ import { useShellStore } from '@/shared/stores/useShellStore';
 export function useCurrentConversionRequest() {
   const files = useProjectImportStore((s) => s.files);
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
+  const templateOverride = useProjectImportStore((s) => s.templateOverride);
   const outputPath = useProjectImportStore((s) => s.outputPath);
   const requireCoordinateAlignment = useProjectImportStore((s) => s.requireCoordinateAlignment);
   const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
   const { data: profiles = [] } = useFirmProfilesQuery();
-  const request = buildConversionRequest(
+  const baseRequest = buildConversionRequest(
     files,
     profiles,
     selectedProfileId,
@@ -39,6 +40,7 @@ export function useCurrentConversionRequest() {
     arabicCadNormalization,
     requireCoordinateAlignment,
   );
+  const request = baseRequest && templateOverride ? { ...baseRequest, templatePath: templateOverride } : baseRequest;
   const inputKey = getConversionInputKey(request);
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? profiles[0];
   return { request, inputKey, selectedProfile, profiles };

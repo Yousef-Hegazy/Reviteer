@@ -30,6 +30,23 @@ public sealed class ConversionQuestionsTests
         Assert.Single(intent.Accept(Question(1), incremental: true));
     }
 
+    [Fact]
+    public void BatchDependentQuestionIsHeldUntilRevalidatedAfterAnswer()
+    {
+        var intent = new ConversionQuestionSession();
+        var dependent = Question(2).Replace("[]", "[\"decision-1\"]", StringComparison.Ordinal);
+        Assert.Single(intent.Accept($$"""{"version":1,"questions":[{{Question(1)}},{{dependent}}]}""", incremental: false));
+        Assert.False(intent.Answer("decision-2", "verify"));
+        Assert.True(intent.Answer("decision-1", "verify"));
+        Assert.False(intent.Answer("decision-2", "verify"));
+
+        var refreshed = dependent.Replace("Width missing", "Width still missing", StringComparison.Ordinal);
+        Assert.Equal("Width still missing", Assert.Single(intent.Accept(refreshed, incremental: true)).Rationale);
+        Assert.True(intent.Answer("decision-2", "verify"));
+        Assert.Empty(intent.Accept(refreshed, incremental: true));
+        Assert.Equal(2, intent.GetHistory().Count);
+    }
+
     private static string Question(int order) =>
         $$"""{"version":1,"id":"decision-{{order}}","order":{{order}},"dependencyIds":[],"prompt":"تحقق من D?","options":[{"id":"verify","label":"تحقق"},{"id":"defer","label":"Defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
 

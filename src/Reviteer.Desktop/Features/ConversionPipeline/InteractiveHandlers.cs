@@ -274,6 +274,7 @@ public sealed class ProfileCatalog(
     IFirmProfileLoader loader,
     TrustedPathGuard guard,
     IEnumerable<string>? templateRoots = null,
+    StandardsProfileStore? standards = null,
     RevitTemplateLibrary? templates = null)
 {
     public async Task<object[]> ListAsync(CancellationToken token)
@@ -281,6 +282,21 @@ public sealed class ProfileCatalog(
         var resolvedTemplate = (templates is null ? null : await templates.SelectedPathAsync(token).ConfigureAwait(false))
             ?? ResolveDefaultTemplate();
         var templateName = resolvedTemplate is null ? "" : Path.GetFileName(resolvedTemplate);
+        if (standards is not null)
+        {
+            var items = await standards.ListForConversionAsync(token).ConfigureAwait(false);
+            return items.Select(entry => (object)new
+            {
+                id = entry.Item.IsReadOnlyPreset ? entry.Item.Id : entry.Path,
+                path = entry.Path,
+                profile = entry.Item.Profile,
+                units = "mm",
+                templateName,
+                templatePath = resolvedTemplate,
+                revitTarget = "Revit 2027"
+            }).ToArray();
+        }
+
         var result = new List<object>();
         foreach (var root in roots)
         {

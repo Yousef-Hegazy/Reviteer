@@ -1,5 +1,6 @@
 import { Moon, RefreshCw, Sun, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { ConversionModeSelect } from '@/features/guided-conversion/components/ConversionModeSelect';
 import { usePingQuery } from '@/features/health-shell/api/usePingQuery';
 import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
 import { type LocaleCode, type ShellView, useShellStore } from '@/shared/stores/useShellStore';
@@ -78,6 +79,7 @@ export function HealthShell() {
       </div>
 
       <div className="flex items-center gap-2">
+        {activeView === 'workspace' && <ConversionModeSelect />}
         <Popover>
           <PopoverTrigger asChild>
             <Button

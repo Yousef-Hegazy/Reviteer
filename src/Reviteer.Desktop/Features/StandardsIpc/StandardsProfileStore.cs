@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.ConversionPipeline;
@@ -40,9 +41,23 @@ public sealed class StandardsProfileStore
         this.guard.RegisterRoot(PipelineFileRole.ProfileWrite, this.userProfilesDirectory);
     }
 
-    public async Task<IReadOnlyList<StandardsProfileItemDto>> ListAllAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<StandardsProfileItemDto>> ListAllAsync(CancellationToken cancellationToken) =>
+        (await ListWithPathsAsync(cancellationToken).ConfigureAwait(false)).Select(item => item.Item).ToArray();
+
+    internal async Task<IReadOnlyList<(StandardsProfileItemDto Item, string Path)>> ListForConversionAsync(CancellationToken cancellationToken)
     {
-        var items = new List<StandardsProfileItemDto>();
+        var items = await ListWithPathsAsync(cancellationToken).ConfigureAwait(false);
+        var result = new List<(StandardsProfileItemDto, string)>(items.Count);
+        foreach (var (item, path) in items)
+        {
+            result.Add((item, path ?? await CachePresetAsync(item.Profile, cancellationToken).ConfigureAwait(false)));
+        }
+        return result;
+    }
+
+    private async Task<IReadOnlyList<(StandardsProfileItemDto Item, string? Path)>> ListWithPathsAsync(CancellationToken cancellationToken)
+    {
+        var items = new List<(StandardsProfileItemDto, string?)>();
 
         if (Directory.Exists(userProfilesDirectory))
         {
@@ -62,12 +77,12 @@ public sealed class StandardsProfileStore
                     FileOptions.Asynchronous);
                 var profile = await loader.LoadAsync(stream, cancellationToken).ConfigureAwait(false);
                 var id = ResolveFileId(validated);
-                items.Add(new StandardsProfileItemDto(
+                items.Add((new StandardsProfileItemDto(
                     Id: id,
                     Category: "firm",
                     Version: string.IsNullOrWhiteSpace(profile.Version) ? "v1.0" : $"v{profile.Version.TrimStart('v')}",
                     IsReadOnlyPreset: false,
-                    Profile: profile with { Id = id }));
+                    Profile: profile with { Id = id }), validated));
             }
         }
 
@@ -78,15 +93,40 @@ public sealed class StandardsProfileStore
             var badge = preset.ComplianceAdvisories?.CodeReference?.Contains("ISO", StringComparison.OrdinalIgnoreCase) == true
                 ? "ISO 19650"
                 : "SBC 1101";
-            items.Add(new StandardsProfileItemDto(
+            items.Add((new StandardsProfileItemDto(
                 Id: id,
                 Category: "preset",
                 Version: badge,
                 IsReadOnlyPreset: true,
-                Profile: preset with { Id = id }));
+                Profile: preset with { Id = id }), null));
         }
 
         return items;
+    }
+
+    private async Task<string> CachePresetAsync(FirmProfile profile, CancellationToken cancellationToken)
+    {
+        var directory = Path.Combine(userProfilesDirectory, ".conversion-presets");
+        Directory.CreateDirectory(directory);
+        guard.RegisterRoot(PipelineFileRole.Profile, directory);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(profile, ReviteerJsonContext.Default.FirmProfile);
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
+        var path = Path.Combine(directory, hash + PackExtension);
+        if (!File.Exists(path))
+        {
+            var temporary = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
+            try
+            {
+                await File.WriteAllBytesAsync(temporary, bytes, cancellationToken).ConfigureAwait(false);
+                try { File.Move(temporary, path); }
+                catch (IOException) when (File.Exists(path)) { /* Another request installed the same preset. */ }
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+        }
+        return guard.Validate(path, PipelineFileRole.Profile);
     }
 
     public async Task<StandardsProfileItemDto> SaveAsync(

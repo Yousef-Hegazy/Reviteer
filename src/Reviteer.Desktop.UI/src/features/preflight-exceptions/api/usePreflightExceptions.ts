@@ -563,6 +563,7 @@ export async function loadPreflightDiagnostics(
 export function usePreflightValidationState() {
   const files = useProjectImportStore((s) => s.files);
   const selectedProfileId = useProjectImportStore((s) => s.selectedProfileId);
+  const templateOverride = useProjectImportStore((s) => s.templateOverride);
   const outputPath = useProjectImportStore((s) => s.outputPath);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const validatedInputKey = useProjectImportStore((s) => s.validatedInputKey);
@@ -572,13 +573,14 @@ export function usePreflightValidationState() {
   const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
   const { data: profiles = DEFAULT_FIRM_PROFILES } = useFirmProfilesQuery();
 
-  const request = buildConversionRequest(
+  const baseRequest = buildConversionRequest(
     files,
     profiles,
     selectedProfileId,
     outputPath,
     arabicCadNormalization,
   );
+  const request = baseRequest && templateOverride ? { ...baseRequest, templatePath: templateOverride } : baseRequest;
   const inputKey = getConversionInputKey(request);
   const hasFiles = files.length > 0;
   const hasValidatedCurrentInputs =
