@@ -224,3 +224,68 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   expect(useGuidedSession.getState().selections['q-lang-1']).toBe('verify');
   expect(useGuidedSession.getState().intent?.id).toBe('intent-lang-1');
 });
+
+it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit submit in EN LTR and AR RTL across themes', async () => {
+  const question = {
+    version: 1,
+    id: 'q-a11y-1',
+    order: 1,
+    dependencyIds: [],
+    prompt: 'Verify A-WALL thickness 200 mm',
+    options: [
+      { id: 'verify', label: 'Use 200 mm' },
+      { id: 'defer', label: 'Defer' },
+    ],
+    recommendedOptionId: 'verify',
+    rationale: 'Matches SBC-1101 wall profile.',
+    evidenceIds: ['A-WALL'],
+    uncertainty: 'Layer thickness ambiguous',
+  };
+
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
+    const op = (payload as { operation?: string }).operation;
+    if (op === 'snapshot') return { current: true, questions: [question], answers: {} };
+    return { ok: true };
+  });
+
+  useGuidedSession.getState().setIntent({
+    id: 'intent-a11y-1',
+    revision: 4,
+    provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
+    budget,
+  });
+
+  document.documentElement.classList.add('dark');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <div dir="ltr" lang="en">
+      <QueryClientProvider client={client}>
+        <GuidedReview t={i18n.getFixedT('en')} language="en" connected revision={4} ready canPrepare
+          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+      </QueryClientProvider>
+    </div>,
+  );
+
+  const radioGroup = await screen.findByRole('radiogroup', { name: /Verify A-WALL thickness 200 mm/ });
+  expect(radioGroup).toBeInTheDocument();
+  const recommendedRadio = screen.getByRole('radio', { name: /Use 200 mm/ });
+  const describedById = recommendedRadio.getAttribute('aria-describedby');
+  expect(describedById).toBeTruthy();
+  expect(document.getElementById(describedById!)).toHaveTextContent('Matches SBC-1101 wall profile.');
+  expect(screen.getByText('A-WALL').tagName.toLowerCase()).toBe('bdi');
+  expect(screen.getByRole('button', { name: 'Submit answer' })).toBeDisabled();
+
+  rerender(
+    <div dir="rtl" lang="ar">
+      <QueryClientProvider client={client}>
+        <GuidedReview t={i18n.getFixedT('ar')} language="ar" connected revision={4} ready canPrepare
+          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue(4)} onReview={vi.fn()} />
+      </QueryClientProvider>
+    </div>,
+  );
+
+  expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('radio', { name: /Use 200 mm/ }));
+  expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeEnabled();
+  document.documentElement.classList.remove('dark');
+});
