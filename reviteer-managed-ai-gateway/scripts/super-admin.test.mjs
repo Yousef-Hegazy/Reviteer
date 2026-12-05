@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isDevMockEnabled, isSuperAdminEmail, mockChatCompletion } from '../src/super-admin.ts'
+import { isSuperAdminEmail, resolveLiveDeepSeekKey } from '../src/super-admin.ts'
 
 test('isSuperAdminEmail matches configured email case-insensitively with whitespace', () => {
   const configured = ' admin@example.com , YousefAshraf14725@gmail.com '
@@ -17,36 +17,8 @@ test('isSuperAdminEmail rejects non-admin or missing email/env', () => {
   assert.equal(isSuperAdminEmail('yousefashraf14725@gmail.com', '') , false)
 })
 
-test('mockChatCompletion returns valid ConversionQuestionBatch JSON for json_object', () => {
-  const jsonResult = mockChatCompletion({ response_format: { type: 'json_object' } }, 12)
-  assert.deepEqual(JSON.parse(jsonResult.content), { version: 1, questions: [] })
-
-  const textResult = mockChatCompletion({ response_format: { type: 'text' } }, 12)
-  assert.equal(textResult.content, 'Local mock response')
-})
-
-test('isDevMockEnabled allows loopback BETTER_AUTH_URL with Neon DATABASE_URL when HYPERDRIVE is unset', () => {
-  assert.equal(
-    isDevMockEnabled({
-      MANAGED_AI_DEV_MOCK: '1',
-      BETTER_AUTH_URL: 'http://127.0.0.1:8787',
-      DATABASE_URL: 'postgres://user:pass@ep-demo.us-east-2.aws.neon.tech/neondb',
-    }),
-    true,
-  )
-  assert.equal(
-    isDevMockEnabled({
-      MANAGED_AI_DEV_MOCK: '1',
-      BETTER_AUTH_URL: 'http://127.0.0.1:8787',
-      HYPERDRIVE: { connectionString: 'postgres://...' },
-    }),
-    false,
-  )
-  assert.equal(
-    isDevMockEnabled({
-      MANAGED_AI_DEV_MOCK: '1',
-      BETTER_AUTH_URL: 'https://gateway.reviteer.com',
-    }),
-    false,
-  )
+test('resolveLiveDeepSeekKey returns key in both local dev and production when live is enabled', () => {
+  assert.equal(resolveLiveDeepSeekKey({ MANAGED_AI_LIVE_ENABLED: '1', DEEPSEEK_API_KEY: 'sk-test' }), 'sk-test')
+  assert.equal(resolveLiveDeepSeekKey({ MANAGED_AI_LIVE_ENABLED: '0', DEEPSEEK_API_KEY: 'sk-test' }), undefined)
+  assert.equal(resolveLiveDeepSeekKey({ MANAGED_AI_LIVE_ENABLED: '1', DEEPSEEK_API_KEY: '' }), undefined)
 })

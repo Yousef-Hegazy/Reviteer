@@ -6,7 +6,7 @@ import { BudgetError, Ledger } from './ledger'
 import { cost, readRate } from './pricing'
 import { completeDeepSeek, providerPayload } from './provider'
 import { recognizePage, decodePage } from './ocr'
-import { isDevMockEnabled, isSuperAdminEmail, mockChatCompletion } from './super-admin'
+import { isSuperAdminEmail, resolveLiveDeepSeekKey } from './super-admin'
 
 type Bindings = {
   DATABASE_URL?: string
@@ -16,7 +16,7 @@ type Bindings = {
   MANAGED_AI_RATE?: string
   MANAGED_AI_JOB_CAP?: string
   MANAGED_AI_GLOBAL_CAP?: string
-  MANAGED_AI_DEV_MOCK?: string
+  MANAGED_AI_ALLOW_SIGNUP?: string
   MANAGED_AI_LIVE_ENABLED?: string
   DEEPSEEK_API_KEY?: string
   MANAGED_AI_SUPER_ADMIN_EMAILS?: string
@@ -33,18 +33,16 @@ function connection(env: Bindings) {
   return env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL
 }
 
-function mockEnabled(env: Bindings) {
-  return isDevMockEnabled(env)
-}
-
 async function withAuth<T>(env: Bindings, action: (auth: ReturnType<typeof createGatewayAuth>) => Promise<T>) {
   const url = connection(env)
   if (!url || !env.BETTER_AUTH_URL || !env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32) {
     throw new BudgetError('authentication_unavailable', 403)
   }
+  const allowSignUp = env.MANAGED_AI_ALLOW_SIGNUP === '1'
+    || new URL(env.BETTER_AUTH_URL ?? 'https://invalid.invalid').hostname === '127.0.0.1'
   const pool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 5000 })
   try {
-    return await action(createGatewayAuth(pool, env.BETTER_AUTH_URL, env.BETTER_AUTH_SECRET, mockEnabled(env)))
+    return await action(createGatewayAuth(pool, env.BETTER_AUTH_URL, env.BETTER_AUTH_SECRET, allowSignUp))
   } finally {
     await pool.end()
   }
@@ -128,24 +126,22 @@ budgetApi.post('/:operation', async (c) => {
       return c.body(null, 204)
     }
 
-    const mock = mockEnabled(env)
-    const liveKey = env.MANAGED_AI_LIVE_ENABLED === '1' && env.HYPERDRIVE
-      && env.BETTER_AUTH_URL?.startsWith('https://') ? env.DEEPSEEK_API_KEY : undefined
-    if (!mock && !liveKey) return c.json({ reason: 'provider_unavailable' }, 503)
+    const liveKey = resolveLiveDeepSeekKey(env)
+    if (!liveKey) return c.json({ reason: 'provider_unavailable' }, 503)
     const attemptId = id(body.attemptId)
     if (operation === 'ocr') {
       // DeepSeek bills this endpoint per recognized image. Refuse a live rate table below its published unit price.
-      if (!mock && rate.ocr < 225) return c.json({ reason: 'ocr_rate_unavailable' }, 503)
+      if (rate.ocr < 225) return c.json({ reason: 'ocr_rate_unavailable' }, 503)
       const image = decodePage(body)
       const pageCount = bounded(body.pageCount, 1, 20)
       if (!ledger) {
-        const result = mock ? { text: 'Local mock OCR result' } : await recognizePage(liveKey!, image)
+        const result = await recognizePage(liveKey, image)
         return c.json({ ...result, remainingJobs: 999_999 })
       }
       const reservation = await ledger.reserve(identity, { jobId, maxInput: 0, maxOutput: 0, maxAttempts: pageCount, ocrPages: pageCount })
       const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, 0, 0, true)
       try {
-        const result = mock ? { text: 'Local mock OCR result' } : await recognizePage(liveKey!, image)
+        const result = await recognizePage(liveKey, image)
         await ledger.settle(identity, jobId, attemptId, ceiling)
         return c.json({ ...result, remainingJobs: reservation.remainingJobs })
       } catch {
@@ -159,13 +155,13 @@ budgetApi.post('/:operation', async (c) => {
     const outbound = providerPayload(body, rate.model, output)
     const input = new TextEncoder().encode(JSON.stringify(outbound)).length
     if (!ledger) {
-      const completion = mock ? mockChatCompletion(outbound, input) : await completeDeepSeek(liveKey!, outbound)
+      const completion = await completeDeepSeek(liveKey, outbound)
       return c.json(completion)
     }
     const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, input, output)
     let completion
     try {
-      completion = mock ? mockChatCompletion(outbound, input) : await completeDeepSeek(liveKey!, outbound)
+      completion = await completeDeepSeek(liveKey, outbound)
     } catch {
       // Usage is unknown after dispatch. Retain the entire attempt ceiling.
       await ledger.settle(identity, jobId, attemptId, ceiling)
