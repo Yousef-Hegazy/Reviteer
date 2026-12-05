@@ -111,7 +111,14 @@ export function useGuidedQuestions(intent: Intent | null) {
           response = await send(action.kind, current.id);
           break;
       }
-      if (!response.ok) throw new Error(response.advanced ? 'advanced' : response.reason ?? 'unavailable');
+      if (!response.ok) {
+        const reason = response.advanced
+          ? 'advanced'
+          : response.reason === 'budget' && response.budget?.reason
+            ? `budget:${response.budget.reason}`
+            : response.reason ?? 'unavailable';
+        throw new Error(reason);
+      }
       const store = useGuidedSession.getState();
       if (action.kind === 'prepare') store.setIntent({ ...current, budget: response.budget });
       else if (store.intent?.id === current.id && action.kind === 'reset') store.setIntent(null);

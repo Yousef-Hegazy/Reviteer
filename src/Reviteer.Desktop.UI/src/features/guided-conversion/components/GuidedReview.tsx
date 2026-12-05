@@ -177,7 +177,11 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
       {(stale || needsAdvanced || mutation.isError || answer.isError) && (
         <Alert><AlertDescription>
           {t(stale ? 'guided.stale' : needsAdvanced ? 'guided.needsAdvanced' :
-            mutation.error?.message === 'budget' ? 'guided.budgetError' : 'guided.failed')}
+            mutation.error?.message === 'budget:entitlement_required' ? 'guided.budgetEntitlement' :
+            mutation.error?.message === 'budget:monthly_allowance_exhausted' ? 'guided.budgetExhausted' :
+            mutation.error?.message === 'budget:session_required' ? 'guided.budgetSession' :
+            mutation.error?.message === 'budget:managed_ai_unavailable' || mutation.error?.message === 'budget:gateway_unconfigured' ? 'guided.budgetUnavailable' :
+            mutation.error?.message?.startsWith('budget') ? 'guided.budgetError' : 'guided.failed')}
         </AlertDescription></Alert>
       )}
       <div className="flex flex-wrap gap-2 border-t border-border pt-2">

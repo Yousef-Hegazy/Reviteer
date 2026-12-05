@@ -84,7 +84,7 @@ it('renders entitlement badge, remaining jobs, deviceHashPrefix, and signs out',
     entitled: false,
     remainingJobs: 0,
     deviceHashPrefix: 'deadbeef1234',
-    statusReason: 'Subscription or device entitlement required',
+    statusReason: 'No active Managed AI plan for this PC. Ask an admin to enable your account or upgrade your plan.',
   };
   const signedOut: AccountSessionStatus = {
     signedIn: false,
@@ -101,10 +101,10 @@ it('renders entitlement badge, remaining jobs, deviceHashPrefix, and signs out',
   renderAccountSheet();
 
   await screen.findByText('engineer@reviteer.app');
-  expect(screen.getByText('Entitlement required')).toBeInTheDocument();
+  expect(screen.getByText('No active plan')).toBeInTheDocument();
   expect(screen.getByText('0')).toBeInTheDocument();
   expect(screen.getByText('deadbeef1234')).toBeInTheDocument();
-  expect(screen.getByText('Subscription or device entitlement required')).toBeInTheDocument();
+  expect(screen.getByText('No active Managed AI plan for this PC. Ask an admin to enable your account or upgrade your plan.')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.signOut'));

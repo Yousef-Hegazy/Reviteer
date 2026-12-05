@@ -172,7 +172,9 @@ public sealed class ManagedAccountService : IDisposable
                 Entitled: entitled,
                 RemainingJobs: remainingJobs,
                 DeviceHashPrefix: deviceHashPrefix,
-                StatusReason: entitled ? null : "Subscription or device entitlement required");
+                StatusReason: entitled
+                    ? null
+                    : "No active Managed AI plan for this PC. Ask an admin to enable your account or upgrade your plan.");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {

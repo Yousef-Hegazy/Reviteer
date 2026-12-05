@@ -92,7 +92,7 @@ it('does not call run and shows budget refusal alert when prepare returns reason
       return { signedIn: true, entitled: true, remainingJobs: 0, deviceHashPrefix: 'a1b2c3d4e5f6' };
     }
     const op = (payload as { operation?: string } | undefined)?.operation;
-    if (op === 'prepare') return { ok: false, reason: 'budget' };
+    if (op === 'prepare') return { ok: false, reason: 'budget', budget: { reason: 'entitlement_required' } };
     return { ok: true };
   });
   renderReview(true, prepare);
@@ -104,7 +104,8 @@ it('does not call run and shows budget refusal alert when prepare returns reason
   });
   fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
-  await screen.findByRole('alert');
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Your account does not have an active Managed AI plan for this PC.');
   expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
