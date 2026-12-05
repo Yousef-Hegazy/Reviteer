@@ -164,3 +164,18 @@ public sealed record AiExecutionTelemetryRecord(
     long LatencyMs,
     bool Succeeded,
     AiProviderErrorCode ErrorCode);
+
+public sealed record AccountSignInRequest(
+    string Email,
+    string Password,
+    string? Name = null,
+    bool CreateAccount = false);
+
+public sealed record AccountSessionStatus(
+    bool SignedIn,
+    string? Email,
+    string? DisplayName,
+    bool Entitled,
+    int? RemainingJobs,
+    string DeviceHashPrefix,
+    string? StatusReason = null);
