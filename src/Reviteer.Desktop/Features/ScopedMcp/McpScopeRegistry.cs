@@ -6,7 +6,8 @@ namespace Reviteer.Desktop.Features.ScopedMcp;
 public sealed record AuthorizedFileScope(
     string FileScopeId,
     ConversionRequest Request,
-    DateTimeOffset AuthorizedAtUtc);
+    DateTimeOffset AuthorizedAtUtc,
+    string? IntentId = null);
 
 public sealed record AuthorizedJobBinding(
     string JobScopeId,
@@ -17,10 +18,13 @@ public sealed record AuthorizedJobBinding(
 public sealed record BuildApprovalRecord(
     string ApprovalToken,
     string FileScopeId,
+    string IntentId,
     long Revision,
     string Fingerprint,
+    bool OverwriteExisting,
     bool AllowPartialExport,
-    DateTimeOffset ApprovedAtUtc);
+    DateTimeOffset ApprovedAtUtc,
+    bool Consumed = false);
 
 public sealed record ApplyMappingsIdempotencyRecord(
     long ExpectedRevision,
@@ -31,19 +35,19 @@ public sealed record ApplyMappingsIdempotencyRecord(
 /// Host-owned authority for authorized file/job scopes, revision-bound user build approvals,
 /// and idempotent mutation journals. Untrusted MCP callers cannot mint scopes or approvals.
 /// </summary>
-public sealed class McpScopeRegistry(TrustedPathGuard pathGuard)
+public sealed partial class McpScopeRegistry(TrustedPathGuard pathGuard)
 {
     private const int MaxIdempotencyEntries = 128;
     private readonly object _gate = new();
     private readonly Dictionary<string, AuthorizedFileScope> _fileScopes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _intentScopes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AuthorizedJobBinding> _jobScopes = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, BuildApprovalRecord> _approvals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ApplyMappingsIdempotencyRecord> _applyIdempotency = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, McpStartBuildResponse> _buildIdempotency = new(StringComparer.Ordinal);
     private readonly Queue<string> _applyOrder = new();
-    private readonly Queue<string> _buildOrder = new();
 
-    public AuthorizedFileScope AuthorizeFileScope(ConversionRequest request)
+    public AuthorizedFileScope AuthorizeFileScope(ConversionRequest request) => AuthorizeFileScope(request, intentId: null);
+
+    public AuthorizedFileScope AuthorizeFileScope(ConversionRequest request, string? intentId)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.CadPaths is null || request.CadPaths.Count == 0)
@@ -64,13 +68,32 @@ public sealed class McpScopeRegistry(TrustedPathGuard pathGuard)
             OutputPath = validatedOutput
         };
 
-        var scopeId = $"scope_{Guid.NewGuid():N}";
-        var scope = new AuthorizedFileScope(scopeId, normalized, DateTimeOffset.UtcNow);
+        var validatedIntentId = string.IsNullOrWhiteSpace(intentId)
+            ? null
+            : ScopedMcpInputGuard.ValidateOpaqueId(intentId, "INVALID_INTENT", nameof(intentId));
         lock (_gate)
         {
+            if (validatedIntentId is not null && _intentScopes.TryGetValue(validatedIntentId, out var existingScopeId)
+                && _fileScopes.TryGetValue(existingScopeId, out var existingScope))
+            {
+                if (!MatchesScopeRequest(existingScope.Request, normalized))
+                {
+                    throw new McpToolException("INTENT_SCOPE_CONFLICT", "The intent is already bound to a different reviewed file or output scope.");
+                }
+
+                return existingScope;
+            }
+
+            var scopeId = $"scope_{Guid.NewGuid():N}";
+            var scope = new AuthorizedFileScope(scopeId, normalized, DateTimeOffset.UtcNow, validatedIntentId);
             _fileScopes[scopeId] = scope;
+            if (validatedIntentId is not null)
+            {
+                _intentScopes[validatedIntentId] = scopeId;
+            }
+
+            return scope;
         }
-        return scope;
     }
 
     public AuthorizedFileScope ResolveFileScope(string? fileScopeId)
@@ -101,63 +124,39 @@ public sealed class McpScopeRegistry(TrustedPathGuard pathGuard)
         }
 
         return string.Equals(Path.GetFullPath(scope.Request.ProfilePath), Path.GetFullPath(activeRequest.ProfilePath), StringComparison.OrdinalIgnoreCase)
-            && string.Equals(Path.GetFullPath(scope.Request.OutputPath), Path.GetFullPath(activeRequest.OutputPath), StringComparison.OrdinalIgnoreCase);
+            && string.Equals(Path.GetFullPath(scope.Request.OutputPath), Path.GetFullPath(activeRequest.OutputPath), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(scope.Request.TemplatePath is null ? null : Path.GetFullPath(scope.Request.TemplatePath),
+                activeRequest.TemplatePath is null ? null : Path.GetFullPath(activeRequest.TemplatePath), StringComparison.OrdinalIgnoreCase)
+            && scope.Request.ArabicCadNormalization == activeRequest.ArabicCadNormalization
+            && scope.Request.RequireCoordinateAlignment == activeRequest.RequireCoordinateAlignment;
     }
 
-    public BuildApprovalRecord GrantBuildApproval(
-        string fileScopeId,
-        long revision,
-        string fingerprint,
-        bool allowPartialExport = false)
+    public AuthorizedFileScope ResolveIntentScope(string? intentId)
     {
-        var scope = ResolveFileScope(fileScopeId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(fingerprint);
-
-        var token = $"appr_{Guid.NewGuid():N}";
-        var record = new BuildApprovalRecord(
-            ApprovalToken: token,
-            FileScopeId: scope.FileScopeId,
-            Revision: revision,
-            Fingerprint: fingerprint,
-            AllowPartialExport: allowPartialExport,
-            ApprovedAtUtc: DateTimeOffset.UtcNow);
-
+        var validatedId = ScopedMcpInputGuard.ValidateOpaqueId(intentId, "UNAUTHORIZED_SCOPE", nameof(intentId));
         lock (_gate)
         {
-            _approvals[token] = record;
+            if (!_intentScopes.TryGetValue(validatedId, out var fileScopeId)
+                || !_fileScopes.TryGetValue(fileScopeId, out var scope))
+            {
+                throw new McpToolException("UNAUTHORIZED_SCOPE", "No local file scope is bound to this intent.");
+            }
+
+            return scope;
         }
-        return record;
     }
 
-    public BuildApprovalRecord ValidateBuildApproval(
-        string fileScopeId,
-        long currentRevision,
-        string currentFingerprint,
-        string? approvalToken,
-        bool requiresPartialExportConsent)
+    private static bool MatchesScopeRequest(ConversionRequest existing, ConversionRequest next)
     {
-        var validatedToken = ScopedMcpInputGuard.ValidateOpaqueId(approvalToken, "APPROVAL_REQUIRED", nameof(approvalToken));
-        lock (_gate)
-        {
-            if (!_approvals.TryGetValue(validatedToken, out var approval)
-                || !string.Equals(approval.FileScopeId, fileScopeId, StringComparison.Ordinal))
-            {
-                throw new McpToolException("APPROVAL_REQUIRED", "Explicit user build approval is required for this file scope.");
-            }
-
-            if (approval.Revision != currentRevision
-                || !string.Equals(approval.Fingerprint, currentFingerprint, StringComparison.Ordinal))
-            {
-                throw new McpToolException("REVALIDATION_REQUIRED", "Build approval is stale because the reviewed revision or settings changed.");
-            }
-
-            if (requiresPartialExportConsent && !approval.AllowPartialExport)
-            {
-                throw new McpToolException("PARTIAL_EXPORT_APPROVAL_REQUIRED", "Explicit partial-export approval is required for unresolved items or exclusions.");
-            }
-
-            return approval;
-        }
+        var existingCad = existing.CadPaths.Select(Path.GetFullPath).OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
+        var nextCad = next.CadPaths.Select(Path.GetFullPath).OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
+        return existingCad.SequenceEqual(nextCad, StringComparer.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFullPath(existing.ProfilePath), Path.GetFullPath(next.ProfilePath), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFullPath(existing.OutputPath), Path.GetFullPath(next.OutputPath), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(existing.TemplatePath is null ? null : Path.GetFullPath(existing.TemplatePath),
+                next.TemplatePath is null ? null : Path.GetFullPath(next.TemplatePath), StringComparison.OrdinalIgnoreCase)
+            && existing.ArabicCadNormalization == next.ArabicCadNormalization
+            && existing.RequireCoordinateAlignment == next.RequireCoordinateAlignment;
     }
 
     public AuthorizedJobBinding RegisterJob(string fileScopeId, string internalJobId, string outputPath)
@@ -231,40 +230,4 @@ public sealed class McpScopeRegistry(TrustedPathGuard pathGuard)
         }
     }
 
-    public bool TryGetBuildIdempotent(
-        string fileScopeId,
-        long revision,
-        string fingerprint,
-        string idempotencyKey,
-        out McpStartBuildResponse? response)
-    {
-        var key = $"{fileScopeId}:{revision}:{fingerprint}:{idempotencyKey}";
-        lock (_gate)
-        {
-            return _buildIdempotency.TryGetValue(key, out response);
-        }
-    }
-
-    public void RecordBuildIdempotent(
-        string fileScopeId,
-        long revision,
-        string fingerprint,
-        string idempotencyKey,
-        McpStartBuildResponse response)
-    {
-        var key = $"{fileScopeId}:{revision}:{fingerprint}:{idempotencyKey}";
-        lock (_gate)
-        {
-            _buildIdempotency[key] = response;
-            _buildOrder.Enqueue(key);
-            while (_buildIdempotency.Count > MaxIdempotencyEntries && _buildOrder.Count > 0)
-            {
-                var oldest = _buildOrder.Dequeue();
-                if (!string.Equals(oldest, key, StringComparison.Ordinal))
-                {
-                    _buildIdempotency.Remove(oldest);
-                }
-            }
-        }
-    }
 }

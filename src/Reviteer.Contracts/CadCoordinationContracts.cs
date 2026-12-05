@@ -172,7 +172,8 @@ public sealed record InspectCadCoordinationRequest(
     IReadOnlyList<string> CadPaths,
     IReadOnlyList<CadFileCoordinationOverride>? Overrides = null,
     bool ArabicCadNormalization = true,
-    bool RequireCoordinateAlignment = false);
+    bool RequireCoordinateAlignment = false,
+    string? ProfilePath = null);
 
 public sealed record CoordinateControlPoint(
     string Name,

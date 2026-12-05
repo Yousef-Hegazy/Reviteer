@@ -6,12 +6,20 @@ namespace Reviteer.Desktop.Features.ScopedMcp;
 public sealed class ScopedMcpToolHost
 {
     private readonly Dictionary<string, IScopedMcpTool> _tools;
+    private readonly HashSet<string> _blockedMutationTools;
     private readonly IReadOnlyList<McpToolDescriptor> _descriptors;
 
     public ScopedMcpToolHost(IEnumerable<IScopedMcpTool> tools)
     {
         ArgumentNullException.ThrowIfNull(tools);
-        _tools = tools.ToDictionary(t => t.Descriptor.Name, StringComparer.Ordinal);
+        var allTools = tools.ToDictionary(t => t.Descriptor.Name, StringComparer.Ordinal);
+        _blockedMutationTools = allTools.Values
+            .Where(t => t.Descriptor.IsMutation)
+            .Select(t => t.Descriptor.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        _tools = allTools
+            .Where(pair => !pair.Value.Descriptor.IsMutation)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         _descriptors = _tools.Values
             .Select(t => t.Descriptor)
             .OrderBy(d => d.Name, StringComparer.Ordinal)
@@ -25,7 +33,25 @@ public sealed class ScopedMcpToolHost
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (string.IsNullOrWhiteSpace(request.ToolName) || !_tools.TryGetValue(request.ToolName, out var tool))
+        if (string.IsNullOrWhiteSpace(request.ToolName))
+        {
+            return new McpToolCallResponse(
+                Ok: false,
+                ToolName: ScopedMcpInputGuard.SanitizeText(request.ToolName, 64),
+                ErrorCode: "UNKNOWN_TOOL",
+                ErrorMessage: $"Tool '{ScopedMcpInputGuard.SanitizeText(request.ToolName, 64)}' is not in the allowlisted Reviteer MCP toolset.");
+        }
+
+        if (_blockedMutationTools.Contains(request.ToolName))
+        {
+            return new McpToolCallResponse(
+                Ok: false,
+                ToolName: ScopedMcpInputGuard.SanitizeText(request.ToolName, 64),
+                ErrorCode: "LOCAL_APPROVAL_REQUIRED",
+                ErrorMessage: "This action requires a separate local user approval and is unavailable to read-only inference.");
+        }
+
+        if (!_tools.TryGetValue(request.ToolName, out var tool))
         {
             return new McpToolCallResponse(
                 Ok: false,

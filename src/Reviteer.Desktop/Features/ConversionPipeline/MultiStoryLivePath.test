@@ -14,6 +14,8 @@ namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
 
 public sealed class MultiStoryLivePathTests
 {
+    private static readonly double[] ProfileDefaultExpectedElevationsMm = [450, 4750];
+
     [Fact]
     public async Task SingleSheetWithPlanRegionsSectionEvidenceAndDetailStacksIntoMultiStoryModel()
     {
@@ -61,10 +63,11 @@ public sealed class MultiStoryLivePathTests
             [sheetPath] = sheetGraph
         });
 
-        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard);
+        var profileLoader = new InlineProfileLoader();
+        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard, profileLoader);
         var stages = new ConversionStages(
             ingestion,
-            new InlineProfileLoader(),
+            profileLoader,
             new DeterministicRuleMapper(),
             new WallCenterlineSolver(),
             new OpeningsAndJoinsSolver(),
@@ -165,10 +168,11 @@ public sealed class MultiStoryLivePathTests
             [sectionPath] = sectionGraph
         });
 
-        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard);
+        var profileLoader = new InlineProfileLoader();
+        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard, profileLoader);
         var stages = new ConversionStages(
             ingestion,
-            new InlineProfileLoader(),
+            profileLoader,
             new DeterministicRuleMapper(),
             new WallCenterlineSolver(),
             new OpeningsAndJoinsSolver(),
@@ -263,8 +267,11 @@ public sealed class MultiStoryLivePathTests
         };
 
         var ingestion = new MapIngestion(new Dictionary<string, RawCadGraph>(StringComparer.OrdinalIgnoreCase) { [sheetPath] = sheetGraph });
-        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard);
-        var decision = await coordinationService.InspectAsync(new InspectCadCoordinationRequest([sheetPath]), TestContext.Current.CancellationToken);
+        var profileLoader = new InlineProfileLoader();
+        var coordinationService = new CadCoordinationService(ingestion, fixture.Guard, profileLoader);
+        var decision = await coordinationService.InspectAsync(
+            new InspectCadCoordinationRequest([sheetPath], ProfilePath: fixture.ProfilePath),
+            TestContext.Current.CancellationToken);
 
         Assert.NotNull(decision.Regions);
         Assert.Equal(5, decision.Regions!.Count);
@@ -282,7 +289,7 @@ public sealed class MultiStoryLivePathTests
 
         var stages = new ConversionStages(
             ingestion,
-            new InlineProfileLoader(),
+            profileLoader,
             new DeterministicRuleMapper(),
             new WallCenterlineSolver(),
             new OpeningsAndJoinsSolver(),
@@ -404,13 +411,18 @@ public sealed class MultiStoryLivePathTests
         };
 
         var ingestion = new MapIngestion(new Dictionary<string, RawCadGraph>(StringComparer.OrdinalIgnoreCase) { [sheetPath] = sheetGraph });
-        var coordService = new CadCoordinationService(ingestion, fixture.Guard);
+        var profileLoader = new InlineProfileLoader();
+        var coordService = new CadCoordinationService(ingestion, fixture.Guard, profileLoader);
         var stages = new ConversionStages(
-            ingestion, new InlineProfileLoader(), new DeterministicRuleMapper(),
+            ingestion, profileLoader, new DeterministicRuleMapper(),
             new WallCenterlineSolver(), new OpeningsAndJoinsSolver(), new SingleFloorModelBuilder(),
             new StubBridge(), coordService, new MultiStoryStackingSolver());
 
-        var (_, decision) = await stages.IngestCoordinatedAsync(new ConversionRequest([sheetPath], fixture.ProfilePath, null, fixture.OutputPath), TestContext.Current.CancellationToken);
+        var decision = await coordService.InspectAsync(
+            new InspectCadCoordinationRequest([sheetPath], ProfilePath: fixture.ProfilePath),
+            TestContext.Current.CancellationToken);
+        var inspectedLevels = decision.LevelAssignments ?? throw new InvalidOperationException("Coordination inspection omitted level assignments.");
+        Assert.Equal(ProfileDefaultExpectedElevationsMm, inspectedLevels.Select(level => level.ElevationMm));
         var overrides = ConversionOverrides.Empty with
         {
             Tier1 =
@@ -423,7 +435,9 @@ public sealed class MultiStoryLivePathTests
 
         var preview = await stages.BuildPreviewModelWithCoordinationAsync([sheetGraph], fixture.ProfilePath, overrides, decision, null, TestContext.Current.CancellationToken);
 
+        Assert.Equal(inspectedLevels.Select(level => level.ElevationMm), preview.Model.Levels.Select(level => level.ElevationMm));
         Assert.Equal(2, preview.LevelAssignments.Count);
+        Assert.Equal(decision.LevelAssignments.Select(level => level.ElevationMm), preview.LevelAssignments.Select(level => level.ElevationMm));
         Assert.Equal(HeightSourceTier.ProfileDefault, preview.LevelAssignments[0].DatumSource);
         Assert.True(preview.LevelAssignments[0].UsesProfileDefault);
         Assert.Equal(HeightSourceTier.Extracted, preview.LevelAssignments[1].DatumSource);
