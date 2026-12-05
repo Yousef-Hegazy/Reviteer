@@ -292,6 +292,11 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(AiExecutionTelemetryRecord))]
 [JsonSerializable(typeof(AccountSignInRequest))]
 [JsonSerializable(typeof(AccountSessionStatus))]
+[JsonSerializable(typeof(GuidedIntentSnapshot))]
+[JsonSerializable(typeof(GuidedQuestionAnswerRequest))]
+[JsonSerializable(typeof(GuidedQuestionAnswerResponse))]
+[JsonSerializable(typeof(GuidedQuestionSnapshotRequest))]
+[JsonSerializable(typeof(GuidedQuestionCommand))]
 public partial class ReviteerJsonContext : JsonSerializerContext
 {
 }
