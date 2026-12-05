@@ -18,6 +18,7 @@ public interface IAiToolExecutor
 /// </summary>
 public sealed class ScopedMcpAiToolExecutor(ScopedMcpToolHost toolHost) : IAiToolExecutor
 {
+    internal ScopedMcpToolHost ToolHost => toolHost;
     public async Task<string> ExecuteToolAsync(
         string jobId,
         AiToolCall toolCall,

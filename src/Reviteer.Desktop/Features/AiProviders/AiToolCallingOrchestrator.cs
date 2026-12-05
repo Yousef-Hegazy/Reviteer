@@ -186,7 +186,7 @@ public sealed partial class AiToolCallingOrchestrator(
         var completionTokens = 0;
         var totalTokens = 0;
         var cachedTokens = 0;
-        var maxRounds = Math.Clamp(request.MaxToolRounds, 1, 12);
+        var maxRounds = Math.Clamp(request.MaxToolRounds, 1, 16);
 
         try
         {
@@ -194,6 +194,10 @@ public sealed partial class AiToolCallingOrchestrator(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await jobPinRegistry.VerifyCurrentProfileKeyAsync(request.JobId, cancellationToken).ConfigureAwait(false);
+
+                var attemptId = request.AttemptId is null
+                    ? round.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : round == 0 ? request.AttemptId : $"{request.AttemptId}-r{round}";
 
                 var completionRequest = new AiChatCompletionRequest(
                     JobId: request.JobId,
@@ -203,7 +207,7 @@ public sealed partial class AiToolCallingOrchestrator(
                     ResponseFormat: request.ResponseFormat,
                     MaxOutputTokens: request.MaxOutputTokens,
                     Temperature: request.Temperature,
-                    AttemptId: request.AttemptId ?? round.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    AttemptId: attemptId);
 
                 var completion = await CompleteTurnAsync(client, completionRequest, context, request.ConversionQuestions, cancellationToken)
                     .ConfigureAwait(false);

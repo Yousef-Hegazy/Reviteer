@@ -6,6 +6,13 @@ namespace Reviteer.Desktop.Features.AiProviders;
 
 public sealed record ConversionEvidence(string Id, ConversionDecision Decision, string Fact);
 public sealed record ApprovedConversionRule(string Id, ConversionDecision Decision, string Rule);
+public sealed record McpBuildScopeContext(
+    string FileScopeId,
+    int ExpectedRevision,
+    string ExpectedFingerprint,
+    string ApprovalToken,
+    string OutputPath,
+    string? UnitAndLevelSummary = null);
 
 /// <summary>Approved, compact inputs for the question-only stage of a conversion intent.</summary>
 public sealed record ConversionQuestionContext(
@@ -18,7 +25,8 @@ public sealed record ConversionQuestionContext(
     int OutputTokenBudget = 8192,
     bool PreferStreaming = true,
     int MaxAttempts = 8,
-    string? UserNote = null)
+    string? UserNote = null,
+    McpBuildScopeContext? McpScope = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -44,6 +52,7 @@ public sealed record ConversionQuestionContext(
         {
             locale = Locale,
             userNote = UserNote,
+            mcpScope = McpScope,
             evidence,
             approvedRules = rules,
             previousQuestions = Session.GetHistory(),
@@ -51,14 +60,18 @@ public sealed record ConversionQuestionContext(
         }, JsonOptions);
         var format = incremental
             ? "Return one JSON question object per line with no Markdown. Return an empty response if there are no questions."
-            : """Return a JSON object with version:1 and questions:[...], or questions:[] if none.""";
-        var system = $"""
-            {CivilBimSkills.Version}
+            : """Return a JSON object with version:1 and questions:[...], or {"version":1,"questions":[],"buildJobScopeId":"<jobScopeId>"} when a build was started.""";
+        var system = $$"""
+            {{CivilBimSkills.Version}}
 
-            {CivilBimSkills.ReviewRules}
-            {string.Join("\n", decisions.Select(CivilBimSkills.RulesFor))}
+            {{CivilBimSkills.ReviewRules}}
+            {{string.Join("\n", decisions.Select(CivilBimSkills.RulesFor))}}
 
-            {format}
+            {{format}}
+            When MCP tools and mcpScope are provided:
+            - Inspect preflight with reviteer.preflight.get if needed, and propose/apply confident layer mappings with reviteer.mapping.propose + reviteer.mapping.apply.
+            - If no user clarification is needed, call reviteer.build.start directly using mcpScope.fileScopeId, mcpScope.expectedRevision, mcpScope.expectedFingerprint, mcpScope.approvalToken, and allowPartialExport: true, then return {"version":1,"questions":[],"buildJobScopeId":"<jobScopeId>"}.
+            - Only return questions: [...] when material ambiguity remains.
             Each question has version:1, id (stable ASCII slug), order (positive integer), dependencyIds (earlier question IDs),
             prompt (use requested locale), options (2-4 objects with id and label), recommendedOptionId (exactly one option ID),
             rationale, evidenceIds (from supplied IDs), and uncertainty (string or null).

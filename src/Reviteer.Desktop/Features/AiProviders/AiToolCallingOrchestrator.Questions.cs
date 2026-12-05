@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ScopedMcp;
 
 namespace Reviteer.Desktop.Features.AiProviders;
 
@@ -38,13 +39,16 @@ public sealed partial class AiToolCallingOrchestrator
                 Math.Clamp(questions.MaxAttempts, 1, 24)))
                 return QuestionFailure(request, AiProviderErrorCode.QuotaExhausted, "Conversion question budget exhausted.");
 
+            var tools = toolExecutor is ScopedMcpAiToolExecutor scopedExecutor
+                ? BuildScopedMcpToolDefinitions(scopedExecutor.ToolHost)
+                : [];
             var before = session.GetAvailableQuestions().ToDictionary(question => question.Id);
             var result = await ExecuteCoreAsync(request with
             {
                 Messages = messages,
-                Tools = null,
-                ResponseFormat = stream ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
-                MaxToolRounds = 1,
+                Tools = tools.Count > 0 ? tools : null,
+                ResponseFormat = stream || tools.Count > 0 ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
+                MaxToolRounds = tools.Count > 0 ? 12 : 1,
                 MaxOutputTokens = maxOutput,
                 AttemptId = session.NextAttempt().ToString(CultureInfo.InvariantCulture)
             }, cancellationToken).ConfigureAwait(false);
@@ -106,6 +110,33 @@ public sealed partial class AiToolCallingOrchestrator
     {
         foreach (var question in context.Session.Accept(payload, incremental, context.EvidenceIds))
             context.Progress?.Report(question);
+    }
+
+    internal static IReadOnlyList<AiToolDefinition> BuildScopedMcpToolDefinitions(ScopedMcpToolHost? host)
+    {
+        if (host is null)
+            return [];
+
+        var definitions = new List<AiToolDefinition>();
+        foreach (var tool in host.ListTools())
+        {
+            var schemaJson = tool.Name switch
+            {
+                "reviteer.readiness.check" => """{"type":"object","properties":{},"additionalProperties":false}""",
+                "reviteer.standards.get" => """{"type":"object","properties":{"profilePath":{"type":"string"}},"additionalProperties":false}""",
+                "reviteer.preflight.get" => """{"type":"object","properties":{"sessionId":{"type":"string"}},"additionalProperties":false}""",
+                "reviteer.mapping.propose" => """{"type":"object","properties":{"sessionId":{"type":"string"},"layerName":{"type":"string"},"targetCategory":{"type":"string"},"targetType":{"type":"string"}},"required":["layerName","targetCategory"],"additionalProperties":false}""",
+                "reviteer.mapping.apply" => """{"type":"object","properties":{"sessionId":{"type":"string"},"approvalToken":{"type":"string"},"mappings":{"type":"array","items":{"type":"object"}}},"required":["mappings"],"additionalProperties":false}""",
+                "reviteer.build.start" => """{"type":"object","properties":{"sessionId":{"type":"string"},"approvalToken":{"type":"string"},"outputPath":{"type":"string"}},"additionalProperties":false}""",
+                "reviteer.build.status" => """{"type":"object","properties":{"buildId":{"type":"string"}},"additionalProperties":false}""",
+                _ => """{"type":"object","properties":{},"additionalProperties":true}"""
+            };
+
+            using var doc = JsonDocument.Parse(schemaJson);
+            definitions.Add(new AiToolDefinition(tool.Name, tool.Description, doc.RootElement.Clone()));
+        }
+
+        return definitions;
     }
 
     private static AiOrchestrationResult QuestionFailure(

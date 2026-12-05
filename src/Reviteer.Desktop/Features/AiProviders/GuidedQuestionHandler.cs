@@ -13,10 +13,11 @@ namespace Reviteer.Desktop.Features.AiProviders;
 public sealed class GuidedQuestionService(
     PreviewSession preview,
     IRevitReadinessService readiness,
-    AiToolCallingOrchestrator orchestrator) : IDisposable
+    AiToolCallingOrchestrator orchestrator,
+    McpScopeRegistry? scopeRegistry = null) : IDisposable
 {
     internal const int OutputLimit = 1024;
-    internal const int AttemptLimit = 6;
+    internal const int AttemptLimit = 16;
     private readonly SemaphoreSlim gate = new(1);
     private Intent? active;
 
@@ -137,12 +138,29 @@ public sealed class GuidedQuestionService(
 
         var evidence = current.Diagnostics
             .Where(item => item.Severity == PreflightSeverity.Amber)
-            .Select(item => (item.ReasonCode, Decision: Classify(item)))
-            .Distinct()
-            .OrderBy(item => item.Decision)
-            .ThenBy(item => item.ReasonCode, StringComparer.Ordinal)
+            .GroupBy(item => (
+                item.ReasonCode,
+                CadLayer: item.ElementId,
+                SuggestedCategory: item.SuggestedRemappings.Count > 0 ? item.SuggestedRemappings[0].Category : null,
+                Decision: Classify(item)))
+            .OrderBy(group => group.Key.Decision)
+            .ThenBy(group => group.Key.ReasonCode, StringComparer.Ordinal)
+            .ThenBy(group => group.Key.CadLayer, StringComparer.Ordinal)
             .Take(32)
-            .Select((item, index) => new ConversionEvidence($"preflight-{index + 1}", item.Decision, item.ReasonCode))
+            .Select((group, index) =>
+            {
+                var count = group.Count();
+                var layerPart = string.IsNullOrWhiteSpace(group.Key.CadLayer)
+                    ? group.Key.ReasonCode
+                    : $"Layer '{group.Key.CadLayer}'";
+                var suggestedPart = string.IsNullOrWhiteSpace(group.Key.SuggestedCategory)
+                    ? string.Empty
+                    : $", suggested: {group.Key.SuggestedCategory}";
+                var fact = $"{layerPart} ({count} element{(count == 1 ? "" : "s")}{suggestedPart}) — {group.Key.ReasonCode}";
+                if (fact.Length > 300)
+                    fact = fact[..300];
+                return new ConversionEvidence($"preflight-{index + 1}", group.Key.Decision, fact);
+            })
             .ToArray();
 
         if (evidence.Length == 0)
@@ -152,9 +170,33 @@ public sealed class GuidedQuestionService(
             return new { ok = true, complete = true };
         }
 
-        var context = new ConversionQuestionContext(payload.Locale, evidence, [], intent.Session,
+        ConversionRequest? request = null;
+        try { request = preview.ActiveRequest; } catch (InvalidOperationException) { }
+
+        var approvedRules = LoadApprovedRules(request?.ProfilePath);
+        McpBuildScopeContext? mcpScope = null;
+        if (scopeRegistry is not null && request is not null && !string.IsNullOrWhiteSpace(current.Fingerprint))
+        {
+            var scope = scopeRegistry.AuthorizeFileScope(request);
+            const int revision = 1;
+            var approval = scopeRegistry.GrantBuildApproval(
+                scope.FileScopeId,
+                revision,
+                current.Fingerprint,
+                allowPartialExport: true);
+            var levelCount = current.SemanticModel?.Levels.Count ?? 0;
+            mcpScope = new McpBuildScopeContext(
+                scope.FileScopeId,
+                revision,
+                current.Fingerprint,
+                approval.ApprovalToken,
+                request.OutputPath,
+                $"Levels: {levelCount}");
+        }
+
+        var context = new ConversionQuestionContext(payload.Locale, evidence, approvedRules, intent.Session,
             Progress: new QuestionProgress(() => progress(Snapshot(intent.Id))),
-            MaxAttempts: AttemptLimit, UserNote: payload.Note?.Trim());
+            MaxAttempts: AttemptLimit, UserNote: payload.Note?.Trim(), McpScope: mcpScope);
         var provider = intent.Provider;
         var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
             intent.Id, provider.ProviderKind, provider.ProfileId, provider.ModelId, [],
@@ -171,11 +213,13 @@ public sealed class GuidedQuestionService(
                 await orchestrator.PrepareGuidedBudgetAsync(intent.Id, true, token).ConfigureAwait(false);
         }
 
+        var buildJobId = scopeRegistry?.FindLatestInternalJobId(mcpScope?.FileScopeId);
         return new
         {
             ok = result.Succeeded,
             complete,
             advanced,
+            buildJobId,
             reason = result.Succeeded ? null : "inference",
             message = result.Succeeded ? null : result.ErrorMessage
         };
@@ -191,6 +235,34 @@ public sealed class GuidedQuestionService(
     private sealed class QuestionProgress(Action publish) : IProgress<ConversionQuestion>
     {
         public void Report(ConversionQuestion value) => publish();
+    }
+
+    private static ApprovedConversionRule[] LoadApprovedRules(string? profilePath)
+    {
+        if (string.IsNullOrWhiteSpace(profilePath) || !File.Exists(profilePath))
+            return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(profilePath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return [];
+            var rules = new List<ApprovedConversionRule>();
+            if (doc.RootElement.TryGetProperty("layerMappings", out var mappings) && mappings.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var entry in mappings.EnumerateObject())
+                {
+                    if (rules.Count >= 24) break;
+                    var ruleText = $"Layer '{entry.Name}' -> {entry.Value}";
+                    if (ruleText.Length > 300) ruleText = ruleText[..300];
+                    rules.Add(new ApprovedConversionRule($"rule-{rules.Count + 1}", ConversionDecision.WallsAndFamilies, ruleText));
+                }
+            }
+            return [.. rules];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
     }
 
     private static ConversionDecision Classify(PreflightDiagnostic item)
