@@ -1,5 +1,5 @@
 # Agent Queue
-Updated UTC: 2026-12-05 07:26:51 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pilot | Ready: 0 | Figma Gate: 2 | Blocked: 1 | Done: 59/62
+Updated UTC: 2026-12-05 09:07:16 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pilot | Ready: 1 | Figma Gate: 0 | Blocked: 1 | Done: 60/62
 
 ## No milestone — Epic None (11/11 Done)
 
@@ -89,7 +89,7 @@ Updated UTC: 2026-12-05 07:26:51 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pi
 | [#41](https://github.com/Yousef-Hegazy/Reviteer/issues/41) | S5-03 / Full Security & Async Hardening Audit (CSP, DPAPI, Named Pipe ACLs, Subprocess Hardening) | DONE | Codex · Med | SEC-01, SEC-02, SEC-03, SEC-04, SEC-05, NFR-01 | #42 | tests/Reviteer.Tests.Golden/SecurityAudit/, scripts/ |
 | [#42](https://github.com/Yousef-Hegazy/Reviteer/issues/42) | S5-04 / KSA Real-Project Golden-File Regression Suite & Release 1.0 Packaging Checklist | DONE | Gemini · Med | NFR-02, NFR-03, NFR-04, NFR-07 | #41 | tests/Reviteer.Tests.Golden/KsaRegression/, README.md |
 
-## Sprint 6: AI-Assisted CAD-to-Revit Pilot — Epic [#76](https://github.com/Yousef-Hegazy/Reviteer/issues/76) (6/9 Done)
+## Sprint 6: AI-Assisted CAD-to-Revit Pilot — Epic [#76](https://github.com/Yousef-Hegazy/Reviteer/issues/76) (7/9 Done)
 
 | Issue | Story | Status | Model | Req | Lock (Do Not Pair) | Owned Slice |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -99,9 +99,9 @@ Updated UTC: 2026-12-05 07:26:51 | Active: Sprint 6: AI-Assisted CAD-to-Revit Pi
 | [#80](https://github.com/Yousef-Hegazy/Reviteer/issues/80) | S6-04 / DeepSeek and user-owned provider profiles | DONE | Codex · Med | FR-22, NFR-01, NFR-11, NFR-13, NFR-14, SEC-01, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Desktop/Features/, Reviteer.Contracts/ |
 | [#81](https://github.com/Yousef-Hegazy/Reviteer/issues/81) | S6-05 / Managed AI budget admission and accounting | DONE | Codex · Med | FR-18, FR-23, NFR-01, NFR-07, NFR-12, NFR-13, NFR-14, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Desktop/Features/, Reviteer.Contracts/ |
 | [#82](https://github.com/Yousef-Hegazy/Reviteer/issues/82) | S6-06 / Evidence-based Civil/BIM conversion skills | DONE | Codex · Med | FR-06, FR-08, FR-12, FR-16, FR-19, FR-20, NFR-07, NFR-11, NFR-12, NFR-13, SEC-04 | None with isolated worktrees and coordinated shared writes | Reviteer.Enrichment/, Reviteer.Desktop/Features/ |
-| [#83](https://github.com/Yousef-Hegazy/Reviteer/issues/83) | S6-07 / Template picker and OCR-assisted standards review | NEEDS FIGMA | Gemini · Med | FR-08, FR-10, FR-12, FR-21, NFR-01, NFR-09, NFR-11, NFR-14, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/standards/, Reviteer.Desktop/Features/ |
-| [#84](https://github.com/Yousef-Hegazy/Reviteer/issues/84) | S6-08 / Simplified chat and Advanced mode handoff | NEEDS FIGMA | Gemini · Med | FR-08, FR-12, FR-13, FR-16, FR-17, FR-18, FR-20, FR-21, FR-22, FR-23, NFR-01, NFR-09, NFR-11, NFR-13, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/, UI/shared/ |
-| [#85](https://github.com/Yousef-Hegazy/Reviteer/issues/85) | S6-09 / Packaged end-to-end and private engineering pilot | BLOCKED (#83, #84) | Codex · Med | FR-13, FR-16, FR-17, FR-18, FR-20, FR-23, NFR-01, NFR-07, NFR-09, NFR-11, NFR-12, NFR-13, NFR-14, NFR-15, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | scripts/, tests/, docs/ |
+| [#83](https://github.com/Yousef-Hegazy/Reviteer/issues/83) | S6-07 / Template picker and OCR-assisted standards review | DONE | Gemini · Med | FR-08, FR-10, FR-12, FR-21, NFR-01, NFR-09, NFR-11, NFR-14, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/standards/, Reviteer.Desktop/Features/ |
+| [#84](https://github.com/Yousef-Hegazy/Reviteer/issues/84) | S6-08 / Simplified chat and Advanced mode handoff | READY | Gemini · Med | FR-08, FR-12, FR-13, FR-16, FR-17, FR-18, FR-20, FR-21, FR-22, FR-23, NFR-01, NFR-09, NFR-11, NFR-13, SEC-03, SEC-04 | None with isolated worktrees and coordinated shared writes | UI/features/, UI/shared/ |
+| [#85](https://github.com/Yousef-Hegazy/Reviteer/issues/85) | S6-09 / Packaged end-to-end and private engineering pilot | BLOCKED (#84) | Codex · Med | FR-13, FR-16, FR-17, FR-18, FR-20, FR-23, NFR-01, NFR-07, NFR-09, NFR-11, NFR-12, NFR-13, NFR-14, NFR-15, SEC-01, SEC-04 | None with isolated worktrees and coordinated shared writes | scripts/, tests/, docs/ |
 
 Gate 1 (Story): `powershell -ExecutionPolicy Bypass -File scripts/hygiene-changed.ps1` | Gate 2 (Sprint): `powershell -ExecutionPolicy Bypass -File scripts/verify-sprint.ps1`
 Playbook Prompts: See AGENT_PLAYBOOK.md
