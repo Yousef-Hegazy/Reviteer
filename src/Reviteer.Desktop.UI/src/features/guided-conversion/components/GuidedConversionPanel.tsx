@@ -1,9 +1,9 @@
 import { AlertTriangle } from 'lucide-react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
+import { useLaunchRevitMutation, useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
 import { GuidedTemplateField } from '@/features/guided-conversion/components/GuidedTemplateField';
 import { GuidedReview } from '@/features/guided-conversion/components/GuidedReview';
-import { usePreflightValidationState } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import {
   useCadCoordinationQuery,
@@ -31,11 +31,17 @@ export function GuidedConversionPanel() {
   const language = languageOverride ?? uiLanguage;
   const setLanguage = useConversionMode((s) => s.setLanguage);
   const t = i18n.getFixedT(language);
-  const revit = useRevitStatus();
-  const { request } = useCurrentConversionRequest();
+  const launchRevit = useLaunchRevitMutation();
+  const revit = useRevitStatus(launchRevit.isSuccess ? 1500 : 15000);
+  const resetLaunch = launchRevit.reset;
+  useEffect(() => {
+    if (revit.data?.connected) resetLaunch();
+  }, [revit.data?.connected, resetLaunch]);
+  const { request, inputKey } = useCurrentConversionRequest();
   const coordination = useCadCoordinationQuery();
   const validate = useValidateConversionMutation();
-  const { hasValidatedCurrentInputs } = usePreflightValidationState();
+  const validatedInputKey = useProjectImportStore((s) => s.validatedInputKey);
+  const hasValidatedCurrentInputs = Boolean(inputKey && inputKey === validatedInputKey);
   const revision = useProjectImportStore((s) => s.validationRevision);
   const status = useProjectImportStore((s) => s.jobStatus);
   const files = useProjectImportStore((s) => s.files);
@@ -44,8 +50,17 @@ export function GuidedConversionPanel() {
   const blocked = revit.isError || revit.data?.connected === false;
   const canValidate = Boolean(request && files.length && !busy);
 
-  function prepare() {
-    if (canValidate && request) validate.mutate(request);
+  async function prepare(): Promise<number | null> {
+    if (!request || !canValidate) return null;
+    if (hasValidatedCurrentInputs) return revision;
+    try {
+      const result = await validate.mutateAsync(request);
+      const state = useProjectImportStore.getState();
+      return result.valid && state.validatedInputKey === inputKey && state.validationRevision === revision + 1
+        ? state.validationRevision : null;
+    } catch {
+      return null;
+    }
   }
 
   return (
@@ -58,10 +73,18 @@ export function GuidedConversionPanel() {
             <AlertTriangle aria-hidden="true" />
             <AlertTitle>{t('guided.disconnected')}</AlertTitle>
             <AlertDescription className="space-y-2">
-              <p>{t('guided.reconnectHelp')}</p>
-              <Button type="button" variant="outline" disabled={revit.isFetching} onClick={() => void revit.refetch()}>
-                {t('guided.retryConnection')}
-              </Button>
+              <p role="status">{t(launchRevit.isError || launchRevit.data?.launched === false && !launchRevit.data.alreadyRunning
+                ? 'guided.launchFailed' : launchRevit.data ? 'guided.waitingForRevit' :
+                  revit.data?.state === 'revit_not_installed' ? 'guided.revitMissing' : 'guided.reconnectHelp')}</p>
+              <div className="flex flex-wrap gap-2">
+                {revit.data?.state !== 'revit_not_installed' && (
+                  <Button type="button" size="sm" disabled={launchRevit.isPending} onClick={() => launchRevit.mutate()}>
+                    {t(launchRevit.isPending ? 'guided.openingRevit' : 'guided.openRevit')}
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="outline" disabled={revit.isFetching || launchRevit.isPending}
+                  onClick={() => void revit.refetch()}>{t('guided.retryConnection')}</Button>
+              </div>
             </AlertDescription>
           </Alert>
         )}
@@ -85,14 +108,12 @@ export function GuidedConversionPanel() {
             </SelectContent>
           </Select>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={!canValidate} onClick={prepare}>
-            {blocked ? t('guided.localPrep') : t('guided.checkReadiness')}
-          </Button>
-        </div>
-        <BuildProgressSection compact onRetry={() => setDrawerOpen(true)} onRetryValidate={prepare} />
+        <BuildProgressSection compact onRetry={() => setDrawerOpen(true)} onRetryValidate={() => {
+          void prepare();
+        }} />
         <GuidedReview t={t} language={language} connected={!revit.isError && revit.data?.connected === true}
-          ready={hasValidatedCurrentInputs && !busy} revision={revision} onReview={() => setDrawerOpen(true)} />
+          ready={hasValidatedCurrentInputs && !busy} canPrepare={canValidate} preparing={validate.isPending}
+          hasDrawing={files.length > 0} prepare={prepare} revision={revision} onReview={() => setDrawerOpen(true)} />
       </div>
       <ProfileRulesSheet />
       <CadFileCoordinationSheet />

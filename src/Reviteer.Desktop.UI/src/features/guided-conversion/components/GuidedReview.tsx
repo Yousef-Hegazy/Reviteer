@@ -8,7 +8,7 @@ import { getLocaleDirection, type LocaleCode } from '@/shared/stores/useShellSto
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import {
-  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
@@ -19,15 +19,20 @@ interface GuidedReviewProps {
   connected: boolean;
   ready: boolean;
   revision: number;
+  canPrepare: boolean;
+  preparing: boolean;
+  hasDrawing: boolean;
+  prepare: () => Promise<number | null>;
   onReview: () => void;
 }
 
-export function GuidedReview({ t, language, connected, ready, revision, onReview }: GuidedReviewProps) {
+export function GuidedReview({ t, language, connected, ready, revision, canPrepare, preparing, hasDrawing, prepare, onReview }: GuidedReviewProps) {
   const intent = useGuidedSession((s) => s.intent);
   const selections = useGuidedSession((s) => s.selections);
   const select = useGuidedSession((s) => s.select);
   const setMode = useConversionMode((s) => s.setMode);
   const [note, setNote] = useState('');
+  const [permissionOpen, setPermissionOpen] = useState(false);
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
   const { snapshot, mutation, answer } = useGuidedQuestions(intent);
   const current = intent?.revision === revision && snapshot.data?.current !== false;
@@ -38,7 +43,32 @@ export function GuidedReview({ t, language, connected, ready, revision, onReview
   const stale = Boolean(intent && !current);
   const needsAdvanced = snapshot.data?.advanced || intent?.advanced || mutation.error?.message === 'advanced';
   const canRun = connected && ready && current && !active && !intent?.complete && !needsAdvanced;
-  const busy = mutation.isPending;
+  const busy = mutation.isPending || preparing;
+  const canSend = intent ? canRun : canPrepare && (connected ? Boolean(provider) : !ready);
+
+  function send() {
+    if (busy || !canSend) return;
+    if (intent) {
+      mutation.mutate({ kind: 'run', locale: language, note: note.trim() || undefined },
+        { onSuccess: () => setNote('') });
+    } else if (connected) {
+      setPermissionOpen(true);
+    } else {
+      void prepare();
+    }
+  }
+
+  async function allowReview() {
+    setPermissionOpen(false);
+    if (!provider || !connected) return;
+    const preparedRevision = await prepare();
+    if (preparedRevision === null) return;
+    mutation.mutate({
+      kind: 'prepare',
+      consent: true,
+      intent: { id: crypto.randomUUID(), revision: preparedRevision, provider },
+    });
+  }
 
   async function handoff() {
     if (intent) {
@@ -54,13 +84,7 @@ export function GuidedReview({ t, language, connected, ready, revision, onReview
   return (
     <section className="space-y-3">
       <GuidedProviderFields t={t} locked={Boolean(intent) || busy} pinned={intent?.provider} onSelection={setProvider} />
-      {!intent && (
-        <Dialog>
-          <DialogTrigger asChild>
-            <Button type="button" disabled={!connected || !ready || !provider || busy}>
-              {t(provider?.providerKind === 'ManagedDeepSeek' ? 'guided.checkEstimate' : 'guided.setUpReview')}
-            </Button>
-          </DialogTrigger>
+      <Dialog open={permissionOpen} onOpenChange={setPermissionOpen}>
           <DialogContent lang={language} dir={getLocaleDirection(language)} className="sm:max-w-sm" showCloseButton={false}>
             <DialogHeader>
               <DialogTitle>{t('guided.permissionTitle')}</DialogTitle>
@@ -70,19 +94,11 @@ export function GuidedReview({ t, language, connected, ready, revision, onReview
               <DialogClose asChild>
                 <Button type="button" variant="outline">{t('guided.permissionCancel')}</Button>
               </DialogClose>
-              <DialogClose asChild>
-                <Button type="button" disabled={!connected || !ready || !provider || busy} onClick={() => {
-                  if (provider) mutation.mutate({
-                    kind: 'prepare',
-                    consent: true,
-                    intent: { id: crypto.randomUUID(), revision, provider },
-                  });
-                }}>{t('guided.permissionAllow')}</Button>
-              </DialogClose>
+              <Button type="button" disabled={!connected || !canPrepare || !provider || busy}
+                onClick={() => void allowReview()}>{t('guided.permissionAllow')}</Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
-      )}
+      </Dialog>
       {intent && current && (
         <>
           {intent.budget?.estimatedMicroUsd != null && intent.budget.remainingJobs != null ? (
@@ -113,24 +129,29 @@ export function GuidedReview({ t, language, connected, ready, revision, onReview
                 }} />
             ))}
           </div>
-          {canRun && (
-            <form className="space-y-2" onSubmit={(event) => {
-              event.preventDefault();
-              if (!busy) mutation.mutate({ kind: 'run', locale: language, note: note.trim() || undefined },
-                { onSuccess: () => setNote('') });
-            }}>
-              <Label htmlFor="guided-note">{t('guided.note')}</Label>
-              <Input id="guided-note" dir="auto" value={note} maxLength={600}
-                onChange={(event) => setNote(event.target.value)} disabled={busy} />
-              <Button type="submit" disabled={busy}>
-                {t(questions.length ? 'guided.continueQuestions' : 'guided.startQuestions')}
-              </Button>
-            </form>
-          )}
           {intent.complete && <Button type="button" disabled={!connected || !ready || busy} onClick={onReview}>
             {t('guided.review')}
           </Button>}
         </>
+      )}
+      {(!intent || (current && !active && !intent.complete && !needsAdvanced)) && (
+        <form className="space-y-2" onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}>
+          <Label htmlFor="guided-note">{t('guided.note')}</Label>
+          <div className="flex items-center gap-2">
+            <Input id="guided-note" dir="auto" value={note} maxLength={600}
+              onChange={(event) => setNote(event.target.value)} disabled={busy} />
+            <Button type="submit" disabled={busy || !canSend}>
+              {t('guided.send')}
+            </Button>
+          </div>
+          {!hasDrawing && <p className="text-xs text-muted-foreground">{t('guided.addDrawing')}</p>}
+          {hasDrawing && !connected && <p className="text-xs text-muted-foreground">{t('guided.localSendHelp')}</p>}
+          {hasDrawing && connected && !provider && <p className="text-xs text-muted-foreground">{t('guided.chooseAi')}</p>}
+          {intent?.budget && connected && <p className="text-xs text-muted-foreground">{t('guided.sendEstimateHelp')}</p>}
+        </form>
       )}
       {(stale || needsAdvanced || mutation.isError || answer.isError) && (
         <Alert><AlertDescription>
