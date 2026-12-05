@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { useGuidedSession, type GuidedProvider } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { GuidedReview } from '@/features/guided-conversion/components/GuidedReview';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 
 vi.mock('@/features/guided-conversion/components/GuidedProviderFields', () => ({
@@ -416,4 +417,28 @@ it('shows a clear completion banner when AI review finishes with no follow-up qu
 
   expect(await screen.findByText(/AI review complete/i)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Review conversion' })).toBeEnabled();
+});
+
+it('auto-tracks AI-started Revit build when run returns buildJobId', async () => {
+  useProjectImportStore.setState({ jobId: null, jobStatus: 'idle' });
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    const { operation } = (payload as { operation?: string } | undefined) ?? {};
+    if (operation === 'prepare') return { ok: true, budget: { estimatedMicroUsd: 100, remainingJobs: 9 } };
+    if (operation === 'run') return { ok: true, complete: true, buildJobId: 'job-ai-123' };
+    return { current: true, questions: [], answers: {} };
+  });
+
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 5 }), true);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Build it now.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+
+  await waitFor(() => {
+    expect(useProjectImportStore.getState().jobId).toBe('job-ai-123');
+    expect(useProjectImportStore.getState().jobStatus).toBe('running');
+  });
 });

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import type { AiProviderKind, ConversionQuestion } from '@/shared/contracts/generated';
 import type { LocaleCode } from '@/shared/stores/useShellStore';
@@ -23,6 +24,7 @@ interface GuidedResult {
   budget?: Budget;
   complete?: boolean;
   advanced?: boolean;
+  buildJobId?: string | null;
 }
 
 interface Snapshot {
@@ -128,6 +130,10 @@ export function useGuidedQuestions(intent: Intent | null) {
       else if (store.intent?.id === current.id && action.kind === 'reset') store.setIntent(null);
       else if (store.intent?.id === current.id && action.kind === 'run') {
         store.setIntent({ ...current, complete: response.complete, advanced: response.advanced });
+        if (response.buildJobId) {
+          const importStore = useProjectImportStore.getState();
+          importStore.startJob(response.buildJobId, Date.now(), importStore.validatedInputKey ?? '');
+        }
       }
       await cache.invalidateQueries({ queryKey: ['guided-questions', current.id] });
     },

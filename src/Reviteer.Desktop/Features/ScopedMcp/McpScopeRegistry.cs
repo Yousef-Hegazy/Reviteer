@@ -171,6 +171,21 @@ public sealed class McpScopeRegistry(TrustedPathGuard pathGuard)
         return binding;
     }
 
+    public string? FindLatestInternalJobId(string? fileScopeId)
+    {
+        if (string.IsNullOrWhiteSpace(fileScopeId))
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            return _jobScopes.Values
+                .LastOrDefault(b => string.Equals(b.FileScopeId, fileScopeId, StringComparison.Ordinal))
+                ?.InternalJobId;
+        }
+    }
+
     public AuthorizedJobBinding ResolveJobScope(string? jobScopeId)
     {
         var validatedId = ScopedMcpInputGuard.ValidateOpaqueId(jobScopeId, "UNAUTHORIZED_JOB", nameof(jobScopeId));
