@@ -8,15 +8,21 @@ export const ACCOUNT_STATUS_QUERY_KEY = ['account', 'status'] as const;
 interface AccountSheetState {
   open: boolean;
   returnToSend: boolean;
+  resumeSend: boolean;
   setOpen: (open: boolean) => void;
   openFromSend: () => void;
+  finishFromSend: () => void;
+  clearResumeSend: () => void;
 }
 
 export const useAccountSheetStore = create<AccountSheetState>((set) => ({
   open: false,
   returnToSend: false,
+  resumeSend: false,
   setOpen: (open) => set((state) => ({ open, returnToSend: open ? state.returnToSend : false })),
-  openFromSend: () => set({ open: true, returnToSend: true }),
+  openFromSend: () => set({ open: true, returnToSend: true, resumeSend: false }),
+  finishFromSend: () => set({ open: false, returnToSend: false, resumeSend: true }),
+  clearResumeSend: () => set({ resumeSend: false }),
 }));
 
 export function useAccountSession() {
@@ -35,7 +41,7 @@ export function useAccountSession() {
       photinoBridge.invoke<AccountSessionStatus>('auth.signIn', request),
     onSuccess: (data) => {
       queryClient.setQueryData(ACCOUNT_STATUS_QUERY_KEY, data);
-      void queryClient.invalidateQueries({ queryKey: ['ai-providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['ai', 'providers', 'catalog'] });
     },
   });
 
@@ -43,7 +49,7 @@ export function useAccountSession() {
     mutationFn: () => photinoBridge.invoke<AccountSessionStatus>('auth.signOut'),
     onSuccess: (data) => {
       queryClient.setQueryData(ACCOUNT_STATUS_QUERY_KEY, data);
-      void queryClient.invalidateQueries({ queryKey: ['ai-providers'] });
+      void queryClient.invalidateQueries({ queryKey: ['ai', 'providers', 'catalog'] });
     },
   });
 

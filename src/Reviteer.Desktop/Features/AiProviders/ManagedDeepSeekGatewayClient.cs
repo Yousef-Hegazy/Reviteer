@@ -463,6 +463,17 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
                 "attempt_already_claimed" => "The gateway has already accepted this inference attempt.",
                 "reservation_required" => "The managed AI reservation has expired or is unavailable.",
                 "provider_usage_unconfirmed" => "The provider did not confirm usage. The attempt remains budgeted.",
+                "provider_request_failed" => "The upstream AI provider request failed.",
+                "gateway_error" => "The managed AI gateway encountered an unexpected error.",
+                "invalid_chat_request" => "The AI request payload was rejected by the gateway.",
+                "invalid_budget_request" => "The managed AI budget request was invalid.",
+                "invalid_identifier" => "The conversion job or attempt identifier was invalid.",
+                "session_required" => "Sign in to Reviteer before using Managed AI.",
+                "entitlement_required" => "Your account does not have an active Managed AI plan for this PC.",
+                "job_conflict" => "This conversion job reservation conflicted with an earlier attempt. Restart AI review to retry.",
+                "ocr_rate_unavailable" => "Cloud OCR pricing is unavailable on the gateway.",
+                "provider_key_missing" => "Gateway DEEPSEEK_API_KEY is not configured.",
+                "provider_disabled" => "Managed inference is disabled on the gateway (MANAGED_AI_LIVE_ENABLED != 1).",
                 "provider_unavailable" => "Managed inference is unavailable.",
                 _ => null
             };

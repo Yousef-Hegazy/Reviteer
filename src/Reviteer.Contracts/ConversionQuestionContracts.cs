@@ -14,4 +14,7 @@ public sealed record ConversionQuestion(
     IReadOnlyList<string> EvidenceIds,
     string? Uncertainty);
 
-public sealed record ConversionQuestionBatch(int Version, IReadOnlyList<ConversionQuestion> Questions);
+public sealed record ConversionQuestionBatch(
+    int Version,
+    IReadOnlyList<ConversionQuestion> Questions,
+    string? BuildJobScopeId = null);

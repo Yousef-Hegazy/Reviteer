@@ -517,6 +517,13 @@ public sealed class AiProvidersTests
             Assert.Contains("profiles", mcpToolResult, StringComparison.Ordinal);
             Assert.DoesNotContain(TestKeyAlpha, mcpToolResult, StringComparison.Ordinal);
 
+            var applyWireResult = await toolExecutor.ExecuteToolAsync(
+                Guid.NewGuid().ToString("D"),
+                new AiToolCall("call_0_test:1", "reviteer_mapping_apply", """{"fileScopeId":"scope_missing","expectedRevision":1,"expectedFingerprint":"fp","proposals":[{"cadLayer":"A","applyToLayer":true,"category":"Walls","family":"Basic Wall","levelName":"Level 1"}],"idempotencyKey":"bad:key"}"""),
+                ct);
+            Assert.Contains("UNAUTHORIZED_SCOPE", applyWireResult, StringComparison.Ordinal);
+            Assert.DoesNotContain("IdempotencyKey", applyWireResult, StringComparison.Ordinal);
+
             var saveResp = await handlers["ai.profiles.save"].HandleAsync(
                 new IpcRequestEnvelope("1", "ai.profiles.save", JsonSerializer.Serialize(
                     new SavePersonalProviderProfileRequest(null, "Renderer Safe", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha),
@@ -577,7 +584,7 @@ public sealed class AiProvidersTests
             {
                 using var sent = JsonDocument.Parse(body!);
                 Assert.Equal(stream, sent.RootElement.TryGetProperty("stream", out _));
-                Assert.DoesNotContain("tools", body!);
+                Assert.False(sent.RootElement.TryGetProperty("tools", out _));
                 if (!stream)
                 {
                     return JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new
@@ -1164,6 +1171,66 @@ public sealed class AiProvidersTests
         }
     }
 
+    [Fact]
+    public async Task FailedQuestionTurns_DoNotExhaustOutputBudget()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"reviteer-qbudget-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Work DeepSeek", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+
+            var callCount = 0;
+            using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                callCount++;
+                if (callCount <= 5)
+                    return Task.FromResult(JsonResponse(HttpStatusCode.BadGateway, """{"error":{"message":"upstream down"}}"""));
+
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{"choices":[{"message":{"content":"{\"version\":1,\"questions\":[]}"}}]}"""));
+            });
+            using var personalClient = new OpenAiCompatibleProviderClient(httpHandler);
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [personalClient],
+                new DefaultManagedSessionCredentialProvider());
+
+            var session = new ConversionQuestionSession();
+            var questions = new ConversionQuestionContext(
+                "en",
+                [],
+                [],
+                session,
+                PreferStreaming: false);
+            var request = new AiOrchestrationRequest(
+                JobId: $"job-{Guid.NewGuid():N}",
+                ProviderKind: AiProviderKind.PersonalDeepSeek,
+                ProfileId: profile.ProfileId,
+                ModelId: "deepseek-chat",
+                Messages: [new(AiMessageRole.User, "Ask questions")],
+                ConversionQuestions: questions);
+
+            for (var i = 0; i < 5; i++)
+            {
+                var failed = await orchestrator.ExecuteAsync(request, ct);
+                Assert.False(failed.Succeeded);
+            }
+
+            var sixth = await orchestrator.ExecuteAsync(request, ct);
+            Assert.NotEqual("Conversion question budget exhausted.", sixth.ErrorMessage);
+            Assert.True(sixth.Succeeded);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private sealed class LayerDiagnosticStubStages : IConversionStages
     {
         public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
@@ -1186,6 +1253,235 @@ public sealed class AiProvidersTests
         public Task<BuildRevitModelResponse> BuildRevitAsync(
             SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
             Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
+    }
+
+    [Fact]
+    public async Task ManagedDeepSeekGatewayClient_MapsProviderKeyMissing_ToActionableMessage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.Contains("/v1/ai/chat", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.ServiceUnavailable, """{"reason":"provider_key_missing"}"""));
+            }
+            return Task.FromResult(JsonResponse(HttpStatusCode.InternalServerError, "{}"));
+        });
+
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true),
+            httpHandler);
+        var context = new AiProviderExecutionContext(
+            AiProviderKind.ManagedDeepSeek,
+            CredentialCustodyMode.ServerCustody,
+            string.Empty,
+            managedSessionToken: "session-token",
+            hardwareFingerprintHash: new string('a', 64));
+        var request = new AiChatCompletionRequest(
+            "deepseek-chat",
+            "system",
+            [new AiChatMessage(AiMessageRole.User, "hello")]);
+
+        var result = await client.CompleteAsync(request, context, ct);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Gateway DEEPSEEK_API_KEY is not configured.", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ManagedDeepSeekGatewayClient_MapsGatewayAndProviderFailureReasons()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reason = "provider_request_failed";
+        using var httpHandler = new StubHttpMessageHandler((req, _, _) =>
+            Task.FromResult(JsonResponse(HttpStatusCode.BadGateway, $$"""{"reason":"{{reason}}"}""")));
+
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true),
+            httpHandler);
+        var context = new AiProviderExecutionContext(
+            AiProviderKind.ManagedDeepSeek,
+            CredentialCustodyMode.ServerCustody,
+            string.Empty,
+            managedSessionToken: "session-token",
+            hardwareFingerprintHash: new string('a', 64));
+        var request = new AiChatCompletionRequest(
+            "deepseek-chat",
+            "system",
+            [new AiChatMessage(AiMessageRole.User, "hello")]);
+
+        var providerFailed = await client.CompleteAsync(request, context, ct);
+        Assert.Equal("The upstream AI provider request failed.", providerFailed.ErrorMessage);
+
+        reason = "gateway_error";
+        var gatewayFailed = await client.CompleteAsync(request, context, ct);
+        Assert.Equal("The managed AI gateway encountered an unexpected error.", gatewayFailed.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task GuidedQuestionService_ExecutesMcpTools_UsesCurrentRevision_AndRefreshesApprovalAfterMappingApply()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-ai-mcp-loop-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var cadPath = Path.Combine(tempRoot, "plan.dxf");
+            await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
+            var profilePath = Path.Combine(tempRoot, "firm.json");
+            await File.WriteAllTextAsync(profilePath, "{}", ct);
+            var outPath = Path.Combine(tempRoot, "out.rvt");
+
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [tempRoot],
+                [PipelineFileRole.Profile] = [tempRoot],
+                [PipelineFileRole.Output] = [tempRoot]
+            });
+            var previewSession = new PreviewSession(new ConversionPipelineFacade(guard, new LayerDiagnosticStubStages()));
+            await previewSession.ValidateAsync(new ConversionRequest([cadPath], profilePath, null, outPath), ct);
+            await previewSession.ValidateAsync(new ConversionRequest([cadPath], profilePath, null, outPath), ct);
+            Assert.Equal(2, previewSession.CurrentRevision);
+
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+
+            var scopeRegistry = new McpScopeRegistry(guard);
+            var sawUpdatedToken = false;
+            var host = new ScopedMcpToolHost(
+            [
+                new StubMcpTool("reviteer.mapping.apply", _ =>
+                    """{"fileScopeId":"s1","previousRevision":2,"newRevision":3,"newFingerprint":"fp-3","appliedCount":1,"affectedElementCount":1,"deduplicated":false,"warnings":[]}"""),
+                new StubMcpTool("reviteer.build.start", req =>
+                {
+                    using var doc = JsonDocument.Parse(req.ArgumentsJson!);
+                    var token = doc.RootElement.GetProperty("approvalToken").GetString();
+                    var rev = doc.RootElement.GetProperty("expectedRevision").GetInt64();
+                    var fp = doc.RootElement.GetProperty("expectedFingerprint").GetString();
+                    var scopeId = doc.RootElement.GetProperty("fileScopeId").GetString()!;
+                    scopeRegistry.ValidateBuildApproval(scopeId, rev, fp!, token, requiresPartialExportConsent: true);
+                    sawUpdatedToken = rev == 3 && fp == "fp-3";
+                    return """{"jobScopeId":"job_test_1","fileScopeId":"s1","approvedRevision":3,"approvedFingerprint":"fp-3","status":"running","deduplicated":false}""";
+                })
+            ]);
+
+            var turn = 0;
+            using var httpHandler = new StubHttpMessageHandler((req, body, _) =>
+            {
+                turn++;
+                if (turn == 1)
+                {
+                    using var sent = JsonDocument.Parse(body!);
+                    var toolsJson = sent.RootElement.GetProperty("tools").GetRawText();
+                    Assert.Contains("fileScopeId", toolsJson, StringComparison.Ordinal);
+                    Assert.Contains("\"name\":\"reviteer_mapping_apply\"", toolsJson, StringComparison.Ordinal);
+                    Assert.DoesNotContain("\"name\":\"reviteer.mapping.apply\"", toolsJson, StringComparison.Ordinal);
+                    Assert.DoesNotContain("sessionId", toolsJson, StringComparison.Ordinal);
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, """
+                        {"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"reviteer_mapping_apply","arguments":"{\"proposals\":[]}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}
+                        """));
+                }
+                if (turn == 2)
+                {
+                    using var sent = JsonDocument.Parse(body!);
+                    var msgs = sent.RootElement.GetProperty("messages");
+                    var toolMsg = msgs[msgs.GetArrayLength() - 1].GetProperty("content").GetString()!;
+                    using var toolOut = JsonDocument.Parse(toolMsg);
+                    Assert.True(toolOut.RootElement.TryGetProperty("updatedApprovalToken", out var tokProp), $"Tool output was: {toolMsg}");
+                    var refreshedToken = tokProp.GetString()!;
+                    var argsJson = JsonSerializer.Serialize(new
+                    {
+                        fileScopeId = ExtractFileScopeId(msgs[1].GetProperty("content").GetString()!),
+                        expectedRevision = 3,
+                        expectedFingerprint = "fp-3",
+                        approvalToken = refreshedToken,
+                        allowPartialExport = true
+                    });
+                    var callPayload = JsonSerializer.Serialize(new
+                    {
+                        choices = new[]
+                        {
+                            new
+                            {
+                                message = new
+                                {
+                                    role = "assistant",
+                                    content = (string?)null,
+                                    tool_calls = new[]
+                                    {
+                                        new { id = "call_2", type = "function", function = new { name = "reviteer_build_start", arguments = argsJson } }
+                                    }
+                                },
+                                finish_reason = "tool_calls"
+                            }
+                        },
+                        usage = new { prompt_tokens = 10, completion_tokens = 5, total_tokens = 15 }
+                    });
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, callPayload));
+                }
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, """{"choices":[{"message":{"role":"assistant","content":"{\"version\":1,\"questions\":[],\"buildJobScopeId\":\"job_test_1\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"""));
+            });
+
+            using var personalClient = new OpenAiCompatibleProviderClient(httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(
+                store,
+                new AiJobPinRegistry(store),
+                [personalClient],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)),
+                toolExecutor: new ScopedMcpAiToolExecutor(host),
+                readinessService: readiness);
+            using var guidedService = new GuidedQuestionService(previewSession, readiness, orchestrator, scopeRegistry);
+            var guidedHandler = new GuidedQuestionHandler(guidedService);
+            var intentId = Guid.NewGuid().ToString("D");
+
+            var prepareResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "prep-mcp",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "prepare",
+                    intentId,
+                    sharingApproved = true,
+                    provider = new { providerKind = AiProviderKind.PersonalDeepSeek, profileId = profile.ProfileId, modelId = "deepseek-chat" }
+                })), ct);
+            Assert.True(prepareResp.Ok);
+
+            var runResp = await guidedHandler.HandleAsync(new IpcRequestEnvelope(
+                "run-mcp",
+                "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "run",
+                    intentId,
+                    locale = "en",
+                    sharingApproved = true
+                })), ct);
+            Assert.True(runResp.Ok);
+            using var runDoc = JsonDocument.Parse(runResp.PayloadJson!);
+            Assert.True(runDoc.RootElement.GetProperty("ok").GetBoolean(), runResp.PayloadJson);
+            Assert.True(runDoc.RootElement.GetProperty("complete").GetBoolean());
+            Assert.True(sawUpdatedToken);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+
+        static string ExtractFileScopeId(string userJson)
+        {
+            using var doc = JsonDocument.Parse(userJson);
+            return doc.RootElement.GetProperty("mcpScope").GetProperty("fileScopeId").GetString()!;
+        }
+    }
+
+    private sealed class StubMcpTool(string name, Func<McpToolCallRequest, string> execute) : IScopedMcpTool
+    {
+        public McpToolDescriptor Descriptor { get; } = new(name, name, false, false);
+        public Task<McpToolCallResponse> ExecuteAsync(McpToolCallRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new McpToolCallResponse(true, name, PayloadJson: execute(request)));
     }
 
     private sealed class ToggleReadinessService : IRevitReadinessService

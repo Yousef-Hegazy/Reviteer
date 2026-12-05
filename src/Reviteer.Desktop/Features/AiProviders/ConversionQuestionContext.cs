@@ -8,7 +8,7 @@ public sealed record ConversionEvidence(string Id, ConversionDecision Decision, 
 public sealed record ApprovedConversionRule(string Id, ConversionDecision Decision, string Rule);
 public sealed record McpBuildScopeContext(
     string FileScopeId,
-    int ExpectedRevision,
+    long ExpectedRevision,
     string ExpectedFingerprint,
     string ApprovalToken,
     string OutputPath,
@@ -21,12 +21,13 @@ public sealed record ConversionQuestionContext(
     IReadOnlyList<ApprovedConversionRule> ApprovedRules,
     ConversionQuestionSession Session,
     IProgress<ConversionQuestion>? Progress = null,
-    int InputTokenBudget = 32768,
-    int OutputTokenBudget = 8192,
+    int InputTokenBudget = 131072,
+    int OutputTokenBudget = 65536,
     bool PreferStreaming = true,
     int MaxAttempts = 8,
     string? UserNote = null,
-    McpBuildScopeContext? McpScope = null)
+    McpBuildScopeContext? McpScope = null,
+    Func<long, string, string>? RefreshBuildApproval = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -69,8 +70,10 @@ public sealed record ConversionQuestionContext(
 
             {{format}}
             When MCP tools and mcpScope are provided:
-            - Inspect preflight with reviteer.preflight.get if needed, and propose/apply confident layer mappings with reviteer.mapping.propose + reviteer.mapping.apply.
-            - If no user clarification is needed, call reviteer.build.start directly using mcpScope.fileScopeId, mcpScope.expectedRevision, mcpScope.expectedFingerprint, mcpScope.approvalToken, and allowPartialExport: true, then return {"version":1,"questions":[],"buildJobScopeId":"<jobScopeId>"}.
+            - Inspect preflight with reviteer_preflight_get if needed, and propose/apply confident layer mappings with reviteer_mapping_propose + reviteer_mapping_apply.
+            - If reviteer_mapping_apply succeeds, use its returned newRevision, newFingerprint, and updatedApprovalToken when calling reviteer_build_start.
+            - If no user clarification is needed, call reviteer_build_start directly using mcpScope.fileScopeId, mcpScope.expectedRevision, mcpScope.expectedFingerprint, mcpScope.approvalToken, and allowPartialExport: true.
+            - Once reviteer_build_start returns jobScopeId, stop calling tools and immediately return {"version":1,"questions":[],"buildJobScopeId":"<jobScopeId>"}.
             - Only return questions: [...] when material ambiguity remains.
             Each question has version:1, id (stable ASCII slug), order (positive integer), dependencyIds (earlier question IDs),
             prompt (use requested locale), options (2-4 objects with id and label), recommendedOptionId (exactly one option ID),

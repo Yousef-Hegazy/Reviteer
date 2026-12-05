@@ -16,8 +16,9 @@ export async function completeDeepSeek(key: string, payload: Record<string, unkn
     body: JSON.stringify(payload),
   })
   if (!response.ok) {
-    await response.body?.cancel()
-    throw new Error('Provider rejected the request')
+    const detail = await response.text().catch(() => '')
+    console.error('deepseek_upstream_error', { status: response.status, detail: detail.slice(0, 300) })
+    throw new Error(`Provider rejected the request (${response.status})`)
   }
   const result = await response.json() as {
     choices?: { message?: { content?: string | null; tool_calls?: unknown[] }; finish_reason?: string }[]

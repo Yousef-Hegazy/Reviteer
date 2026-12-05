@@ -16,7 +16,7 @@ public sealed class GuidedQuestionService(
     AiToolCallingOrchestrator orchestrator,
     McpScopeRegistry? scopeRegistry = null) : IDisposable
 {
-    internal const int OutputLimit = 1024;
+    internal const int OutputLimit = 4096;
     internal const int AttemptLimit = 16;
     private readonly SemaphoreSlim gate = new(1);
     private Intent? active;
@@ -163,7 +163,7 @@ public sealed class GuidedQuestionService(
             })
             .ToArray();
 
-        if (evidence.Length == 0)
+        if (evidence.Length == 0 && scopeRegistry is null && string.IsNullOrWhiteSpace(payload.Note))
         {
             if (intent.Provider.ProviderKind == AiProviderKind.ManagedDeepSeek)
                 await orchestrator.PrepareGuidedBudgetAsync(intent.Id, true, token).ConfigureAwait(false);
@@ -173,30 +173,44 @@ public sealed class GuidedQuestionService(
         ConversionRequest? request = null;
         try { request = preview.ActiveRequest; } catch (InvalidOperationException) { }
 
-        var approvedRules = LoadApprovedRules(request?.ProfilePath);
+        var approvedRules = await LoadApprovedRulesAsync(request?.ProfilePath, token).ConfigureAwait(false);
         McpBuildScopeContext? mcpScope = null;
+        Func<long, string, string>? refreshApproval = null;
         if (scopeRegistry is not null && request is not null && !string.IsNullOrWhiteSpace(current.Fingerprint))
         {
             var scope = scopeRegistry.AuthorizeFileScope(request);
-            const int revision = 1;
+            var revision = preview.CurrentRevision;
             var approval = scopeRegistry.GrantBuildApproval(
                 scope.FileScopeId,
                 revision,
                 current.Fingerprint,
                 allowPartialExport: true);
-            var levelCount = current.SemanticModel?.Levels.Count ?? 0;
+            var levelNames = current.SemanticModel?.Levels
+                .Select(l => l.Name)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Take(12)
+                .ToArray() ?? [];
+            var levelSummary = levelNames.Length > 0
+                ? $"Levels ({levelNames.Length}): {string.Join(", ", levelNames)}"
+                : $"Levels: {current.SemanticModel?.Levels.Count ?? 0}";
             mcpScope = new McpBuildScopeContext(
                 scope.FileScopeId,
                 revision,
                 current.Fingerprint,
                 approval.ApprovalToken,
                 request.OutputPath,
-                $"Levels: {levelCount}");
+                levelSummary);
+            refreshApproval = (newRev, newFp) => scopeRegistry.GrantBuildApproval(
+                scope.FileScopeId,
+                newRev,
+                newFp,
+                allowPartialExport: true).ApprovalToken;
         }
 
         var context = new ConversionQuestionContext(payload.Locale, evidence, approvedRules, intent.Session,
             Progress: new QuestionProgress(() => progress(Snapshot(intent.Id))),
-            MaxAttempts: AttemptLimit, UserNote: payload.Note?.Trim(), McpScope: mcpScope);
+            MaxAttempts: AttemptLimit, UserNote: payload.Note?.Trim(), McpScope: mcpScope,
+            RefreshBuildApproval: refreshApproval);
         var provider = intent.Provider;
         var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
             intent.Id, provider.ProviderKind, provider.ProfileId, provider.ModelId, [],
@@ -237,13 +251,13 @@ public sealed class GuidedQuestionService(
         public void Report(ConversionQuestion value) => publish();
     }
 
-    private static ApprovedConversionRule[] LoadApprovedRules(string? profilePath)
+    private static async Task<ApprovedConversionRule[]> LoadApprovedRulesAsync(string? profilePath, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(profilePath) || !File.Exists(profilePath))
             return [];
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(profilePath));
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(profilePath, token).ConfigureAwait(false));
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 return [];
             var rules = new List<ApprovedConversionRule>();

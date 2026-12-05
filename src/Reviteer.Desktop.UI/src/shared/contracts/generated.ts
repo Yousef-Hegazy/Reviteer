@@ -418,6 +418,7 @@ export interface ConversionQuestion {
 export interface ConversionQuestionBatch {
   readonly version: number;
   readonly questions: ReadonlyArray<ConversionQuestion>;
+  readonly buildJobScopeId?: string | null;
 }
 
 export interface ConversionQuestionOption {

@@ -2,7 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "reviteer-managed-ai-gateway",
   "main": "src/index.ts",
-  "compatibility_date": "2026-12-05"
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": [
+    "fetch_redirect_error"
+  ]
   // "compatibility_flags": [
   //   "nodejs_compat"
   // ],

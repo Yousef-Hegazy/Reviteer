@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+
+<html dir="ltr" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Reviteer — S6-07 · Standards PDF review</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-tertiary-container": "#ffbc94",
+            "on-tertiary-fixed": "#321300",
+            "on-secondary-fixed": "#171d1b",
+            "surface-bright": "#faf9f5",
+            "on-primary-fixed": "#002022",
+            "primary-fixed": "#adeef3",
+            "surface-container": "#eeeeea",
+            "secondary-fixed-dim": "#c2c8c4",
+            "on-surface": "#1a1c1a",
+            "on-tertiary": "#ffffff",
+            "inverse-primary": "#91d1d7",
+            "surface-variant": "#e2e3df",
+            "tertiary-container": "#7b4928",
+            "outline": "#6f7979",
+            "tertiary-fixed": "#ffdbc8",
+            "tertiary": "#5f3313",
+            "surface-dim": "#dadad6",
+            "surface-container-high": "#e8e8e4",
+            "primary-container": "#155e63",
+            "surface-container-lowest": "#ffffff",
+            "on-primary": "#ffffff",
+            "on-error": "#ffffff",
+            "viewport-bg": "#E8EDE9",
+            "secondary-container": "#dce1dd",
+            "background": "#faf9f5",
+            "surface-container-highest": "#e2e3df",
+            "primary": "#00454a",
+            "on-background": "#1a1c1a",
+            "charcoal-slate": "#182527",
+            "on-tertiary-fixed-variant": "#6a3b1b",
+            "error-container": "#ffdad6",
+            "inverse-on-surface": "#f1f1ed",
+            "inverse-surface": "#2f312e",
+            "error": "#ba1a1a",
+            "secondary": "#5a605d",
+            "on-secondary-fixed-variant": "#424845",
+            "on-primary-container": "#94d5da",
+            "on-surface-variant": "#3f4849",
+            "surface-tint": "#23686d",
+            "status-green": "#286A48",
+            "status-amber": "#875206",
+            "surface-container-low": "#f4f4f0",
+            "on-error-container": "#93000a",
+            "destructive": "#A62F31",
+            "secondary-fixed": "#dfe4e0",
+            "tertiary-fixed-dim": "#fcb78e",
+            "status-red": "#A62F31",
+            "on-secondary-container": "#5e6461",
+            "primary-fixed-dim": "#91d1d7",
+            "outline-variant": "#bfc8c9",
+            "surface": "#faf9f5",
+            "viewport-cad": "#566D68",
+            "on-primary-fixed-variant": "#004f54",
+            "on-secondary": "#ffffff"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-md": "12px",
+            "space-xs": "4px",
+            "space-lg": "16px",
+            "space-xl": "24px",
+            "space-2xl": "32px",
+            "space-sm": "8px",
+            "margin": "24px",
+            "gutter": "16px"
+          },
+          "fontFamily": {
+            "panel-label": ["IBM Plex Sans"],
+            "section-heading": ["IBM Plex Sans"],
+            "window-title": ["IBM Plex Sans"],
+            "badge": ["IBM Plex Sans"],
+            "metric": ["IBM Plex Mono"],
+            "body": ["IBM Plex Sans"]
+          },
+          "fontSize": {
+            "panel-label": ["12px", { "lineHeight": "18px", "fontWeight": "600" }],
+            "section-heading": ["16px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "window-title": ["20px", { "lineHeight": "28px", "fontWeight": "600" }],
+            "badge": ["12px", { "lineHeight": "18px", "fontWeight": "600" }],
+            "metric": ["13px", { "lineHeight": "20px", "fontWeight": "500" }],
+            "body": ["14px", { "lineHeight": "22px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-surface text-on-surface font-body text-body antialiased h-screen flex flex-col overflow-hidden">
+<!-- TopNavBar -->
+<header class="bg-surface dark:bg-inverse-surface border-b border-outline-variant dark:border-outline flex justify-between items-center w-full px-space-lg h-12 shrink-0 z-10">
+<div class="flex items-center gap-space-2xl h-full">
+<span class="font-window-title text-window-title text-on-surface dark:text-inverse-on-surface tracking-tight select-none">Reviteer</span>
+<nav aria-label="Primary Navigation" class="flex items-center gap-space-xl h-full">
+<a class="h-full flex items-center px-space-xs text-on-surface-variant dark:text-surface-variant font-panel-label text-panel-label hover:bg-surface-container dark:hover:bg-inverse-surface hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">Workspace</a>
+<a aria-current="page" class="h-full flex items-center px-space-xs border-b-2 border-primary dark:border-inverse-primary text-primary dark:text-inverse-primary font-panel-label text-panel-label transition-colors duration-150" href="#">Standards</a>
+<a class="h-full flex items-center px-space-xs text-on-surface-variant dark:text-surface-variant font-panel-label text-panel-label hover:bg-surface-container dark:hover:bg-inverse-surface hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">Reports</a>
+<a class="h-full flex items-center px-space-xs text-on-surface-variant dark:text-surface-variant font-panel-label text-panel-label hover:bg-surface-container dark:hover:bg-inverse-surface hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150" href="#">Settings</a>
+</nav>
+</div>
+<div class="flex items-center">
+<button class="px-space-md py-space-xs rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface-variant font-panel-label text-panel-label hover:bg-surface-container hover:text-on-surface transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary" type="button">
+        Simplified
+      </button>
+</div>
+</header>
+<!-- Main Workspace Area + Right-End Sheet -->
+<div class="relative flex-1 flex overflow-hidden">
+<!-- Background: Standards Manager Workspace (Subtly Dimmed) -->
+<main aria-hidden="true" class="flex-1 bg-surface p-space-xl overflow-hidden select-none">
+<div class="max-w-5xl mx-auto flex flex-col gap-space-lg">
+<div class="flex items-center justify-between border-b border-outline-variant pb-space-md">
+<div class="flex flex-col gap-space-xs">
+<h1 class="font-section-heading text-section-heading text-on-surface">Standards Manager</h1>
+<p class="font-body text-body text-on-surface-variant">Active project compliance rulesets and imported reference documents.</p>
+</div>
+<div class="flex items-center gap-space-sm">
+<span class="px-space-md py-space-sm rounded-lg border border-outline-variant bg-surface-container-lowest font-panel-label text-panel-label text-on-surface-variant">Import Standards PDF</span>
+<span class="px-space-md py-space-sm rounded-lg bg-primary text-on-primary font-panel-label text-panel-label">New Rule</span>
+</div>
+</div>
+<div class="grid grid-cols-3 gap-space-lg">
+<div class="col-span-2 bg-surface-container-lowest border border-outline-variant rounded-xl p-space-lg flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<span class="font-panel-label text-panel-label text-on-surface">Active Rulesets</span>
+<span class="font-metric text-metric text-on-surface-variant">04</span>
+</div>
+<div class="divide-y divide-outline-variant border-t border-outline-variant">
+<div class="py-space-md flex items-center justify-between">
+<span class="font-body text-body text-on-surface">IBC 2024 — Means of Egress</span>
+<span class="font-badge text-badge text-status-green">Verified</span>
+</div>
+<div class="py-space-md flex items-center justify-between">
+<span class="font-body text-body text-on-surface">ADA 2010 — Accessible Routes</span>
+<span class="font-badge text-badge text-status-green">Verified</span>
+</div>
+<div class="py-space-md flex items-center justify-between">
+<span class="font-body text-body text-on-surface">ASHRAE 90.1 — Envelope</span>
+<span class="font-badge text-badge text-on-surface-variant">Draft</span>
+</div>
+</div>
+</div>
+<div class="bg-surface-container-low border border-outline-variant rounded-xl p-space-lg flex flex-col gap-space-sm">
+<span class="font-panel-label text-panel-label text-on-surface">Validation Summary</span>
+<p class="font-body text-body text-on-surface-variant">Select a standards document to inspect or extract rules into the active project.</p>
+</div>
+</div>
+</div>
+</main>
+<!-- Subtle Dimmed Backdrop -->
+<div class="absolute inset-0 bg-charcoal-slate/15 pointer-events-none"></div>
+<!-- Right-End Review Sheet -->
+<aside aria-label="Review extracted rules" class="relative z-20 w-[440px] max-w-full h-full bg-surface-container-lowest border-l border-outline-variant flex flex-col ml-auto">
+<!-- Sheet Header -->
+<div class="flex items-center justify-between px-space-xl py-space-lg border-b border-outline-variant shrink-0">
+<h2 class="font-section-heading text-section-heading text-on-surface">Review extracted rules</h2>
+<button aria-label="Close review sheet" class="w-8 h-8 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<!-- Sheet Body: Single-column reading flow -->
+<div class="flex-1 overflow-y-auto px-space-xl py-space-xl flex flex-col gap-space-lg">
+<!-- 1. Concise local OCR status line -->
+<div class="flex items-center gap-space-sm text-on-surface-variant">
+<span class="material-symbols-outlined text-[18px] text-primary">check_circle</span>
+<span class="font-body text-body text-on-surface">Local OCR ready</span>
+</div>
+<!-- 2. Two distinct, keyboard-accessible secondary/outline action buttons -->
+<div class="flex flex-wrap items-center gap-space-sm">
+<button class="px-space-md py-space-sm rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-panel-label text-panel-label hover:bg-surface-container transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary" type="button">
+            Check rules with AI
+          </button>
+<button class="px-space-md py-space-sm rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-panel-label text-panel-label hover:bg-surface-container transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-primary" type="button">
+            Rescan selected pages
+          </button>
+</div>
+<!-- 3. Intentionally unpopulated review queue in initial state -->
+<div class="flex-1 flex items-center justify-center border border-outline-variant rounded-xl bg-surface-container-low/50 p-space-xl text-center min-h-[240px]">
+<p class="font-body text-body text-on-surface-variant">Import a standards PDF to review its rules.</p>
+</div>
+</div>
+<!-- 4. Sticky Bottom Footer -->
+<div class="sticky bottom-0 px-space-xl py-space-lg border-t border-outline-variant bg-surface-container-lowest shrink-0">
+<button aria-disabled="true" class="w-full py-space-sm px-space-lg rounded-lg bg-surface-container-high text-on-surface-variant/60 font-panel-label text-panel-label cursor-not-allowed" disabled="" type="button">
+          Save approved rules
+        </button>
+</div>
+</aside>
+</div>
+</body></html>

@@ -19,6 +19,7 @@ export function AccountSheet() {
   const open = useAccountSheetStore((s) => s.open);
   const returnToSend = useAccountSheetStore((s) => s.returnToSend);
   const setOpen = useAccountSheetStore((s) => s.setOpen);
+  const finishFromSend = useAccountSheetStore((s) => s.finishFromSend);
   const account = useAccountSession();
 
   const [createAccount, setCreateAccount] = useState(false);
@@ -44,7 +45,7 @@ export function AccountSheet() {
     });
     setPassword('');
     if (returnToSend && result?.entitled) {
-      setOpen(false);
+      finishFromSend();
     }
   }
 

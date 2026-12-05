@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { type GuidedProvider, useGuidedQuestions, useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { GuidedProviderFields } from '@/features/guided-conversion/components/GuidedProviderFields';
@@ -34,11 +34,20 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
   const setMode = useConversionMode((s) => s.setMode);
   const account = useAccountSession();
   const openAccountFromSend = useAccountSheetStore((s) => s.openFromSend);
+  const resumeSend = useAccountSheetStore((s) => s.resumeSend);
+  const clearResumeSend = useAccountSheetStore((s) => s.clearResumeSend);
   const [note, setNote] = useState('');
   const [prepareError, setPrepareError] = useState<string | null>(null);
   const [permissionOpen, setPermissionOpen] = useState(false);
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
   const { snapshot, mutation, answer } = useGuidedQuestions(intent);
+
+  useEffect(() => {
+    if (resumeSend && connected && provider && !intent && account.data?.signedIn) {
+      clearResumeSend();
+      setPermissionOpen(true);
+    }
+  }, [resumeSend, connected, provider, intent, account.data?.signedIn, clearResumeSend]);
   const current = intent?.revision === revision && snapshot.data?.current !== false;
   const answers = snapshot.data?.answers;
   const questions = current ? (snapshot.data?.questions ?? []).filter((item) =>

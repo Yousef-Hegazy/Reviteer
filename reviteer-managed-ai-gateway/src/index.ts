@@ -90,8 +90,18 @@ budgetApi.post('/:operation', async (c) => {
   const superAdmin = isSuperAdminEmail(env.MANAGED_AI_SUPER_ADMIN_EMAILS, session.user.email)
   if (superAdmin) {
     if (operation === 'status') return c.json({ entitled: true, remainingJobs: 999_999, monthlyJobs: 999_999 })
-    if (operation === 'reserve') return c.json({ estimatedMicroUsd: 0, remainingJobs: 999_999 })
     if (operation === 'close') return c.body(null, 204)
+    if (operation === 'reserve') {
+      const payload: unknown = await c.req.json().catch(() => null)
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new BudgetError('invalid_budget_request', 400)
+      }
+      const body = payload as Record<string, unknown>
+      id(body.jobId)
+      const estimate = cost(rate, bounded(body.maxInputTokens, 1, 128_000), bounded(body.maxOutputTokens, 1, 16_384))
+        * bounded(body.maxAttempts, 1, 24) + cost(rate, 0, 0, bounded(body.ocrPages ?? 0, 0, 100))
+      return c.json({ estimatedMicroUsd: estimate, remainingJobs: 999_999 })
+    }
   }
 
   const identity = { accountId: session.user.id, deviceHash }
@@ -127,7 +137,10 @@ budgetApi.post('/:operation', async (c) => {
     }
 
     const liveKey = resolveLiveDeepSeekKey(env)
-    if (!liveKey) return c.json({ reason: 'provider_unavailable' }, 503)
+    if (!liveKey) {
+      const reason = env.MANAGED_AI_LIVE_ENABLED === '1' ? 'provider_key_missing' : 'provider_disabled'
+      return c.json({ reason }, 503)
+    }
     const attemptId = id(body.attemptId)
     if (operation === 'ocr') {
       // DeepSeek bills this endpoint per recognized image. Refuse a live rate table below its published unit price.
@@ -135,8 +148,13 @@ budgetApi.post('/:operation', async (c) => {
       const image = decodePage(body)
       const pageCount = bounded(body.pageCount, 1, 20)
       if (!ledger) {
-        const result = await recognizePage(liveKey, image)
-        return c.json({ ...result, remainingJobs: 999_999 })
+        try {
+          const result = await recognizePage(liveKey, image)
+          return c.json({ ...result, remainingJobs: 999_999 })
+        } catch (error) {
+          console.error('managed_gateway_provider_failed', { operation, type: error instanceof Error ? error.name : 'unknown' })
+          return c.json({ reason: 'provider_request_failed' }, 502)
+        }
       }
       const reservation = await ledger.reserve(identity, { jobId, maxInput: 0, maxOutput: 0, maxAttempts: pageCount, ocrPages: pageCount })
       const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, 0, 0, true)
@@ -155,8 +173,13 @@ budgetApi.post('/:operation', async (c) => {
     const outbound = providerPayload(body, rate.model, output)
     const input = new TextEncoder().encode(JSON.stringify(outbound)).length
     if (!ledger) {
-      const completion = await completeDeepSeek(liveKey, outbound)
-      return c.json(completion)
+      try {
+        const completion = await completeDeepSeek(liveKey, outbound)
+        return c.json(completion)
+      } catch (error) {
+        console.error('managed_gateway_provider_failed', { operation, type: error instanceof Error ? error.name : 'unknown' })
+        return c.json({ reason: 'provider_request_failed' }, 502)
+      }
     }
     const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, input, output)
     let completion

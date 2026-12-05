@@ -107,4 +107,109 @@ public sealed class ConversionQuestionsTests
         Assert.Equal("defer", answers["decision-2"]);
         Assert.True(session.RequiresAdvancedReview);
     }
+
+    [Fact]
+    public void Accept_AllowsBuildJobScopeIdAndMarkdownFence()
+    {
+        var session = new ConversionQuestionSession();
+        var fenced = """
+            ```json
+            {"version":1,"questions":[],"buildJobScopeId":"job_abc123"}
+            ```
+            """;
+
+        var result = session.Accept(fenced, incremental: false);
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Accept_HandlesProseWrappedJsonExtraFieldsNewlinesAndLayerEvidenceIds()
+    {
+        var session = new ConversionQuestionSession();
+        var supplied = new HashSet<string>(StringComparer.Ordinal) { "preflight-1" };
+        var payload = """
+            Here is the review summary:
+            ```json
+            {
+              "version": 1,
+              "summary": "Review needed",
+              "questions": [
+                {
+                  "version": 1,
+                  "id": "wall-height",
+                  "order": 2,
+                  "dependencyIds": ["wall-type"],
+                  "prompt": "Confirm wall height?\nLine 2",
+                  "options": [
+                    { "id": "verify", "label": "Use 3200 mm" },
+                    { "id": "defer", "label": "Defer" }
+                  ],
+                  "recommendedOptionId": "verify",
+                  "rationale": "Matches\nlevel height.",
+                  "evidenceIds": ["A-WALL-INTR"],
+                  "uncertainty": null
+                },
+                {
+                  "version": 1,
+                  "id": "wall-type",
+                  "order": 1,
+                  "dependencyIds": [],
+                  "prompt": "Map A-WALL-INTR to Interior Wall?",
+                  "options": [
+                    { "id": "verify", "label": "Yes" },
+                    { "id": "defer", "label": "Defer" }
+                  ],
+                  "recommendedOptionId": "verify",
+                  "rationale": "Standard mapping",
+                  "evidenceIds": [],
+                  "uncertainty": null
+                }
+              ]
+            }
+            ```
+            """;
+
+        var result = session.Accept(payload, incremental: false, supplied);
+
+        var first = Assert.Single(result);
+        Assert.Equal("wall-type", first.Id);
+        Assert.Equal(2, session.GetHistory().Count);
+    }
+
+    [Fact]
+    public void Accept_NormalizesOmittedFieldsEmptyUncertaintyLongTextAndOverflow()
+    {
+        var session = new ConversionQuestionSession();
+        var longPrompt = new string('A', 700);
+        var payload = $$"""
+            {
+              "questions": [
+                {
+                  "id": "سؤال واحد",
+                  "order": 1,
+                  "prompt": "{{longPrompt}}",
+                  "options": [
+                    { "id": "verify", "label": "Verify" },
+                    { "id": "defer", "label": "Defer" }
+                  ],
+                  "uncertainty": ""
+                },
+                { "id": "q2", "order": 1, "prompt": "Q2?", "options": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }] },
+                { "id": "q3", "prompt": "Q3?", "options": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }] },
+                { "id": "q4", "prompt": "Q4?", "options": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }] },
+                { "id": "q5", "prompt": "Q5?", "options": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }] },
+                { "id": "q6", "prompt": "Q6?", "options": [{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }] }
+              ]
+            }
+            """;
+
+        var published = session.Accept(payload, incremental: false);
+
+        Assert.Equal(5, published.Count);
+        Assert.Equal(600, published[0].Prompt.Length);
+        Assert.Null(published[0].Uncertainty);
+        Assert.Equal("verify", published[0].RecommendedOptionId);
+        Assert.True(session.RequiresAdvancedReview);
+    }
 }

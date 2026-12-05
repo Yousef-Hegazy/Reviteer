@@ -39,6 +39,7 @@ function renderReview(
 beforeEach(() => {
   useGuidedSession.getState().setIntent(null);
   useAccountSheetStore.getState().setOpen(false);
+  useAccountSheetStore.getState().clearResumeSend();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -67,7 +68,7 @@ it('chains prepare and run in one step after Allow AI review when signed in', as
     expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
       expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
     expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
-      expect.objectContaining({ operation: 'run', locale: 'en', note: 'Use the ground floor.' }), 120_000);
+      expect.objectContaining({ operation: 'run', locale: 'en', note: 'Use the ground floor.' }), 600_000);
   });
   expect(prepare).toHaveBeenCalledTimes(1);
 });
@@ -114,7 +115,7 @@ it('does not call run and shows budget refusal alert when prepare returns reason
   expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
-    expect.objectContaining({ operation: 'run' }), 120_000);
+    expect.objectContaining({ operation: 'run' }), 600_000);
 });
 
 it('surfaces the backend inference error message when run fails', async () => {
@@ -441,4 +442,62 @@ it('auto-tracks AI-started Revit build when run returns buildJobId', async () =>
     expect(useProjectImportStore.getState().jobId).toBe('job-ai-123');
     expect(useProjectImportStore.getState().jobStatus).toBe('running');
   });
+});
+
+it('opens permission dialog automatically when AccountSheet completes sign-in from Send', async () => {
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    return { ok: true };
+  });
+
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+
+  useAccountSheetStore.getState().openFromSend();
+  useAccountSheetStore.getState().finishFromSend();
+
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  expect(useAccountSheetStore.getState().resumeSend).toBe(false);
+});
+
+it('renders the recommended option first regardless of API option order', async () => {
+  useGuidedSession.getState().setIntent({
+    id: 'intent-order-1',
+    revision: 4,
+    provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
+  });
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    return {
+      current: true,
+      answers: {},
+      questions: [{
+        version: 1,
+        id: 'q-order',
+        order: 1,
+        dependencyIds: [],
+        prompt: 'Pick mapping?',
+        options: [
+          { id: 'opt-alt', label: 'Map to generic' },
+          { id: 'verify', label: 'Verify geometry first' },
+          { id: 'defer', label: 'Defer' },
+        ],
+        recommendedOptionId: 'verify',
+        rationale: 'Needs geometry check.',
+        evidenceIds: ['preflight-1'],
+        uncertainty: null,
+      }],
+    };
+  });
+
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
+
+  const radios = await screen.findAllByRole('radio');
+  expect(radios[0]).toHaveAttribute('value', 'verify');
+  expect(radios[1]).toHaveAttribute('value', 'opt-alt');
+  expect(radios[2]).toHaveAttribute('value', 'defer');
 });

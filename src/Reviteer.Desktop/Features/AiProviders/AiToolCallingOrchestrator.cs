@@ -264,7 +264,7 @@ public sealed partial class AiToolCallingOrchestrator(
                         Telemetry: telemetry);
                 }
 
-                if (toolExecutor is null || request.ConversionQuestions is not null)
+                if (toolExecutor is null || (request.ConversionQuestions is not null && request.Tools is not { Count: > 0 }))
                 {
                     stopwatch.Stop();
                     return BuildFailedOrchestration(
@@ -287,6 +287,11 @@ public sealed partial class AiToolCallingOrchestrator(
                     var toolOutput = await toolExecutor.ExecuteToolAsync(request.JobId, call, cancellationToken)
                         .ConfigureAwait(false);
                     var scrubbedOutput = AiCredentialProtector.Redact(toolOutput, context.ApiKey, context.ManagedSessionToken);
+                    if (call.ToolName is "reviteer.mapping.apply" or "reviteer_mapping_apply"
+                        && request.ConversionQuestions?.RefreshBuildApproval is { } refreshApproval)
+                    {
+                        scrubbedOutput = TryAttachRefreshedApproval(scrubbedOutput, refreshApproval);
+                    }
                     traces.Add(new AiExecutedToolTrace(call.CallId, call.ToolName, Succeeded: true));
                     messages.Add(new AiChatMessage(
                         Role: AiMessageRole.Tool,

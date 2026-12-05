@@ -20,6 +20,11 @@ interface QuestionCardProps {
 export function QuestionCard({ question, selected, answer, disabled, t, onSelect, onSubmit }: QuestionCardProps) {
   const id = useId();
   const canSubmit = !disabled && !answer && question.options.some((option) => option.id === selected);
+  const orderedOptions = [...question.options].sort((a, b) => {
+    const aRec = a.id === question.recommendedOptionId ? 0 : 1;
+    const bRec = b.id === question.recommendedOptionId ? 0 : 1;
+    return aRec - bRec;
+  });
 
   return (
     <Card className="min-w-0 py-3">
@@ -35,7 +40,7 @@ export function QuestionCard({ question, selected, answer, disabled, t, onSelect
         )}
         <RadioGroup aria-labelledby={id} value={answer ?? selected ?? ''} disabled={disabled || Boolean(answer)}
           onValueChange={onSelect}>
-          {question.options.map((option, index) => {
+          {orderedOptions.map((option, index) => {
             const recommended = question.recommendedOptionId === option.id;
             const optionId = `${id}-option-${index}`;
             return (

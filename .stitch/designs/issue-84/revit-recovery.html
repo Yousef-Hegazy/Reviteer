@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+
+<html dir="ltr" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Reviteer — Workspace</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "error-container": "#ffdad6",
+            "surface-container-low": "#f4f4f0",
+            "charcoal-slate": "#182527",
+            "primary-fixed": "#adeef3",
+            "on-tertiary-container": "#ffbc94",
+            "tertiary-fixed": "#ffdbc8",
+            "outline-variant": "#bfc8c9",
+            "surface-dim": "#dadad6",
+            "background": "#faf9f5",
+            "on-tertiary-fixed": "#321300",
+            "secondary": "#5a605d",
+            "destructive": "#A62F31",
+            "on-primary-container": "#94d5da",
+            "tertiary-fixed-dim": "#fcb78e",
+            "primary": "#00454a",
+            "status-red": "#A62F31",
+            "on-secondary-fixed": "#171d1b",
+            "surface-container-highest": "#e2e3df",
+            "viewport-bg": "#E8EDE9",
+            "status-amber": "#875206",
+            "on-tertiary-fixed-variant": "#6a3b1b",
+            "tertiary": "#5f3313",
+            "on-primary": "#ffffff",
+            "inverse-surface": "#2f312e",
+            "on-tertiary": "#ffffff",
+            "inverse-primary": "#91d1d7",
+            "viewport-cad": "#566D68",
+            "surface-variant": "#e2e3df",
+            "inverse-on-surface": "#f1f1ed",
+            "surface": "#faf9f5",
+            "secondary-fixed": "#dfe4e0",
+            "secondary-fixed-dim": "#c2c8c4",
+            "on-surface": "#1a1c1a",
+            "primary-container": "#155e63",
+            "surface-container-high": "#e8e8e4",
+            "surface-container-lowest": "#ffffff",
+            "surface-container": "#eeeeea",
+            "primary-fixed-dim": "#91d1d7",
+            "on-primary-fixed-variant": "#004f54",
+            "on-error-container": "#93000a",
+            "on-error": "#ffffff",
+            "secondary-container": "#dce1dd",
+            "tertiary-container": "#7b4928",
+            "outline": "#6f7979",
+            "on-secondary": "#ffffff",
+            "on-primary-fixed": "#002022",
+            "surface-tint": "#23686d",
+            "on-background": "#1a1c1a",
+            "error": "#ba1a1a",
+            "on-secondary-fixed-variant": "#424845",
+            "on-secondary-container": "#5e6461",
+            "surface-bright": "#faf9f5",
+            "on-surface-variant": "#3f4849",
+            "status-green": "#286A48"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-md": "12px",
+            "space-sm": "8px",
+            "space-xs": "4px",
+            "margin": "24px",
+            "gutter": "16px",
+            "space-lg": "16px",
+            "space-xl": "24px",
+            "space-2xl": "32px"
+          },
+          "fontFamily": {
+            "panel-label": [
+              "IBM Plex Sans"
+            ],
+            "section-heading": [
+              "IBM Plex Sans"
+            ],
+            "badge": [
+              "IBM Plex Sans"
+            ],
+            "window-title": [
+              "IBM Plex Sans"
+            ],
+            "body": [
+              "IBM Plex Sans"
+            ],
+            "metric": [
+              "IBM Plex Mono"
+            ]
+          },
+          "fontSize": {
+            "panel-label": [
+              "12px",
+              {
+                "lineHeight": "18px",
+                "fontWeight": "600"
+              }
+            ],
+            "section-heading": [
+              "16px",
+              {
+                "lineHeight": "24px",
+                "fontWeight": "600"
+              }
+            ],
+            "badge": [
+              "12px",
+              {
+                "lineHeight": "18px",
+                "fontWeight": "600"
+              }
+            ],
+            "window-title": [
+              "20px",
+              {
+                "lineHeight": "28px",
+                "fontWeight": "600"
+              }
+            ],
+            "body": [
+              "14px",
+              {
+                "lineHeight": "22px",
+                "fontWeight": "400"
+              }
+            ],
+            "metric": [
+              "13px",
+              {
+                "lineHeight": "20px",
+                "fontWeight": "500"
+              }
+            ]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .r3f-drafting-grid {
+      background-color: #E8EDE9;
+      background-image:
+        linear-gradient(to right, #A3B4AD 1px, transparent 1px),
+        linear-gradient(to bottom, #A3B4AD 1px, transparent 1px),
+        linear-gradient(to right, #CED9D3 1px, transparent 1px),
+        linear-gradient(to bottom, #CED9D3 1px, transparent 1px);
+      background-size:
+        96px 96px,
+        96px 96px,
+        24px 24px,
+        24px 24px;
+      background-position: -1px -1px;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body text-body antialiased h-screen w-screen overflow-hidden flex flex-col">
+<header class="flex justify-between items-center w-full px-space-lg h-12 bg-surface dark:bg-inverse-surface border-b border-outline-variant dark:border-outline shrink-0">
+<div class="flex items-center gap-space-xl h-full">
+<span class="font-window-title text-window-title text-on-surface dark:text-inverse-on-surface tracking-tight select-none">Reviteer</span>
+<nav aria-label="Primary Navigation" class="flex items-center h-full gap-space-xs">
+<a aria-current="page" class="h-full inline-flex items-center px-space-md border-b-2 border-primary dark:border-inverse-primary text-primary dark:text-inverse-primary font-panel-label text-panel-label transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset" href="#">Workspace</a>
+<a class="h-full inline-flex items-center px-space-md text-on-surface-variant dark:text-surface-variant font-panel-label text-panel-label hover:bg-surface-container dark:hover:bg-inverse-surface hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset" href="#">Standards</a>
+<a class="h-full inline-flex items-center px-space-md text-on-surface-variant dark:text-surface-variant font-panel-label text-panel-label hover:bg-surface-container dark:hover:bg-inverse-surface hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset" href="#">Reports</a>
+<a class="h-full inline-flex items-center px-space-md text-on-surface-variant dark:text-surface-variant font-panel-label text-panel-label hover:bg-surface-container dark:hover:bg-inverse-surface hover:text-on-surface dark:hover:text-inverse-on-surface transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset" href="#">Settings</a>
+</nav>
+</div>
+<div class="flex items-center">
+<button class="inline-flex items-center gap-space-xs px-space-md py-space-xs rounded-xl border border-outline-variant bg-surface-container-low text-on-surface font-panel-label text-panel-label hover:bg-surface-container transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface" type="button">
+<span>Simplified</span>
+</button>
+</div>
+</header>
+<div class="flex flex-1 min-h-0 w-full">
+<main aria-label="CAD Drafting Viewport" class="flex-1 h-full r3f-drafting-grid"></main>
+<aside aria-label="Workspace Panel" class="w-96 shrink-0 h-full bg-surface border-l border-outline-variant overflow-y-auto p-space-xl flex flex-col items-start gap-space-lg">
+<div class="w-full rounded-xl border border-outline-variant bg-surface-container-low p-space-lg flex items-start gap-space-md text-left" role="alert">
+<span aria-hidden="true" class="material-symbols-outlined text-status-amber shrink-0 mt-0.5" data-icon="warning">warning</span>
+<div class="flex flex-col gap-space-xs">
+<h2 class="font-section-heading text-section-heading text-on-surface">Revit 2027 Not Open</h2>
+<p class="font-body text-body text-on-surface-variant">Open Revit on this PC.</p>
+</div>
+</div>
+<p class="font-body text-body text-on-surface-variant text-left">Paid conversion is paused.</p>
+<div class="w-full flex flex-col gap-space-sm pt-space-xs">
+<button class="w-full inline-flex items-center justify-center px-space-lg py-space-sm rounded-xl bg-primary text-on-primary font-panel-label text-panel-label hover:bg-primary-container transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface" type="button">
+          Check Connection / Retry
+        </button>
+<button class="w-full inline-flex items-center justify-center px-space-lg py-space-sm rounded-xl border border-outline-variant bg-surface text-on-surface font-panel-label text-panel-label hover:bg-surface-container transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface" type="button">
+          Continue local prep
+        </button>
+</div>
+</aside>
+</div>
+</body></html>

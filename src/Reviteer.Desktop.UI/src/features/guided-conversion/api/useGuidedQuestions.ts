@@ -61,7 +61,7 @@ export const useGuidedSession = create<Session>((set) => ({
 }));
 
 function send<T>(operation: string, intentId: string, data: object = {}) {
-  return photinoBridge.invoke<T>('ai.guidedQuestions', { operation, intentId, ...data }, 120_000);
+  return photinoBridge.invoke<T>('ai.guidedQuestions', { operation, intentId, ...data }, operation === 'run' ? 600_000 : 120_000);
 }
 
 export function useGuidedQuestions(intent: Intent | null) {

@@ -30,7 +30,10 @@ public sealed partial class AiToolCallingOrchestrator
                     with
                 { RequiresAdvancedReview = true };
 
-            var stream = questions.PreferStreaming && request.ProviderKind != AiProviderKind.ManagedDeepSeek &&
+            var tools = toolExecutor is ScopedMcpAiToolExecutor scopedExecutor
+                ? BuildScopedMcpToolDefinitions(scopedExecutor.ToolHost)
+                : [];
+            var stream = tools.Count == 0 && questions.PreferStreaming && request.ProviderKind != AiProviderKind.ManagedDeepSeek &&
                 ResolveClient(request.ProviderKind) is OpenAiCompatibleProviderClient;
             var messages = questions.BuildMessages(stream);
             var estimate = messages.Sum(message => Encoding.UTF8.GetByteCount(message.Content ?? "")) + 64;
@@ -39,36 +42,41 @@ public sealed partial class AiToolCallingOrchestrator
                 Math.Clamp(questions.MaxAttempts, 1, 24)))
                 return QuestionFailure(request, AiProviderErrorCode.QuotaExhausted, "Conversion question budget exhausted.");
 
-            var tools = toolExecutor is ScopedMcpAiToolExecutor scopedExecutor
-                ? BuildScopedMcpToolDefinitions(scopedExecutor.ToolHost)
-                : [];
             var before = session.GetAvailableQuestions().ToDictionary(question => question.Id);
             var result = await ExecuteCoreAsync(request with
             {
                 Messages = messages,
                 Tools = tools.Count > 0 ? tools : null,
-                ResponseFormat = stream || tools.Count > 0 ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
+                ResponseFormat = stream ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
                 MaxToolRounds = tools.Count > 0 ? 12 : 1,
                 MaxOutputTokens = maxOutput,
                 AttemptId = session.NextAttempt().ToString(CultureInfo.InvariantCulture)
             }, cancellationToken).ConfigureAwait(false);
 
-            session.RecordUsage(questions.Locale, stream ? "stream" : "batch", result.Usage, estimate, maxOutput);
+            session.RecordUsage(questions.Locale, stream ? "stream" : "batch", result.Usage, estimate, result.Succeeded ? maxOutput : 0);
             if (!stream && result.Succeeded)
             {
-                try
+                var buildStarted = result.ToolTraces.Any(t =>
+                    t.Succeeded && t.ToolName is "reviteer.build.start" or "reviteer_build_start");
+                if (!(buildStarted && string.IsNullOrWhiteSpace(result.Content)))
                 {
-                    PublishQuestions(questions, result.Content ?? "", incremental: false);
-                }
-                catch (JsonException)
-                {
-                    result = result with
+                    try
                     {
-                        Succeeded = false,
-                        ErrorCode = AiProviderErrorCode.ValidationError,
-                        ErrorMessage = "Provider returned invalid conversion questions.",
-                        Telemetry = result.Telemetry with { Succeeded = false, ErrorCode = AiProviderErrorCode.ValidationError }
-                    };
+                        PublishQuestions(questions, result.Content ?? "", incremental: false);
+                    }
+                    catch (JsonException ex)
+                    {
+                        var detail = result.Usage.CompletionTokens >= maxOutput
+                            ? $"response reached {maxOutput} output tokens: {ex.Message}"
+                            : ex.Message;
+                        result = result with
+                        {
+                            Succeeded = false,
+                            ErrorCode = AiProviderErrorCode.ValidationError,
+                            ErrorMessage = $"Provider returned invalid conversion questions ({detail}).",
+                            Telemetry = result.Telemetry with { Succeeded = false, ErrorCode = AiProviderErrorCode.ValidationError }
+                        };
+                    }
                 }
             }
 
@@ -97,7 +105,7 @@ public sealed partial class AiToolCallingOrchestrator
         ConversionQuestionContext? questions,
         CancellationToken cancellationToken)
     {
-        if (questions is { PreferStreaming: true } && client is OpenAiCompatibleProviderClient native)
+        if (questions is { PreferStreaming: true } && request.Tools is not { Count: > 0 } && client is OpenAiCompatibleProviderClient native)
         {
             return native.StreamQuestionsAsync(request, context,
                 line => PublishQuestions(questions, line, incremental: true), cancellationToken);
@@ -120,20 +128,29 @@ public sealed partial class AiToolCallingOrchestrator
         var definitions = new List<AiToolDefinition>();
         foreach (var tool in host.ListTools())
         {
+            if (tool.Name is "reviteer.build.status" or "reviteer.build.cancel" or "reviteer.qa.reopen")
+                continue;
+
             var schemaJson = tool.Name switch
             {
                 "reviteer.readiness.check" => """{"type":"object","properties":{},"additionalProperties":false}""",
-                "reviteer.standards.get" => """{"type":"object","properties":{"profilePath":{"type":"string"}},"additionalProperties":false}""",
-                "reviteer.preflight.get" => """{"type":"object","properties":{"sessionId":{"type":"string"}},"additionalProperties":false}""",
-                "reviteer.mapping.propose" => """{"type":"object","properties":{"sessionId":{"type":"string"},"layerName":{"type":"string"},"targetCategory":{"type":"string"},"targetType":{"type":"string"}},"required":["layerName","targetCategory"],"additionalProperties":false}""",
-                "reviteer.mapping.apply" => """{"type":"object","properties":{"sessionId":{"type":"string"},"approvalToken":{"type":"string"},"mappings":{"type":"array","items":{"type":"object"}}},"required":["mappings"],"additionalProperties":false}""",
-                "reviteer.build.start" => """{"type":"object","properties":{"sessionId":{"type":"string"},"approvalToken":{"type":"string"},"outputPath":{"type":"string"}},"additionalProperties":false}""",
-                "reviteer.build.status" => """{"type":"object","properties":{"buildId":{"type":"string"}},"additionalProperties":false}""",
+                "reviteer.standards.list" => """{"type":"object","properties":{"maxItems":{"type":"integer"},"offset":{"type":"integer"}},"additionalProperties":false}""",
+                "reviteer.standards.get" => """{"type":"object","properties":{"profileId":{"type":"string"},"maxLayerRules":{"type":"integer"},"offset":{"type":"integer"}},"required":["profileId"],"additionalProperties":false}""",
+                "reviteer.preflight.get" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"maxItems":{"type":"integer"},"offset":{"type":"integer"},"severityFilter":{"type":"string"}},"required":["fileScopeId"],"additionalProperties":false}""",
+                "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedFingerprint":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string"},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","expectedFingerprint","proposals"],"additionalProperties":false}""",
+                "reviteer.mapping.apply" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedFingerprint":{"type":"string"},"idempotencyKey":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string"},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","expectedFingerprint","proposals","idempotencyKey"],"additionalProperties":false}""",
+                "reviteer.build.start" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedFingerprint":{"type":"string"},"approvalToken":{"type":"string"},"overwriteExisting":{"type":"boolean"},"allowPartialExport":{"type":"boolean"},"idempotencyKey":{"type":"string"}},"required":["fileScopeId","expectedRevision","expectedFingerprint","approvalToken"],"additionalProperties":false}""",
+                "reviteer.build.status" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
+                "reviteer.build.cancel" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
+                "reviteer.qa.reopen" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{},"additionalProperties":true}"""
             };
 
             using var doc = JsonDocument.Parse(schemaJson);
-            definitions.Add(new AiToolDefinition(tool.Name, tool.Description, doc.RootElement.Clone()));
+            definitions.Add(new AiToolDefinition(
+                ScopedMcpAiToolExecutor.ToWireToolName(tool.Name),
+                tool.Description,
+                doc.RootElement.Clone()));
         }
 
         return definitions;
@@ -144,4 +161,31 @@ public sealed partial class AiToolCallingOrchestrator
         BuildFailedOrchestration(request.JobId, request.ProviderKind, request.ProfileId, request.ModelId,
             AiProviderCatalog.GetCustodyMode(request.ProviderKind), null, [],
             new AiTokenUsageSummary(0, 0, 0, 0), 0, errorCode, message);
+
+    private static string TryAttachRefreshedApproval(string toolOutputJson, Func<long, string, string> refreshApproval)
+    {
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(toolOutputJson)?.AsObject();
+            if (node is null
+                || (node.TryGetPropertyValue("ok", out var okNode) && okNode is not null && !okNode.GetValue<bool>()))
+            {
+                return toolOutputJson;
+            }
+
+            if (node.TryGetPropertyValue("newRevision", out var revNode) && revNode is not null
+                && node.TryGetPropertyValue("newFingerprint", out var fpNode) && fpNode is not null
+                && revNode.GetValue<long>() is var newRev
+                && fpNode.GetValue<string>() is { Length: > 0 } newFp)
+            {
+                node["updatedApprovalToken"] = refreshApproval(newRev, newFp);
+                return node.ToJsonString();
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            // Return original tool output if not a mapping-apply payload.
+        }
+        return toolOutputJson;
+    }
 }

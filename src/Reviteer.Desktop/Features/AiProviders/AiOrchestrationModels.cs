@@ -19,15 +19,26 @@ public interface IAiToolExecutor
 public sealed class ScopedMcpAiToolExecutor(ScopedMcpToolHost toolHost) : IAiToolExecutor
 {
     internal ScopedMcpToolHost ToolHost => toolHost;
+
+    internal static string ToWireToolName(string canonicalName) => canonicalName.Replace('.', '_');
     public async Task<string> ExecuteToolAsync(
         string jobId,
         AiToolCall toolCall,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(toolCall);
-        var idempotencyKey = $"{jobId}:{toolCall.CallId}";
+        var resolvedName = toolHost.ListTools()
+            .FirstOrDefault(t => string.Equals(t.Name, toolCall.ToolName, StringComparison.Ordinal)
+                || string.Equals(ToWireToolName(t.Name), toolCall.ToolName, StringComparison.Ordinal))
+            ?.Name ?? toolCall.ToolName;
+        var rawIdempotency = $"{jobId}_{toolCall.CallId}"
+            .Replace(':', '_')
+            .Replace('/', '_')
+            .Replace('\\', '_')
+            .Replace("..", "_", StringComparison.Ordinal);
+        var idempotencyKey = rawIdempotency.Length <= 128 ? rawIdempotency : rawIdempotency[..128];
         var response = await toolHost.InvokeAsync(
-            new McpToolCallRequest(toolCall.ToolName, toolCall.ArgumentsJson, idempotencyKey),
+            new McpToolCallRequest(resolvedName, toolCall.ArgumentsJson, idempotencyKey),
             cancellationToken).ConfigureAwait(false);
 
         if (response.Ok)
