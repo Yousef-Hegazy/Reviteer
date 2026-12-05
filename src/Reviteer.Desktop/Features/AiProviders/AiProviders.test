@@ -658,7 +658,7 @@ public sealed class AiProvidersTests
                 {
                     return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
                 }
-                if (req.RequestUri.AbsolutePath.Contains("chat/completions", StringComparison.Ordinal))
+                if (req.RequestUri.AbsolutePath.Contains("/v1/ai/chat", StringComparison.Ordinal))
                 {
                     Interlocked.Increment(ref paidInferenceCalls);
                 }
@@ -903,7 +903,7 @@ public sealed class AiProvidersTests
                     Interlocked.Increment(ref reserveCalls);
                     return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
                 }
-                if (req.RequestUri.AbsolutePath.Contains("chat/completions", StringComparison.Ordinal))
+                if (req.RequestUri.AbsolutePath.Contains("/v1/ai/chat", StringComparison.Ordinal))
                 {
                     return JsonResponse(HttpStatusCode.OK, """{"choices":[{"message":{"role":"assistant","content":"{\"version\":1,\"questions\":[]}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""");
                 }
@@ -970,43 +970,44 @@ public sealed class AiProvidersTests
             var seenSet = new HashSet<string>(StringComparer.Ordinal);
             var callCount = 0;
 
-            using var httpHandler = new StubHttpMessageHandler((req, body, _) =>
+            var fakeClient = new FakeAiProviderClient(AiProviderKind.ManagedDeepSeek, req =>
             {
-                if (req.RequestUri!.AbsolutePath.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                seenAttemptIds.Add(req.AttemptId);
+                if (req.AttemptId is not null && !seenSet.Add(req.AttemptId))
                 {
-                    return JsonResponse(HttpStatusCode.OK, """{"estimatedMicroUsd":1200,"remainingJobs":4,"reserved":true}""");
+                    return new AiChatCompletionResult(
+                        Succeeded: false,
+                        Message: null,
+                        FinishReason: "error",
+                        Usage: new AiTokenUsageSummary(0, 0, 0, 0),
+                        ErrorCode: AiProviderErrorCode.NetworkError,
+                        ErrorMessage: "409 attempt_already_claimed");
                 }
-                if (req.RequestUri.AbsolutePath.Contains("chat/completions", StringComparison.Ordinal))
-                {
-                    using var doc = JsonDocument.Parse(body!);
-                    var attemptId = doc.RootElement.TryGetProperty("attemptId", out var prop) ? prop.GetString() : null;
-                    seenAttemptIds.Add(attemptId);
-                    if (attemptId is not null && !seenSet.Add(attemptId))
-                    {
-                        return JsonResponse(HttpStatusCode.Conflict, """{"error":"attempt_already_claimed"}""");
-                    }
 
-                    callCount++;
-                    if (callCount < 3)
-                    {
-                        return JsonResponse(HttpStatusCode.OK, $$$"""{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"tc-{{{callCount}}}","type":"function","function":{"name":"reviteer.preflight.get","arguments":"{}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""");
-                    }
-
-                    return JsonResponse(HttpStatusCode.OK, """{"choices":[{"message":{"role":"assistant","content":"done"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""");
-                }
-                if (req.RequestUri.AbsolutePath.EndsWith("/v1/ai/close", StringComparison.Ordinal))
+                callCount++;
+                if (callCount < 3)
                 {
-                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                    return new AiChatCompletionResult(
+                        Succeeded: true,
+                        Message: new AiChatMessage(
+                            AiMessageRole.Assistant,
+                            null,
+                            ToolCalls: [new AiToolCall($"tc-{callCount}", "reviteer.preflight.get", "{}")]),
+                        FinishReason: "tool_calls",
+                        Usage: new AiTokenUsageSummary(10, 5, 15, 0));
                 }
-                return JsonResponse(HttpStatusCode.InternalServerError, "{}");
+
+                return new AiChatCompletionResult(
+                    Succeeded: true,
+                    Message: new AiChatMessage(AiMessageRole.Assistant, "done"),
+                    FinishReason: "stop",
+                    Usage: new AiTokenUsageSummary(10, 5, 15, 0));
             });
 
-            using var managedClient = new ManagedDeepSeekGatewayClient(
-                new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), httpHandler);
             var orchestrator = new AiToolCallingOrchestrator(
                 store,
                 new AiJobPinRegistry(store),
-                [managedClient],
+                [fakeClient],
                 new FakeManagedSessionProvider("session-token", new string('a', 64)),
                 toolExecutor: new FakeToolExecutor(_ => """{"ok":true}"""),
                 readinessService: new ToggleReadinessService { Ready = true });
@@ -1017,6 +1018,7 @@ public sealed class AiProvidersTests
                 ProfileId: null,
                 ModelId: "deepseek-chat",
                 Messages: [new AiChatMessage(AiMessageRole.User, "Run tools")],
+                Tools: [new AiToolDefinition("reviteer.preflight.get", "Get preflight", JsonDocument.Parse("{}").RootElement)],
                 MaxToolRounds: 12,
                 AttemptId: "1",
                 ManagedSharingApproved: true), ct);
@@ -1052,6 +1054,26 @@ public sealed class AiProvidersTests
     {
         public Task<string> ExecuteToolAsync(string jobId, AiToolCall toolCall, CancellationToken cancellationToken) =>
             Task.FromResult(handler(toolCall));
+    }
+
+    private sealed class FakeAiProviderClient(
+        AiProviderKind providerKind,
+        Func<AiChatCompletionRequest, AiChatCompletionResult> handler) : IAiProviderClient
+    {
+        public bool CanHandle(AiProviderKind kind) => kind == providerKind;
+
+        public Task<AiChatCompletionResult> CompleteAsync(
+            AiChatCompletionRequest request,
+            AiProviderExecutionContext context,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(handler(request));
+
+        public Task<ProviderConnectionTestResult> TestConnectionAsync(
+            AiProviderExecutionContext context,
+            string modelId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new ProviderConnectionTestResult(
+                true, providerKind, AiProviderCatalog.GetCustodyMode(providerKind), modelId, true, true, 1, AiProviderErrorCode.None));
     }
 
     private sealed class FakeManagedSessionProvider(string token, string hwHash) : IManagedSessionCredentialProvider
