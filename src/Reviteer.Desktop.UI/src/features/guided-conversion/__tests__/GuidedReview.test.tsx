@@ -112,6 +112,29 @@ it('does not call run and shows budget refusal alert when prepare returns reason
     expect.objectContaining({ operation: 'run' }), 120_000);
 });
 
+it('surfaces the backend inference error message when run fails', async () => {
+  const prepare = vi.fn().mockResolvedValue(4);
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    const op = (payload as { operation?: string } | undefined)?.operation;
+    if (op === 'prepare') return { ok: true, budget };
+    if (op === 'run') return { ok: false, reason: 'inference', message: 'Provider returned invalid conversion questions.' };
+    return { ok: true };
+  });
+  renderReview(true, prepare);
+
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Provider returned invalid conversion questions.');
+});
+
 it('uses Send for local preparation while Revit is disconnected', async () => {
   const prepare = vi.fn().mockResolvedValue(4);
   const invoke = vi.spyOn(photinoBridge, 'invoke');

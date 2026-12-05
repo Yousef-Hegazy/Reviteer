@@ -176,7 +176,8 @@ public sealed class GuidedQuestionService(
             ok = result.Succeeded,
             complete,
             advanced,
-            reason = result.Succeeded ? null : "inference"
+            reason = result.Succeeded ? null : "inference",
+            message = result.Succeeded ? null : result.ErrorMessage
         };
     }
 

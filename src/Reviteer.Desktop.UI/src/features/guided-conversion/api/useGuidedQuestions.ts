@@ -13,11 +13,13 @@ export interface GuidedProvider {
 interface Budget {
   estimatedMicroUsd?: number | null;
   remainingJobs?: number | null;
+  reason?: string | null;
 }
 
 interface GuidedResult {
   ok: boolean;
   reason?: string;
+  message?: string | null;
   budget?: Budget;
   complete?: boolean;
   advanced?: boolean;
@@ -116,7 +118,9 @@ export function useGuidedQuestions(intent: Intent | null) {
           ? 'advanced'
           : response.reason === 'budget' && response.budget?.reason
             ? `budget:${response.budget.reason}`
-            : response.reason ?? 'unavailable';
+            : response.reason === 'inference' && response.message
+              ? `inference:${response.message}`
+              : response.reason ?? 'unavailable';
         throw new Error(reason);
       }
       const store = useGuidedSession.getState();

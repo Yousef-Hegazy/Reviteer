@@ -6,7 +6,7 @@ import { BudgetError, Ledger } from './ledger'
 import { cost, readRate } from './pricing'
 import { completeDeepSeek, providerPayload } from './provider'
 import { recognizePage, decodePage } from './ocr'
-import { isSuperAdminEmail } from './super-admin'
+import { isSuperAdminEmail, mockChatCompletion } from './super-admin'
 
 type Bindings = {
   DATABASE_URL?: string
@@ -162,23 +162,13 @@ budgetApi.post('/:operation', async (c) => {
     const outbound = providerPayload(body, rate.model, output)
     const input = new TextEncoder().encode(JSON.stringify(outbound)).length
     if (!ledger) {
-      const completion = mock
-        ? {
-          content: 'Local mock response', finishReason: 'stop',
-          usage: { promptTokens: Math.min(input, 8), completionTokens: 1, cachedPromptTokens: 0 },
-        }
-        : await completeDeepSeek(liveKey!, outbound)
+      const completion = mock ? mockChatCompletion(outbound, input) : await completeDeepSeek(liveKey!, outbound)
       return c.json(completion)
     }
     const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, input, output)
     let completion
     try {
-      completion = mock
-        ? {
-          content: 'Local mock response', finishReason: 'stop',
-          usage: { promptTokens: Math.min(input, 8), completionTokens: 1, cachedPromptTokens: 0 },
-        }
-        : await completeDeepSeek(liveKey!, outbound)
+      completion = mock ? mockChatCompletion(outbound, input) : await completeDeepSeek(liveKey!, outbound)
     } catch {
       // Usage is unknown after dispatch. Retain the entire attempt ceiling.
       await ledger.settle(identity, jobId, attemptId, ceiling)
