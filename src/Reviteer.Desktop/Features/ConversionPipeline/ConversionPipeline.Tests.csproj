@@ -19,6 +19,7 @@
     <Compile Include="..\StandardsIpc\StandardsIpc.test" />
     <Compile Include="..\ScopedMcp\ScopedMcp.test" />
     <Compile Include="..\AiProviders\AiProviders.test" />
+    <Compile Include="..\AiProviders\ConversionQuestions.test" />
     <ProjectReference Include="../../Reviteer.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

@@ -385,6 +385,29 @@ export interface ControlPointVerificationResult {
   readonly passed: boolean;
 }
 
+export interface ConversionQuestion {
+  readonly version: number;
+  readonly id: string;
+  readonly order: number;
+  readonly dependencyIds: ReadonlyArray<string>;
+  readonly prompt: string;
+  readonly options: ReadonlyArray<ConversionQuestionOption>;
+  readonly recommendedOptionId: string;
+  readonly rationale: string;
+  readonly evidenceIds: ReadonlyArray<string>;
+  readonly uncertainty?: string | null;
+}
+
+export interface ConversionQuestionBatch {
+  readonly version: number;
+  readonly questions: ReadonlyArray<ConversionQuestion>;
+}
+
+export interface ConversionQuestionOption {
+  readonly id: string;
+  readonly label: string;
+}
+
 export interface CoordinateControlPoint {
   readonly name: string;
   readonly surveyMm: Point3;

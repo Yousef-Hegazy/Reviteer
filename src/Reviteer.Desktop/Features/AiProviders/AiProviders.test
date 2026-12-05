@@ -556,6 +556,63 @@ public sealed class AiProvidersTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConversionQuestionsRoundTripThroughProvider(bool stream)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(folder.FullName, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Test", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), token);
+            const string question = """{"version":1,"id":"door-width","order":1,"dependencyIds":[],"prompt":"تحقق من D?","options":[{"id":"verify","label":"تحقق"},{"id":"defer","label":"أجّل"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":null}""";
+            using var handler = new StubHttpMessageHandler((_, body, _) =>
+            {
+                using var sent = JsonDocument.Parse(body!);
+                Assert.Equal(stream, sent.RootElement.TryGetProperty("stream", out _));
+                Assert.DoesNotContain("tools", body!);
+                if (!stream)
+                {
+                    return JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new
+                    {
+                        choices = new[] { new { message = new { role = "assistant", content = "{\"version\":1,\"questions\":[" + question + "]}" }, finish_reason = "stop" } },
+                        usage = new { prompt_tokens = 80, completion_tokens = 20, total_tokens = 100 }
+                    }));
+                }
+
+                var part = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = question + "\n" } } } });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("data: " + part + "\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":80,\"completion_tokens\":20,\"total_tokens\":100}}\n\ndata: [DONE]\n\n",
+                        Encoding.UTF8, "text/event-stream")
+                };
+            });
+            using var client = new OpenAiCompatibleProviderClient(handler);
+            var orchestrator = new AiToolCallingOrchestrator(store, new AiJobPinRegistry(store), [client], new DefaultManagedSessionCredentialProvider());
+            var context = new ConversionQuestionContext("ar",
+                [new("A-WALL", Reviteer.Enrichment.Features.ConversionSkills.ConversionDecision.Openings, "D? missing width")], [], new(),
+                PreferStreaming: stream);
+            var request = new AiOrchestrationRequest("intent-1", AiProviderKind.PersonalDeepSeek, profile.ProfileId,
+                "deepseek-chat", [], ConversionQuestions: context);
+            var first = await orchestrator.ExecuteAsync(request, token);
+            Assert.True(first.Succeeded, first.ErrorMessage);
+            Assert.Equal("door-width", Assert.Single(first.Questions!).Id);
+            Assert.True(context.Session.Answer("door-width", "verify"));
+            var retry = await orchestrator.ExecuteAsync(request, token);
+            Assert.True(retry.Succeeded, retry.ErrorMessage);
+            Assert.Empty(retry.Questions!);
+            Assert.Equal(200, context.Session.GetUsage()[("ar", stream ? "stream" : "batch")].TotalTokens);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 

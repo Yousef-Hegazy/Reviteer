@@ -245,7 +245,7 @@ internal static class OpenAiChatProtocolCodec
         };
     }
 
-    private static AiTokenUsageSummary ParseUsage(JsonElement root)
+    internal static AiTokenUsageSummary ParseUsage(JsonElement root)
     {
         if (!root.TryGetProperty("usage", out var usageEl) || usageEl.ValueKind != JsonValueKind.Object)
         {

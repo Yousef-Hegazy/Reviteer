@@ -100,7 +100,7 @@ public sealed partial class AiToolCallingOrchestrator(
         }
     }
 
-    public async Task<AiOrchestrationResult> ExecuteAsync(
+    private async Task<AiOrchestrationResult> ExecuteCoreAsync(
         AiOrchestrationRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -203,9 +203,9 @@ public sealed partial class AiToolCallingOrchestrator(
                     ResponseFormat: request.ResponseFormat,
                     MaxOutputTokens: request.MaxOutputTokens,
                     Temperature: request.Temperature,
-                    AttemptId: round.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    AttemptId: request.AttemptId ?? round.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-                var completion = await client.CompleteAsync(completionRequest, context, cancellationToken)
+                var completion = await CompleteTurnAsync(client, completionRequest, context, request.ConversionQuestions, cancellationToken)
                     .ConfigureAwait(false);
 
                 promptTokens += completion.Usage.PromptTokens;
@@ -251,14 +251,16 @@ public sealed partial class AiToolCallingOrchestrator(
 
                     return new AiOrchestrationResult(
                         Succeeded: true,
-                        Content: completion.Message.Content,
+                        Content: request.ConversionQuestions is null
+                            ? completion.Message.Content
+                            : AiCredentialProtector.Redact(completion.Message.Content, context.ApiKey, context.ManagedSessionToken),
                         PinnedSelection: pinned,
                         ToolTraces: traces,
                         Usage: usageSoFar,
                         Telemetry: telemetry);
                 }
 
-                if (toolExecutor is null)
+                if (toolExecutor is null || request.ConversionQuestions is not null)
                 {
                     stopwatch.Stop();
                     return BuildFailedOrchestration(

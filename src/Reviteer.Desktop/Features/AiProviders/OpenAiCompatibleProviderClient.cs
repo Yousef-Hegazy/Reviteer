@@ -12,7 +12,7 @@ namespace Reviteer.Desktop.Features.AiProviders;
 /// Provider-neutral OpenAI/DeepSeek chat &amp; tool-calling HTTP client for user-owned BYOK profiles.
 /// Never auto-redirects Authorization headers and scrubs secrets from every error path.
 /// </summary>
-public sealed class OpenAiCompatibleProviderClient : IAiProviderClient, IDisposable
+public sealed partial class OpenAiCompatibleProviderClient : IAiProviderClient, IDisposable
 {
     private static readonly JsonElement ProbeToolParameters = JsonDocument.Parse(
         """{"type":"object","properties":{"status":{"type":"string"}},"required":["status"],"additionalProperties":false}""")

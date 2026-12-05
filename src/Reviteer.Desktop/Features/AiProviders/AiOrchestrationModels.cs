@@ -55,7 +55,9 @@ public sealed record AiOrchestrationRequest(
     double Temperature = 0.0,
     int MaxToolRounds = 6,
     bool ManagedSharingApproved = false,
-    IProgress<ManagedBudgetSummary>? ManagedBudgetProgress = null);
+    IProgress<ManagedBudgetSummary>? ManagedBudgetProgress = null,
+    ConversionQuestionContext? ConversionQuestions = null,
+    string? AttemptId = null);
 
 public sealed record AiExecutedToolTrace(
     string CallId,
@@ -71,4 +73,6 @@ public sealed record AiOrchestrationResult(
     AiExecutionTelemetryRecord Telemetry,
     AiProviderErrorCode ErrorCode = AiProviderErrorCode.None,
     string? ErrorMessage = null,
-    ManagedBudgetSummary? ManagedBudget = null);
+    ManagedBudgetSummary? ManagedBudget = null,
+    IReadOnlyList<ConversionQuestion>? Questions = null,
+    bool RequiresAdvancedReview = false);

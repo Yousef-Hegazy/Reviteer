@@ -27,7 +27,9 @@ public sealed partial class AiToolCallingOrchestrator
             ["jobId"] = request.JobId,
             ["maxInputTokens"] = 32_768,
             ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, 16_384),
-            ["maxAttempts"] = Math.Clamp(request.MaxToolRounds, 1, 12)
+            ["maxAttempts"] = request.ConversionQuestions is { } questions
+                ? Math.Clamp(questions.MaxAttempts, 1, 24)
+                : Math.Clamp(request.MaxToolRounds, 1, 12)
         };
         var admission = await gateway.SendBudgetAsync("reserve", reservation, context, cancellationToken).ConfigureAwait(false);
         request.ManagedBudgetProgress?.Report(admission.Summary);
@@ -46,8 +48,12 @@ public sealed partial class AiToolCallingOrchestrator
         }
         finally
         {
-            await gateway.SendBudgetAsync("close", new JsonObject { ["jobId"] = request.JobId }, context, CancellationToken.None)
-                .ConfigureAwait(false);
+            // A question turn can wait for user input. Keep the bounded reservation for the next turn.
+            if (request.ConversionQuestions is null)
+            {
+                await gateway.SendBudgetAsync("close", new JsonObject { ["jobId"] = request.JobId }, context, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
         }
 
         AiOrchestrationResult Denied(AiProviderErrorCode code, ManagedBudgetSummary summary) =>
