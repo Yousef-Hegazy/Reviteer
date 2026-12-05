@@ -1,0 +1,60 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using System.Text.Json.Nodes;
+using Reviteer.Contracts;
+
+namespace Reviteer.Desktop.Features.AiProviders;
+
+[SupportedOSPlatform("windows")]
+public sealed partial class AiToolCallingOrchestrator
+{
+    private async Task<AiOrchestrationResult> RunManagedJobAsync(
+        AiOrchestrationRequest request,
+        AiJobProviderSelection pinned,
+        ManagedDeepSeekGatewayClient gateway,
+        AiProviderExecutionContext context,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        if (!request.ManagedSharingApproved || readinessService is null
+            || !(await readinessService.CheckAsync(cancellationToken).ConfigureAwait(false)).Ready)
+        {
+            return Denied(AiProviderErrorCode.ValidationError, new(null, null, "managed_readiness_or_consent_required"));
+        }
+
+        var reservation = new JsonObject
+        {
+            ["jobId"] = request.JobId,
+            ["maxInputTokens"] = 32_768,
+            ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, 16_384),
+            ["maxAttempts"] = Math.Clamp(request.MaxToolRounds, 1, 12)
+        };
+        var admission = await gateway.SendBudgetAsync("reserve", reservation, context, cancellationToken).ConfigureAwait(false);
+        request.ManagedBudgetProgress?.Report(admission.Summary);
+        if (!admission.Succeeded)
+        {
+            var code = admission.Summary.Reason is "monthly_allowance_exhausted" or "job_budget_exceeded"
+                or "global_budget_exceeded" ? AiProviderErrorCode.QuotaExhausted : AiProviderErrorCode.ValidationError;
+            return Denied(code, admission.Summary);
+        }
+
+        try
+        {
+            var result = await RunToolLoopAsync(request, pinned, gateway, context, stopwatch, cancellationToken)
+                .ConfigureAwait(false);
+            return result with { ManagedBudget = admission.Summary };
+        }
+        finally
+        {
+            await gateway.SendBudgetAsync("close", new JsonObject { ["jobId"] = request.JobId }, context, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
+        AiOrchestrationResult Denied(AiProviderErrorCode code, ManagedBudgetSummary summary) =>
+            BuildFailedOrchestration(request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId,
+                pinned.CustodyMode, pinned, [], new AiTokenUsageSummary(0, 0, 0, 0),
+                stopwatch.ElapsedMilliseconds, code, summary.Reason ?? "gateway_rejected")
+                with
+            { ManagedBudget = summary };
+    }
+}

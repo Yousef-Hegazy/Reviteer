@@ -13,6 +13,8 @@ public sealed record ManagedAiGatewayOptions(
     string? ProxyBaseUrl = null,
     bool ManagedInferenceEnabled = false);
 
+public sealed record ManagedBudgetSummary(int? EstimatedMicroUsd, int? RemainingJobs, string? Reason);
+
 public sealed record ManagedSessionCredential(
     string SessionToken,
     string HardwareFingerprintHash);
@@ -124,6 +126,11 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
             ["responseFormat"] = request.ResponseFormat == AiResponseFormatKind.JsonObject ? "json_object" : "text"
         };
 
+        var chat = JsonNode.Parse(OpenAiChatProtocolCodec.BuildChatRequestJson(request))!;
+        payload["messages"] = chat["messages"]?.DeepClone();
+        if (chat["tools"] is { } tools) payload["tools"] = tools.DeepClone();
+        payload["attemptId"] = request.AttemptId ?? "1";
+
         try
         {
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, proxyUri)
@@ -150,7 +157,7 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
                 };
                 return Fail(
                     code,
-                    AiCredentialRedactorHelper.SafeMessage($"Managed proxy returned HTTP {(int)response.StatusCode}.", context.ManagedSessionToken),
+                    ReadDenialReason(body) ?? $"Managed proxy returned HTTP {(int)response.StatusCode}.",
                     stopwatch.ElapsedMilliseconds);
             }
 
@@ -163,11 +170,28 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
                 ? finishEl.GetString() ?? "stop"
                 : "stop";
 
+            var usage = root.TryGetProperty("usage", out var usageEl) ? usageEl : default;
+            var prompt = ReadInt(usage, "promptTokens");
+            var completion = ReadInt(usage, "completionTokens");
+            var cached = ReadInt(usage, "cachedPromptTokens");
+            var toolCalls = new List<AiToolCall>();
+            if (root.TryGetProperty("toolCalls", out var calls) && calls.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var call in calls.EnumerateArray())
+                {
+                    var function = call.GetProperty("function");
+                    toolCalls.Add(new AiToolCall(
+                        call.GetProperty("id").GetString()!,
+                        function.GetProperty("name").GetString()!,
+                        function.GetProperty("arguments").GetString()!));
+                }
+            }
+
             return new AiChatCompletionResult(
                 Succeeded: true,
-                Message: new AiChatMessage(AiMessageRole.Assistant, content),
+                Message: new AiChatMessage(AiMessageRole.Assistant, content, toolCalls),
                 FinishReason: finishReason,
-                Usage: new AiTokenUsageSummary(0, 0, 0, 0),
+                Usage: new AiTokenUsageSummary(prompt, completion, prompt + completion, cached),
                 ErrorCode: AiProviderErrorCode.None,
                 ResolvedModelId: request.ModelId,
                 LatencyMs: stopwatch.ElapsedMilliseconds);
@@ -180,10 +204,10 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
         {
             return Fail(AiProviderErrorCode.Timeout, "Managed AI proxy request timed out.", stopwatch.ElapsedMilliseconds);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or KeyNotFoundException)
         {
             return Fail(
-                ex is JsonException ? AiProviderErrorCode.MalformedResponse : AiProviderErrorCode.NetworkError,
+                ex is HttpRequestException ? AiProviderErrorCode.NetworkError : AiProviderErrorCode.MalformedResponse,
                 AiCredentialRedactorHelper.SafeMessage(ex.Message, context.ManagedSessionToken),
                 stopwatch.ElapsedMilliseconds);
         }
@@ -226,14 +250,7 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
                 TestedAtUtc: DateTimeOffset.UtcNow.UtcDateTime.ToString("O"));
         }
 
-        var result = await CompleteAsync(
-            new AiChatCompletionRequest(
-                "managed-connection-test",
-                modelId,
-                [new(AiMessageRole.User, "ping")],
-                MaxOutputTokens: 32),
-            context,
-            cancellationToken).ConfigureAwait(false);
+        var result = await SendBudgetAsync("status", new JsonObject(), context, cancellationToken).ConfigureAwait(false);
         stopwatch.Stop();
 
         return new ProviderConnectionTestResult(
@@ -241,13 +258,83 @@ public sealed class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposabl
             ProviderKind: AiProviderKind.ManagedDeepSeek,
             CustodyMode: CredentialCustodyMode.ServerCustody,
             ModelId: modelId,
-            VerifiedToolCalling: result.Succeeded,
-            VerifiedStructuredJson: result.Succeeded,
+            VerifiedToolCalling: false,
+            VerifiedStructuredJson: false,
             LatencyMs: stopwatch.ElapsedMilliseconds,
-            ErrorCode: result.ErrorCode,
-            Message: result.Succeeded ? "Managed DeepSeek proxy connection verified." : result.ErrorMessage,
+            ErrorCode: result.Succeeded ? AiProviderErrorCode.None : AiProviderErrorCode.ManagedAuthRequired,
+            Message: result.Succeeded ? "Managed DeepSeek proxy session verified." : result.Summary.Reason,
             TestedAtUtc: DateTimeOffset.UtcNow.UtcDateTime.ToString("O"));
     }
+
+    internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> SendBudgetAsync(
+        string operation,
+        JsonObject payload,
+        AiProviderExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.ProxyBaseUrl!.TrimEnd('/')}/v1/ai/{operation}")
+            {
+                Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", context.ManagedSessionToken);
+            request.Headers.Add("X-Reviteer-Device-Hash", context.HardwareFingerprintHash);
+            using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.NoContent) return (true, new(null, null, null));
+            var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            var reason = root.TryGetProperty("reason", out var value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : response.IsSuccessStatusCode ? null : "gateway_rejected";
+            return (response.IsSuccessStatusCode, new(
+                ReadNullableInt(root, "estimatedMicroUsd"),
+                ReadNullableInt(root, "remainingJobs"),
+                reason));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+            && exception is HttpRequestException or JsonException or OperationCanceledException)
+        {
+            return (false, new(null, null, "gateway_unavailable"));
+        }
+    }
+
+    private static int ReadInt(JsonElement value, string key) => ReadNullableInt(value, key) ?? 0;
+
+    private static string? ReadDenialReason(string body)
+    {
+        try
+        {
+            using var response = JsonDocument.Parse(body);
+            if (response.RootElement.ValueKind != JsonValueKind.Object
+                || !response.RootElement.TryGetProperty("reason", out var reason)
+                || reason.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            return reason.GetString() switch
+            {
+                "attempt_budget_exceeded" => "This request exceeds the job's remaining managed AI budget.",
+                "attempt_already_claimed" => "The gateway has already accepted this inference attempt.",
+                "reservation_required" => "The managed AI reservation has expired or is unavailable.",
+                "provider_usage_unconfirmed" => "The provider did not confirm usage. The attempt remains budgeted.",
+                "provider_unavailable" => "Managed inference is unavailable.",
+                _ => null
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static int? ReadNullableInt(JsonElement value, string key) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var child)
+        && child.ValueKind == JsonValueKind.Number && child.TryGetInt32(out var number) ? number : null;
 
     public void Dispose()
     {

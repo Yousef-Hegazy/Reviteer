@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ScopedMcp;
 
 namespace Reviteer.Desktop.Features.AiProviders;
 
@@ -8,12 +9,13 @@ namespace Reviteer.Desktop.Features.AiProviders;
 /// Coordinates provider-neutral tool calling, job pinning, connection testing, and non-fallback custody boundaries.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class AiToolCallingOrchestrator(
+public sealed partial class AiToolCallingOrchestrator(
     ProviderProfileStore profileStore,
     AiJobPinRegistry jobPinRegistry,
     IEnumerable<IAiProviderClient> clients,
     IManagedSessionCredentialProvider managedSessions,
-    IAiToolExecutor? toolExecutor = null)
+    IAiToolExecutor? toolExecutor = null,
+    IRevitReadinessService? readinessService = null)
 {
     private readonly IReadOnlyList<IAiProviderClient> clients = clients.ToArray();
 
@@ -142,6 +144,14 @@ public sealed class AiToolCallingOrchestrator(
                 string.Empty,
                 managedSessionToken: session?.SessionToken,
                 hardwareFingerprintHash: session?.HardwareFingerprintHash);
+            if (client is ManagedDeepSeekGatewayClient { IsConfigured: true } gateway
+                && !string.IsNullOrWhiteSpace(managedContext.ManagedSessionToken)
+                && !string.IsNullOrWhiteSpace(managedContext.HardwareFingerprintHash))
+            {
+                return await RunManagedJobAsync(request, pinned, gateway, managedContext, stopwatch, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             return await RunToolLoopAsync(request, pinned, client, managedContext, stopwatch, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -192,7 +202,8 @@ public sealed class AiToolCallingOrchestrator(
                     Tools: request.Tools,
                     ResponseFormat: request.ResponseFormat,
                     MaxOutputTokens: request.MaxOutputTokens,
-                    Temperature: request.Temperature);
+                    Temperature: request.Temperature,
+                    AttemptId: round.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                 var completion = await client.CompleteAsync(completionRequest, context, cancellationToken)
                     .ConfigureAwait(false);

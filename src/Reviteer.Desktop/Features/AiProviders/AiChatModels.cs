@@ -29,7 +29,8 @@ public sealed record AiChatCompletionRequest(
     AiResponseFormatKind ResponseFormat = AiResponseFormatKind.Text,
     int MaxOutputTokens = 2048,
     double Temperature = 0.0,
-    string? ToolChoice = null);
+    string? ToolChoice = null,
+    string? AttemptId = null);
 
 public sealed record AiChatCompletionResult(
     bool Succeeded,
