@@ -10,6 +10,7 @@ public sealed partial class ConversionQuestionSession
     private string? jobId;
     private bool questionLimitExceeded;
     private bool requiresAdvancedReview;
+    private GuidedIntentReason advancedReviewReason = GuidedIntentReason.DecisionDeferred;
 
     private readonly object sync = new();
     private readonly Dictionary<string, ConversionQuestion> questions = new(StringComparer.Ordinal);
@@ -32,6 +33,11 @@ public sealed partial class ConversionQuestionSession
     public bool HasUnresolvedDecisions
     {
         get { lock (sync) return statuses.Values.Any(status => status != GuidedDecisionStatus.Resolved); }
+    }
+
+    internal GuidedIntentReason AdvancedReviewReason
+    {
+        get { lock (sync) return advancedReviewReason; }
     }
 
     internal bool QuestionLimitExceeded
@@ -72,6 +78,19 @@ public sealed partial class ConversionQuestionSession
                         _ => GuidedIntentReason.EvidenceRequired
                     }))
                 .ToArray();
+        }
+    }
+
+    internal int CountUnverifiedExistingMappingAnswers(IReadOnlySet<string> verifiedProfileEvidenceIds)
+    {
+        lock (sync)
+        {
+            return questions.Values.Count(question =>
+                statuses[question.Id] == GuidedDecisionStatus.Resolved &&
+                selectedOptions.TryGetValue(question.Id, out var optionId) &&
+                question.Options.FirstOrDefault(option => option.Id == optionId) is
+                { Effect: GuidedQuestionOptionEffect.KeepExistingMapping } &&
+                !question.EvidenceIds.Any(verifiedProfileEvidenceIds.Contains));
         }
     }
 
@@ -141,7 +160,17 @@ public sealed partial class ConversionQuestionSession
             };
 
             if (selected.Action == GuidedQuestionAction.Defer)
+            {
                 requiresAdvancedReview = true;
+                advancedReviewReason = GuidedIntentReason.DecisionDeferred;
+            }
+
+            if (selected.Action == GuidedQuestionAction.Resolve && selected.Effect is
+                GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude or GuidedQuestionOptionEffect.Unverified)
+            {
+                requiresAdvancedReview = true;
+                advancedReviewReason = GuidedIntentReason.MappingReviewRequired;
+            }
 
             if (selected.Action == GuidedQuestionAction.Resolve)
             {

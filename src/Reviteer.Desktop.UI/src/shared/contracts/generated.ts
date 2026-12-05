@@ -428,6 +428,7 @@ export interface ConversionQuestionOption {
   readonly label: string;
   readonly action: GuidedQuestionAction;
   readonly verificationTask?: string | null;
+  readonly effect: GuidedQuestionOptionEffect;
 }
 
 export interface CoordinateControlPoint {
@@ -588,13 +589,17 @@ export interface GuidedBuildPlanSummary {
   readonly partialExportAvailable?: boolean | null;
   readonly outputExists?: boolean | null;
   readonly validated: boolean;
+  readonly builtCategories: ReadonlyArray<string>;
+  readonly mappingSource: GuidedMappingSource;
+  readonly verifiedProfileMappingCount: number;
+  readonly verifiedOverrideMappingCount: number;
 }
 
 export type GuidedDecisionStatus = 'Open' | 'VerificationPending' | 'Resolved' | 'Deferred' | 'Blocked';
 
 export type GuidedDeliveryMode = 'NativeEvents' | 'AppManagedBatch';
 
-export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable';
+export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable' | 'MappingReviewRequired';
 
 export interface GuidedIntentSnapshot {
   readonly version: number;
@@ -617,6 +622,8 @@ export interface GuidedIntentSnapshot {
 }
 
 export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';
+
+export type GuidedMappingSource = 'Unknown' | 'ExistingProfileRules' | 'ReviewedLocalOverrides' | 'ExistingProfileRulesAndReviewedOverrides';
 
 export type GuidedNextAction = 'None' | 'AnswerQuestion' | 'ContinueCheck' | 'ReviewInAdvanced' | 'ApproveBuild' | 'MonitorBuild' | 'Retry';
 
@@ -651,6 +658,8 @@ export interface GuidedQuestionCommand {
   readonly sharingApproved: boolean;
   readonly note?: string | null;
 }
+
+export type GuidedQuestionOptionEffect = 'Unverified' | 'KeepExistingMapping' | 'ChangeMapping' | 'Exclude';
 
 export interface GuidedQuestionProviderSelection {
   readonly providerKind: AiProviderKind;

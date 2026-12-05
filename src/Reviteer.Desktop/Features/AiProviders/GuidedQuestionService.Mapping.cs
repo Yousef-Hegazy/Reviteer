@@ -1,0 +1,152 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Enrichment.Features.ConversionSkills;
+using Reviteer.Standards.Features.ProfileLoader;
+
+namespace Reviteer.Desktop.Features.AiProviders;
+
+public sealed partial class GuidedQuestionService
+{
+    private sealed record BuildElementSource(string Id, string Category, IReadOnlyList<string> Layers);
+    private sealed record ProfileRule(string Category, string Layer);
+    private sealed record GuidedMappingEvidence(
+        IReadOnlyList<string> BuiltCategories,
+        GuidedMappingSource Source,
+        int VerifiedProfileMappingCount,
+        int VerifiedOverrideMappingCount,
+        IReadOnlyList<ConversionEvidence> Evidence,
+        IReadOnlySet<string> VerifiedProfileEvidenceIds);
+
+    private async Task<GuidedMappingEvidence> BuildGuidedMappingEvidenceAsync(
+        ConversionPreview current,
+        ConversionRequest request,
+        CancellationToken token)
+    {
+        var elements = GetBuildElementSources(current);
+        var profileRules = await LoadProfileRulesAsync(request.ProfilePath, token).ConfigureAwait(false);
+        ConversionOverrides settings = ConversionOverrides.Empty;
+        if (overrideStore is not null)
+        {
+            try
+            {
+                settings = await overrideStore.LoadAsync(request, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException
+                or UnauthorizedAccessException or JsonException)
+            {
+                settings = ConversionOverrides.Empty;
+            }
+        }
+
+        var profileMatched = elements.Where(element => profileRules.Any(rule =>
+                rule.Category == element.Category && element.Layers.Contains(rule.Layer, StringComparer.OrdinalIgnoreCase)))
+            .ToArray();
+        var overrideMatched = elements.Where(element => settings.Tier1.Any(item =>
+                !string.Equals(item.Category, "Ignore", StringComparison.OrdinalIgnoreCase) &&
+                NormalizeCategory(item.Category) == element.Category &&
+                (element.Layers.Contains(item.CadLayer, StringComparer.OrdinalIgnoreCase) ||
+                 string.Equals(item.ElementId, element.Id, StringComparison.Ordinal) ||
+                 string.Equals(item.ElementId, element.Id.Split(':')[0], StringComparison.Ordinal))))
+            .ToArray();
+
+        var mappingPairs = profileMatched.SelectMany(element => profileRules
+                .Where(rule => rule.Category == element.Category && element.Layers.Contains(rule.Layer, StringComparer.OrdinalIgnoreCase))
+                .Select(rule => (rule.Category, rule.Layer)))
+            .Distinct()
+            .OrderBy(item => item.Category, StringComparer.Ordinal)
+            .ThenBy(item => item.Layer, StringComparer.OrdinalIgnoreCase)
+            .Take(24)
+            .ToArray();
+        var evidence = mappingPairs.Select((mapping, index) => new ConversionEvidence(
+                $"profile-map-{index + 1}",
+                DecisionFor(mapping.Category),
+                $"Existing profile rule: CAD layer '{mapping.Layer}' maps to {mapping.Category}."))
+            .ToArray();
+        var source = (profileMatched.Length > 0, overrideMatched.Length > 0) switch
+        {
+            (true, true) => GuidedMappingSource.ExistingProfileRulesAndReviewedOverrides,
+            (true, false) => GuidedMappingSource.ExistingProfileRules,
+            (false, true) => GuidedMappingSource.ReviewedLocalOverrides,
+            _ => GuidedMappingSource.Unknown
+        };
+        var builtCategories = elements.Select(element => element.Category)
+            .Distinct(StringComparer.Ordinal).OrderBy(category => category, StringComparer.Ordinal).ToArray();
+        var verifiedEvidenceIds = evidence.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        return new(builtCategories, source, profileMatched.Length, overrideMatched.Length, evidence, verifiedEvidenceIds);
+    }
+
+    private async Task<IReadOnlyList<ProfileRule>> LoadProfileRulesAsync(string? profilePath, CancellationToken token)
+    {
+        if (profileLoader is null || string.IsNullOrWhiteSpace(profilePath) || !File.Exists(profilePath))
+            return [];
+        try
+        {
+            await using var stream = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var profile = await profileLoader.LoadAsync(stream, token).ConfigureAwait(false);
+            return FirmProfileValidator.GetMappings(profile.LayerMappings)
+                .Where(mapping => mapping.Layers is not null)
+                .SelectMany(mapping => mapping.Layers!.Select(layer => new ProfileRule(NormalizeCategory(mapping.Category), layer)))
+                .ToArray();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<BuildElementSource> GetBuildElementSources(ConversionPreview preview)
+    {
+        var entities = preview.RawCadGraph.Entities.GroupBy(entity => entity.Id, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        var model = preview.SemanticModel;
+        var result = new List<BuildElementSource>();
+
+        void Add(string id, string category, string? declaredLayer, IEnumerable<string?> sourceIds)
+        {
+            var layers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(declaredLayer)) layers.Add(declaredLayer);
+            foreach (var sourceId in sourceIds.Append(id))
+            {
+                if (sourceId is not null && entities.TryGetValue(sourceId, out var entity) && !string.IsNullOrWhiteSpace(entity.Layer))
+                    layers.Add(entity.Layer);
+            }
+            result.Add(new(id, category, layers.ToArray()));
+        }
+
+        foreach (var wall in model.Walls) Add(wall.Id, "Walls", wall.SourceLayer, [wall.SourceEntityId]);
+        foreach (var opening in model.Openings) Add(opening.Id, opening.Kind == OpeningKind.Door ? "Doors" : "Windows", null,
+            opening.SourceEntityIds is { Count: > 0 } sourceIds ? sourceIds : [opening.SourceEntityId]);
+        foreach (var column in model.Columns) Add(column.Id, "Columns", column.SourceLayer, []);
+        foreach (var floor in model.FloorSlabs) Add(floor.Id, "Floors", null, []);
+        foreach (var roof in model.Roofs) Add(roof.Id, "Roofs", null, []);
+        foreach (var shaft in model.ShaftOpenings) Add(shaft.Id, "Shafts", null, []);
+        foreach (var stair in model.Stairs) Add(stair.Id, "Stairs", stair.SourceLayer, stair.SourceEntityIds);
+        return result;
+    }
+
+    private static string NormalizeCategory(string category) => category switch
+    {
+        "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Parapets" => "Walls",
+        "Slabs" => "Floors",
+        _ => category
+    };
+
+    private static ConversionDecision DecisionFor(string category) => category switch
+    {
+        "Doors" or "Windows" => ConversionDecision.Openings,
+        "Floors" or "Roofs" or "Shafts" => ConversionDecision.SlabsAndVoids,
+        "Stairs" => ConversionDecision.Stairs,
+        _ => ConversionDecision.WallsAndFamilies
+    };
+}

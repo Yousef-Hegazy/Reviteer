@@ -13,8 +13,7 @@ public sealed partial class GuidedQuestionService
         CancellationToken token)
     {
         if (!IsCurrent(intent, payload.IntentId))
-            return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.PreviewChanged,
-                GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
+            return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
         if (!(await readiness.CheckAsync(token).ConfigureAwait(false)).Ready)
             return PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.ProviderFailure,
                 GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: true);
@@ -33,9 +32,11 @@ public sealed partial class GuidedQuestionService
 
         if (intent.Session.RequiresAdvancedReview || intent.Session.QuestionLimitExceeded)
         {
+            if (!HasBuildableGeometry(current))
+                return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
             var reason = intent.Session.QuestionLimitExceeded
                 ? GuidedIntentReason.QuestionLimitReached
-                : intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.DecisionDeferred;
+                : intent.Session.AdvancedReviewReason;
             await CloseBudgetAsync(intent, token).ConfigureAwait(false);
             return PublishState(intent, GuidedIntentState.AdvancedRequired, reason,
                 GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
@@ -48,7 +49,9 @@ public sealed partial class GuidedQuestionService
             .GroupBy(entity => entity.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First().Layer, StringComparer.Ordinal);
         var groups = current.Diagnostics
-            .Where(item => item.Severity == PreflightSeverity.Amber)
+            .Where(item => item.Severity == PreflightSeverity.Amber &&
+                item.ReasonCode != PreflightReasonCodes.FallbackFamily &&
+                !string.Equals(item.SuggestedRemappings.FirstOrDefault()?.Category, "Ignore", StringComparison.OrdinalIgnoreCase))
             .GroupBy(item => (
                 item.ReasonCode,
                 CadLayer: entityLayers.GetValueOrDefault(item.ElementId, item.ElementId),
@@ -80,6 +83,8 @@ public sealed partial class GuidedQuestionService
         }
 
         var request = preview.ActiveRequest;
+        var mappingEvidence = await BuildGuidedMappingEvidenceAsync(current, request, token).ConfigureAwait(false);
+        evidence.AddRange(mappingEvidence.Evidence);
         var approvedRules = await LoadApprovedRulesAsync(request.ProfilePath, token).ConfigureAwait(false);
         var levelNames = current.SemanticModel.Levels.Select(level => level.Name)
             .Where(name => !string.IsNullOrWhiteSpace(name)).Take(12).ToArray();
@@ -108,8 +113,15 @@ public sealed partial class GuidedQuestionService
             ManagedSharingApproved: true,
             ConversionQuestions: context), token).ConfigureAwait(false);
 
+        if (result.ManagedBudget is { } managedBudget)
+            UpdateBudget(intent, managedBudget);
+
+        if (!IsPreviewCurrent(intent))
+            return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
+
         if (token.IsCancellationRequested || result.ErrorCode == AiProviderErrorCode.Cancelled)
         {
+            await CloseBudgetAsync(intent, CancellationToken.None).ConfigureAwait(false);
             lock (intent.Sync)
             {
                 if (intent.State == GuidedIntentState.Cancelled && intent.Reason == GuidedIntentReason.Cancelled)
@@ -132,7 +144,9 @@ public sealed partial class GuidedQuestionService
         {
             var reason = intent.Session.QuestionLimitExceeded
                 ? GuidedIntentReason.QuestionLimitReached
-                : unresolved.FirstOrDefault()?.Reason ?? GuidedIntentReason.DecisionDeferred;
+                : intent.Session.RequiresAdvancedReview
+                    ? intent.Session.AdvancedReviewReason
+                    : unresolved.FirstOrDefault()?.Reason ?? GuidedIntentReason.DecisionDeferred;
             await CloseBudgetAsync(intent, token).ConfigureAwait(false);
             return PublishState(intent, GuidedIntentState.AdvancedRequired, reason,
                 GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
@@ -142,6 +156,15 @@ public sealed partial class GuidedQuestionService
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
 
         return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
+    }
+
+    private static void UpdateBudget(Intent intent, ManagedBudgetSummary summary)
+    {
+        lock (intent.Sync)
+        {
+            intent.Budget = ToGuidedBudget(summary.Reason is null, summary);
+            intent.Sequence++;
+        }
     }
 
 }

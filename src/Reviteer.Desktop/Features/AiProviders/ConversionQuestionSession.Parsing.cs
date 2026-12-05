@@ -7,13 +7,19 @@ public sealed partial class ConversionQuestionSession
 {
     private const int QuestionPayloadLimit = 65536;
 
-    public IReadOnlyList<ConversionQuestion> Accept(string json, bool incremental, IReadOnlySet<string>? evidenceIds = null)
+    public IReadOnlyList<ConversionQuestion> Accept(
+        string json,
+        bool incremental,
+        IReadOnlySet<string>? evidenceIds = null,
+        string locale = "en")
     {
         if (string.IsNullOrWhiteSpace(json) || json.Length > QuestionPayloadLimit)
             throw new JsonException("Question payload is empty or too large.");
+        if (locale is not ("en" or "ar"))
+            throw new JsonException("Question locale is unsupported.");
 
         var normalized = ExtractBatchJson(json);
-        var parsedQuestions = ParseQuestions(normalized, incremental);
+        var parsedQuestions = ParseQuestions(normalized, incremental, locale);
         var allowedEvidence = evidenceIds ?? new HashSet<string>(StringComparer.Ordinal);
 
         if (parsedQuestions.Any(question => question.EvidenceIds.Any(evidenceId => !allowedEvidence.Contains(evidenceId))))
@@ -135,12 +141,12 @@ public sealed partial class ConversionQuestionSession
         }
     }
 
-    private static List<ConversionQuestion> ParseQuestions(string json, bool incremental)
+    private static List<ConversionQuestion> ParseQuestions(string json, bool incremental, string locale)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         if (incremental)
-            return [ParseQuestion(root)];
+            return [ParseQuestion(root, locale)];
 
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("version", out var version) ||
@@ -159,11 +165,11 @@ public sealed partial class ConversionQuestionSession
 
         var questions = new List<ConversionQuestion>(questionsElement.GetArrayLength());
         foreach (var item in questionsElement.EnumerateArray())
-            questions.Add(ParseQuestion(item));
+            questions.Add(ParseQuestion(item, locale));
         return questions;
     }
 
-    private static ConversionQuestion ParseQuestion(JsonElement element)
+    private static ConversionQuestion ParseQuestion(JsonElement element, string locale)
     {
         if (element.ValueKind != JsonValueKind.Object ||
             !element.TryGetProperty("version", out var version) ||
@@ -197,12 +203,16 @@ public sealed partial class ConversionQuestionSession
                 throw new JsonException("Question option label is empty.");
 
             var action = ParseAction(optionElement, optionId);
+            var effect = ParseEffect(optionElement);
+            if (effect != GuidedQuestionOptionEffect.Unverified && action != GuidedQuestionAction.Resolve)
+                throw new JsonException("Mapping effects require a resolve action.");
+            label = effect == GuidedQuestionOptionEffect.Unverified ? label : CanonicalEffectLabel(effect, locale);
             var verificationTask = ReadOptionalString(optionElement, "verificationTask");
             if (verificationTask is { Length: > 240 })
                 verificationTask = verificationTask[..240];
             if (action == GuidedQuestionAction.Verify && string.IsNullOrWhiteSpace(verificationTask))
                 throw new JsonException("Verification options require a bounded verification task.");
-            options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask));
+            options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask, effect));
         }
 
         var recommendedOptionId = ReadSlug(element, "recommendedOptionId");
@@ -263,6 +273,30 @@ public sealed partial class ConversionQuestionSession
         }
         return action;
     }
+
+    private static GuidedQuestionOptionEffect ParseEffect(JsonElement option)
+    {
+        if (!option.TryGetProperty("effect", out var effectElement))
+            return GuidedQuestionOptionEffect.Unverified;
+        if (effectElement.ValueKind != JsonValueKind.String ||
+            !Enum.TryParse<GuidedQuestionOptionEffect>(effectElement.GetString(), ignoreCase: true, out var effect) ||
+            !Enum.IsDefined(effect))
+        {
+            throw new JsonException("Question option effect is unsupported.");
+        }
+        return effect;
+    }
+
+    private static string CanonicalEffectLabel(GuidedQuestionOptionEffect effect, string locale) => (effect, locale) switch
+    {
+        (GuidedQuestionOptionEffect.KeepExistingMapping, "ar") => "الإبقاء على تعيين ملف التعريف الحالي",
+        (GuidedQuestionOptionEffect.ChangeMapping, "ar") => "تغيير هذا التعيين",
+        (GuidedQuestionOptionEffect.Exclude, "ar") => "استبعاد العنصر من البناء",
+        (GuidedQuestionOptionEffect.KeepExistingMapping, _) => "Keep the current profile mapping",
+        (GuidedQuestionOptionEffect.ChangeMapping, _) => "Change this mapping",
+        (GuidedQuestionOptionEffect.Exclude, _) => "Exclude this item from the build",
+        _ => throw new ArgumentOutOfRangeException(nameof(effect))
+    };
 
     private static int ReadPositiveInteger(JsonElement element, string name)
     {

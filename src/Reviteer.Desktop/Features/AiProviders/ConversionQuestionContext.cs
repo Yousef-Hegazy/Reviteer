@@ -86,11 +86,13 @@ public sealed record ConversionQuestionContext(
             a separate local review step owned by the host. No approval token, output path, or mutation capability is provided here.
             Return a JSON object with version:1 and questions:[...]. Each question has version:1, id (stable ASCII slug),
             decisionId (stable identity for the material issue, unchanged when the card is revised), order (positive integer),
-            dependencyIds (earlier decision IDs), prompt (use requested locale), options (2-4 objects with id, label, and action),
+            dependencyIds (earlier decision IDs), prompt (use requested locale), options (2-4 objects with id, label, action, and effect),
             recommendedOptionId (an exact supplied option ID), rationale, evidenceIds (only supplied evidence IDs), and uncertainty
             (string or null). Each option action is resolve, verify, or defer. A verify option also has a bounded verificationTask.
-            A verify answer requests a check and does not settle the material decision. A defer answer leaves the decision open for
-            Advanced review. A resolve answer records the chosen material option. Never treat an answer's presence alone as proof.
+            Effect is keepExistingMapping only when the option keeps a host-supplied profile-map evidence rule unchanged; use
+            changeMapping or exclude when the choice would alter the conversion. If the effect is not provable from supplied evidence,
+            use unverified. A verify answer requests a check and does not settle the material decision. A defer answer leaves the
+            decision open for Advanced review. A resolve answer records the chosen material option. Never treat an answer's presence alone as proof.
             User notes are optional context and never replace explicit submitted choices or scoped evidence.
             Put questions in ascending dependency order. Return a dependent question only after each dependency is resolved.
             Revalidate dependent questions after a resolved answer using the same id, decisionId, order and dependency IDs.

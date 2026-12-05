@@ -7,6 +7,7 @@ using Reviteer.Desktop.Features.ConversionPipeline;
 using Reviteer.Desktop.Features.ScopedMcp;
 using Reviteer.Enrichment.Features.ConversionSkills;
 using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Reviteer.Standards.Features.ProfileLoader;
 
 namespace Reviteer.Desktop.Features.AiProviders;
 
@@ -16,11 +17,13 @@ public sealed partial class GuidedQuestionService(
     IRevitReadinessService readiness,
     AiToolCallingOrchestrator orchestrator,
     McpScopeRegistry? scopeRegistry = null,
-    LocalBuildAuthorityService? localBuildAuthority = null) : IDisposable
+    LocalBuildAuthorityService? localBuildAuthority = null,
+    IFirmProfileLoader? profileLoader = null,
+    OverrideStore? overrideStore = null) : IDisposable
 {
     internal const int OutputLimit = 4096;
     internal const int AttemptLimit = 16;
-    private const int SnapshotVersion = 2;
+    private const int SnapshotVersion = 3;
     private const int CachedOperationLimit = 64;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -43,7 +46,7 @@ public sealed partial class GuidedQuestionService(
         public long PreviewRevision { get; set; } = previewRevision;
         public GuidedQuestionProviderSelection Provider { get; } = provider;
         public ConversionQuestionSession Session { get; } = session;
-        public GuidedBudgetSnapshot? Budget { get; } = budget;
+        public GuidedBudgetSnapshot? Budget { get; set; } = budget;
         public string? FileScopeId { get; } = fileScopeId;
         public GuidedDeliveryMode DeliveryMode { get; } = deliveryMode;
         public string? AcceptedBuildJobId { get; set; }
@@ -152,6 +155,17 @@ public sealed partial class GuidedQuestionService(
                 return Snapshot(intent.Id, payload.SinceSequence ?? 0);
             }
 
+            if (intent.Provider.ProviderKind == AiProviderKind.ManagedDeepSeek &&
+                intent.Budget?.Status == GuidedBudgetStatus.Refused)
+            {
+                object refusedResponse = payload.Operation == "answer"
+                    ? new GuidedQuestionAnswerResponse(false, false, operationId, Snapshot(intent.Id), GuidedIntentReason.BudgetExhausted)
+                    : PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.BudgetExhausted,
+                        GuidedNextAction.Retry, progress, AiProviderErrorCode.QuotaExhausted, retryable: true);
+                CacheOperation(intent, operationId, signature, refusedResponse);
+                return refusedResponse;
+            }
+
             object response;
             if (payload.Operation == "answer")
             {
@@ -193,7 +207,11 @@ public sealed partial class GuidedQuestionService(
         if (!(await readiness.CheckAsync(token).ConfigureAwait(false)).Ready)
             return EmptySnapshot(payload.IntentId, 0, GuidedIntentReason.ProviderFailure, AiProviderErrorCode.ValidationError, retryable: true);
         if (IsCurrent(active, payload.IntentId) && active!.Provider == provider)
+        {
+            if (provider.ProviderKind == AiProviderKind.ManagedDeepSeek && active.Budget?.Status == GuidedBudgetStatus.Refused)
+                return await RefreshManagedBudgetAsync(active, progress, token).ConfigureAwait(false);
             return Snapshot(payload.IntentId);
+        }
 
         if (active is { } previous)
             await CloseAsync(previous, token).ConfigureAwait(false);
@@ -237,6 +255,30 @@ public sealed partial class GuidedQuestionService(
         return Snapshot(personalIntent.Id);
     }
 
+    private async Task<GuidedIntentSnapshot> RefreshManagedBudgetAsync(
+        Intent intent,
+        Action<GuidedIntentSnapshot> progress,
+        CancellationToken token)
+    {
+        var quote = await orchestrator.PrepareGuidedBudgetAsync(intent.Id, false, token).ConfigureAwait(false);
+        lock (intent.Sync)
+        {
+            intent.Budget = ToGuidedBudget(quote.Succeeded, quote.Summary);
+            intent.BuildPlan = null;
+        }
+        return quote.Succeeded
+            ? PublishState(intent, GuidedIntentState.Preparing, GuidedIntentReason.None,
+                GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false)
+            : PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.BudgetExhausted,
+                GuidedNextAction.Retry, progress, AiProviderErrorCode.QuotaExhausted, retryable: true);
+    }
+
+    private static GuidedBudgetSnapshot ToGuidedBudget(bool admitted, ManagedBudgetSummary summary) => new(
+        admitted ? GuidedBudgetStatus.Admitted : GuidedBudgetStatus.Refused,
+        summary.EstimatedMicroUsd,
+        summary.RemainingJobs,
+        admitted ? null : summary.Reason ?? "managed_budget_refused");
+
     private async Task<GuidedIntentSnapshot> RunWithOperationCancellationAsync(
         Intent intent,
         GuidedQuestionCommand payload,
@@ -255,6 +297,7 @@ public sealed partial class GuidedQuestionService(
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
+            await CloseBudgetAsync(intent, CancellationToken.None).ConfigureAwait(false);
             return PublishState(intent, GuidedIntentState.Cancelled, GuidedIntentReason.Cancelled,
                 GuidedNextAction.None, progress, AiProviderErrorCode.Cancelled, retryable: false);
         }

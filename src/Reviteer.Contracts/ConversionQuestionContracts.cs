@@ -9,19 +9,24 @@ public enum GuidedDecisionStatus { Open, VerificationPending, Resolved, Deferred
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentState>))]
 public enum GuidedIntentState { Preparing, AwaitingAnswer, Checking, ReadyForApproval, AdvancedRequired, Building, Completed, Retryable, Failed, Cancelled }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentReason>))]
-public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable }
+public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable, MappingReviewRequired }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedNextAction>))]
 public enum GuidedNextAction { None, AnswerQuestion, ContinueCheck, ReviewInAdvanced, ApproveBuild, MonitorBuild, Retry }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedDeliveryMode>))]
 public enum GuidedDeliveryMode { NativeEvents, AppManagedBatch }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedBudgetStatus>))]
 public enum GuidedBudgetStatus { Admitted, Refused }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedQuestionOptionEffect>))]
+public enum GuidedQuestionOptionEffect { Unverified, KeepExistingMapping, ChangeMapping, Exclude }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedMappingSource>))]
+public enum GuidedMappingSource { Unknown, ExistingProfileRules, ReviewedLocalOverrides, ExistingProfileRulesAndReviewedOverrides }
 
 public sealed record ConversionQuestionOption(
     string Id,
     string Label,
     GuidedQuestionAction Action = GuidedQuestionAction.Resolve,
-    string? VerificationTask = null);
+    string? VerificationTask = null,
+    GuidedQuestionOptionEffect Effect = GuidedQuestionOptionEffect.Unverified);
 
 public sealed record ConversionQuestion(
     int Version,
@@ -70,7 +75,11 @@ public sealed record GuidedBuildPlanSummary(
     IReadOnlyList<string> MissingCategories,
     bool? PartialExportAvailable,
     bool? OutputExists,
-    bool Validated);
+    bool Validated,
+    IReadOnlyList<string> BuiltCategories,
+    GuidedMappingSource MappingSource,
+    int VerifiedProfileMappingCount,
+    int VerifiedOverrideMappingCount);
 
 public sealed record GuidedIntentSnapshot(
     int Version,

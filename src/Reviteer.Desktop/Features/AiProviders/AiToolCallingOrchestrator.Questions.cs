@@ -105,7 +105,7 @@ public sealed partial class AiToolCallingOrchestrator
 
     private static void PublishQuestions(ConversionQuestionContext context, string payload, bool incremental)
     {
-        var accepted = context.Session.Accept(payload, incremental, context.EvidenceIds);
+        var accepted = context.Session.Accept(payload, incremental, context.EvidenceIds, context.Locale);
         if (accepted.Count > 0)
             context.Progress?.Report(accepted[^1]);
     }
