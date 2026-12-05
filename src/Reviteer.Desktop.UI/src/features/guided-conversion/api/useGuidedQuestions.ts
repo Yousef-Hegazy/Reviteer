@@ -76,21 +76,24 @@ export function useGuidedQuestions(intent: Intent | null) {
       | { kind: 'prepare'; intent: Intent; consent: boolean }
       | { kind: 'run'; locale: LocaleCode; note?: string }
       | { kind: 'reset' | 'handoff' }) => {
-      const current = action.kind === 'prepare' ? action.intent : intent;
+      const current = action.kind === 'prepare'
+        ? action.intent
+        : (intent ?? useGuidedSession.getState().intent);
       if (!current) return;
+      const activeKey = ['guided-questions', current.id];
       let response: GuidedResult;
       switch (action.kind) {
         case 'prepare':
           response = await send('prepare', current.id, { provider: current.provider, sharingApproved: action.consent });
           break;
         case 'run': {
-          await cache.cancelQueries({ queryKey });
+          await cache.cancelQueries({ queryKey: activeKey });
           const unsubscribe = photinoBridge.subscribe((envelope) => {
             if (!envelope.id.startsWith('progress-') || !envelope.payloadJson) return;
             try {
               const event = JSON.parse(envelope.payloadJson) as { method?: string; intentId?: string; snapshot?: Snapshot };
               if (event.method === 'ai.guidedQuestions' && event.intentId === current.id && event.snapshot?.current) {
-                cache.setQueryData(queryKey, event.snapshot);
+                cache.setQueryData(activeKey, event.snapshot);
               }
             } catch {
               // Unrelated IPC progress must not interrupt this turn.

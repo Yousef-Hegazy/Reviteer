@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import { useState } from 'react';
+import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { type GuidedProvider, useGuidedQuestions, useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { GuidedProviderFields } from '@/features/guided-conversion/components/GuidedProviderFields';
 import { QuestionCard } from '@/features/guided-conversion/components/QuestionCard';
@@ -31,6 +32,8 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
   const selections = useGuidedSession((s) => s.selections);
   const select = useGuidedSession((s) => s.select);
   const setMode = useConversionMode((s) => s.setMode);
+  const account = useAccountSession();
+  const setAccountOpen = useAccountSheetStore((s) => s.setOpen);
   const [note, setNote] = useState('');
   const [permissionOpen, setPermissionOpen] = useState(false);
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
@@ -52,6 +55,10 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
       mutation.mutate({ kind: 'run', locale: language, note: note.trim() || undefined },
         { onSuccess: () => setNote('') });
     } else if (connected) {
+      if (provider?.providerKind === 'ManagedDeepSeek' && !account.data?.signedIn) {
+        setAccountOpen(true);
+        return;
+      }
       setPermissionOpen(true);
     } else {
       void prepare();
@@ -61,13 +68,27 @@ export function GuidedReview({ t, language, connected, ready, revision, canPrepa
   async function allowReview() {
     setPermissionOpen(false);
     if (!provider || !connected) return;
+    if (provider.providerKind === 'ManagedDeepSeek' && !account.data?.signedIn) {
+      setAccountOpen(true);
+      return;
+    }
     const preparedRevision = await prepare();
     if (preparedRevision === null) return;
-    mutation.mutate({
-      kind: 'prepare',
-      consent: true,
-      intent: { id: crypto.randomUUID(), revision: preparedRevision, provider },
-    });
+    try {
+      await mutation.mutateAsync({
+        kind: 'prepare',
+        consent: true,
+        intent: { id: crypto.randomUUID(), revision: preparedRevision, provider },
+      });
+      await mutation.mutateAsync({
+        kind: 'run',
+        locale: language,
+        note: note.trim() || undefined,
+      });
+      setNote('');
+    } catch {
+      // Mutation error state renders the alert.
+    }
   }
 
   async function handoff() {

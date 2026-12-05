@@ -20,7 +20,8 @@ export function useAccountSession() {
 
   const statusQuery = useQuery({
     queryKey: ACCOUNT_STATUS_QUERY_KEY,
-    queryFn: () => photinoBridge.invoke<AccountSessionStatus>('auth.status'),
+    queryFn: async () =>
+      (await photinoBridge.invoke<AccountSessionStatus | undefined>('auth.status')) ?? null,
     staleTime: 30_000,
     retry: false,
   });
@@ -43,7 +44,7 @@ export function useAccountSession() {
   });
 
   return {
-    ...statusQuery,
+    data: statusQuery.data,
     signIn: signInMutation,
     signOut: signOutMutation,
   };

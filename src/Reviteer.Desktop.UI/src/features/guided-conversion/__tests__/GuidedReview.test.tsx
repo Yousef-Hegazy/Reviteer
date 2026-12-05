@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { useGuidedSession, type GuidedProvider } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { GuidedReview } from '@/features/guided-conversion/components/GuidedReview';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
@@ -30,28 +31,84 @@ function renderReview(connected: boolean, prepare: () => Promise<number | null>,
   );
 }
 
-beforeEach(() => useGuidedSession.getState().setIntent(null));
+beforeEach(() => {
+  useGuidedSession.getState().setIntent(null);
+  useAccountSheetStore.getState().setOpen(false);
+});
 afterEach(() => vi.restoreAllMocks());
 
-it('uses Send to begin preparation, with AI permission and an estimate before dispatch', async () => {
+it('chains prepare and run in one step after Allow AI review when signed in', async () => {
   const prepare = vi.fn().mockResolvedValue(4);
-  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) =>
-    (payload as { operation?: string }).operation === 'snapshot'
-      ? { current: true, questions: [], answers: {} }
-      : { ok: true, budget });
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    const op = (payload as { operation?: string } | undefined)?.operation;
+    if (op === 'snapshot') return { current: true, questions: [], answers: {} };
+    if (op === 'prepare') return { ok: true, budget };
+    if (op === 'run') return { ok: true, complete: false, advanced: false };
+    return { ok: true };
+  });
   renderReview(true, prepare);
 
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Use the ground floor.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   expect(screen.getByRole('dialog')).toBeInTheDocument();
-  expect(invoke).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), 120_000);
   fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
-  await screen.findByText('Conversion estimate');
+  await waitFor(() => {
+    expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
+      expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
+    expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
+      expect.objectContaining({ operation: 'run', locale: 'en', note: 'Use the ground floor.' }), 120_000);
+  });
   expect(prepare).toHaveBeenCalledTimes(1);
+});
+
+it('opens AccountSheet without calling ai.guidedQuestions when ManagedDeepSeek is selected while signed out', async () => {
+  const prepare = vi.fn().mockResolvedValue(4);
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') {
+      return { signedIn: false, entitled: false, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    return { ok: true };
+  });
+  renderReview(true, prepare);
+
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+  expect(useAccountSheetStore.getState().open).toBe(true);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), 120_000);
+});
+
+it('does not call run and shows budget refusal alert when prepare returns reason budget', async () => {
+  const prepare = vi.fn().mockResolvedValue(4);
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+    if (method === 'auth.status') {
+      return { signedIn: true, entitled: true, remainingJobs: 0, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    }
+    const op = (payload as { operation?: string } | undefined)?.operation;
+    if (op === 'prepare') return { ok: false, reason: 'budget' };
+    return { ok: true };
+  });
+  renderReview(true, prepare);
+
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
+  await waitFor(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+
+  await screen.findByRole('alert');
   expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
-  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining({ operation: 'run' }), 120_000);
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
+    expect.objectContaining({ operation: 'run' }), 120_000);
 });
 
 it('uses Send for local preparation while Revit is disconnected', async () => {
@@ -61,7 +118,7 @@ it('uses Send for local preparation while Revit is disconnected', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(invoke).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), 120_000);
 });
 
 it('makes a complete streamed question actionable before the turn ends', async () => {
