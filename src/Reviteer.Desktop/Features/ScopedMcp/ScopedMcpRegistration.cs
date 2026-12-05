@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Desktop.Features.Health;
 
 namespace Reviteer.Desktop.Features.ScopedMcp;
 
@@ -11,6 +13,7 @@ public static class ScopedMcpRegistration
 
         services.TryAddSingleton<IRevitReadinessService, RevitReadinessService>();
         services.TryAddSingleton<McpScopeRegistry>();
+        services.TryAddSingleton<LocalBuildAuthorityService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, ReadinessCheckMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, StandardsListMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, StandardsGetMcpTool>());
@@ -23,6 +26,14 @@ public static class ScopedMcpRegistration
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, ReopenQaMcpTool>());
         services.TryAddSingleton<ScopedMcpToolHost>();
         services.TryAddSingleton<McpJsonRpcServer>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalBuildReviewHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalBuildApproveHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalPartialExportConsentHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalBuildStartHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalMappingApplyHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalBuildStatusHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalBuildCancelHandler>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, LocalReopenQaHandler>());
 
         return services;
     }
