@@ -5,3 +5,4 @@ MANAGED_AI_DEV_MOCK=1
 MANAGED_AI_RATE='{"version":"local-test","model":"deepseek-chat","input":1000000,"output":2000000,"ocr":10}'
 MANAGED_AI_JOB_CAP=50000
 MANAGED_AI_GLOBAL_CAP=100000
+MANAGED_AI_SUPER_ADMIN_EMAILS=yousefashraf14725@gmail.com

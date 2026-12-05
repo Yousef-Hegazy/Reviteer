@@ -6,6 +6,7 @@ import { BudgetError, Ledger } from './ledger'
 import { cost, readRate } from './pricing'
 import { completeDeepSeek, providerPayload } from './provider'
 import { recognizePage, decodePage } from './ocr'
+import { isSuperAdminEmail } from './super-admin'
 
 type Bindings = {
   DATABASE_URL?: string
@@ -18,6 +19,7 @@ type Bindings = {
   MANAGED_AI_DEV_MOCK?: string
   MANAGED_AI_LIVE_ENABLED?: string
   DEEPSEEK_API_KEY?: string
+  MANAGED_AI_SUPER_ADMIN_EMAILS?: string
 }
 
 const app = new Hono<{ Bindings: Bindings }>()
@@ -89,13 +91,21 @@ budgetApi.post('/:operation', async (c) => {
     headers: new Headers({ authorization }),
   }))
   if (!session) return c.json({ reason: 'session_required' }, 401)
+
+  const superAdmin = isSuperAdminEmail(env.MANAGED_AI_SUPER_ADMIN_EMAILS, session.user.email)
+  if (superAdmin) {
+    if (operation === 'status') return c.json({ entitled: true, remainingJobs: 999_999, monthlyJobs: 999_999 })
+    if (operation === 'reserve') return c.json({ estimatedMicroUsd: 0, remainingJobs: 999_999 })
+    if (operation === 'close') return c.body(null, 204)
+  }
+
   const identity = { accountId: session.user.id, deviceHash }
-  const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000 })
+  const client = superAdmin ? null : new Client({ connectionString: url, connectionTimeoutMillis: 5000 })
   try {
-    await client.connect()
-    const ledger = new Ledger(client, rate, jobCap, globalCap)
+    if (client) await client.connect()
+    const ledger = client ? new Ledger(client, rate, jobCap, globalCap) : null
     if (operation === 'status') {
-      const statusSummary = await ledger.status(identity)
+      const statusSummary = await ledger!.status(identity)
       return c.json(statusSummary)
     }
 
@@ -107,7 +117,7 @@ budgetApi.post('/:operation', async (c) => {
     const body = payload as Record<string, unknown>
     const jobId = id(body.jobId)
     if (operation === 'reserve') {
-      const summary = await ledger.reserve(identity, {
+      const summary = await ledger!.reserve(identity, {
         jobId,
         maxInput: bounded(body.maxInputTokens, 1, 128_000),
         maxOutput: bounded(body.maxOutputTokens, 1, 16_384),
@@ -117,7 +127,7 @@ budgetApi.post('/:operation', async (c) => {
       return c.json(summary)
     }
     if (operation === 'close') {
-      await ledger.close(identity, jobId)
+      await ledger!.close(identity, jobId)
       return c.body(null, 204)
     }
 
@@ -131,6 +141,10 @@ budgetApi.post('/:operation', async (c) => {
       if (!mock && rate.ocr < 225) return c.json({ reason: 'ocr_rate_unavailable' }, 503)
       const image = decodePage(body)
       const pageCount = bounded(body.pageCount, 1, 20)
+      if (!ledger) {
+        const result = mock ? { text: 'Local mock OCR result' } : await recognizePage(liveKey!, image)
+        return c.json({ ...result, remainingJobs: 999_999 })
+      }
       const reservation = await ledger.reserve(identity, { jobId, maxInput: 0, maxOutput: 0, maxAttempts: pageCount, ocrPages: pageCount })
       const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, 0, 0, true)
       try {
@@ -147,6 +161,15 @@ budgetApi.post('/:operation', async (c) => {
     const output = bounded(body.maxOutputTokens, 1, 16_384)
     const outbound = providerPayload(body, rate.model, output)
     const input = new TextEncoder().encode(JSON.stringify(outbound)).length
+    if (!ledger) {
+      const completion = mock
+        ? {
+          content: 'Local mock response', finishReason: 'stop',
+          usage: { promptTokens: Math.min(input, 8), completionTokens: 1, cachedPromptTokens: 0 },
+        }
+        : await completeDeepSeek(liveKey!, outbound)
+      return c.json(completion)
+    }
     const ceiling = await ledger.claim(identity, jobId, attemptId, rate.model, input, output)
     let completion
     try {
@@ -166,7 +189,7 @@ budgetApi.post('/:operation', async (c) => {
       cost(rate, usage.promptTokens, usage.completionTokens, 0, usage.cachedPromptTokens))
     return c.json(completion)
   } finally {
-    await client.end()
+    if (client) await client.end()
   }
 })
 
