@@ -8,8 +8,6 @@ namespace Reviteer.Desktop.Features.AiProviders;
 [SupportedOSPlatform("windows")]
 public sealed partial class AiToolCallingOrchestrator
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ManagedBudgetSummary> guidedReservations = new(StringComparer.Ordinal);
-
     internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> PrepareGuidedBudgetAsync(
         string intentId, bool close, CancellationToken cancellationToken)
     {
@@ -25,21 +23,13 @@ public sealed partial class AiToolCallingOrchestrator
             AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody, string.Empty,
             managedSessionToken: session?.SessionToken, hardwareFingerprintHash: session?.HardwareFingerprintHash);
 
-        var committed = new JsonObject { ["jobId"] = intentId };
-        if (!close)
-        {
-            committed["maxInputTokens"] = 32_768;
-            committed["maxOutputTokens"] = GuidedQuestionService.OutputLimit;
-            committed["maxAttempts"] = GuidedQuestionService.AttemptLimit;
-        }
-
-        var result = await gateway.SendBudgetAsync(close ? "close" : "reserve", committed, context, cancellationToken)
-            .ConfigureAwait(false);
         if (close)
-            guidedReservations.TryRemove(intentId, out _);
-        else if (result.Succeeded)
-            guidedReservations[intentId] = result.Summary;
-        return result;
+            return await gateway.SendBudgetAsync("close", new JsonObject { ["jobId"] = intentId }, context, cancellationToken)
+                .ConfigureAwait(false);
+
+        return await gateway.QuoteAndReserveManagedJobAsync(
+            intentId, 128_000, ManagedDeepSeekGatewayClient.MaximumManagedOutputTokens,
+            GuidedQuestionService.AttemptLimit, context, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<AiOrchestrationResult> RunManagedJobAsync(
@@ -56,29 +46,19 @@ public sealed partial class AiToolCallingOrchestrator
             return Denied(AiProviderErrorCode.ValidationError, new(null, null, "managed_readiness_or_consent_required"));
         }
 
-        (bool Succeeded, ManagedBudgetSummary Summary) admission;
-        if (request.ConversionQuestions is not null && guidedReservations.TryGetValue(request.JobId, out var existing))
-        {
-            admission = (true, existing);
-        }
-        else
-        {
-            var reservation = new JsonObject
-            {
-                ["jobId"] = request.JobId,
-                ["maxInputTokens"] = 32_768,
-                ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, 16_384),
-                ["maxAttempts"] = request.ConversionQuestions is { } questions
-                    ? Math.Clamp(questions.MaxAttempts, 1, 24)
-                    : Math.Clamp(request.MaxToolRounds, 1, 12)
-            };
-            admission = await gateway.SendBudgetAsync("reserve", reservation, context, cancellationToken).ConfigureAwait(false);
-        }
+        request = request with { AttemptId = request.AttemptId ?? $"managed-{Guid.NewGuid():N}" };
+        var maxAttempts = request.ConversionQuestions is { } questions
+            ? Math.Clamp(questions.MaxAttempts, 1, 24)
+            : Math.Clamp(request.MaxToolRounds, 1, 16);
+        var admission = await gateway.QuoteAndReserveManagedJobAsync(
+            request.JobId, 128_000, ManagedDeepSeekGatewayClient.MaximumManagedOutputTokens,
+            maxAttempts, context, cancellationToken).ConfigureAwait(false);
         request.ManagedBudgetProgress?.Report(admission.Summary);
         if (!admission.Succeeded)
         {
             var code = admission.Summary.Reason is "monthly_allowance_exhausted" or "job_budget_exceeded"
-                or "global_budget_exceeded" ? AiProviderErrorCode.QuotaExhausted : AiProviderErrorCode.ValidationError;
+                or "global_budget_exceeded" or "attempt_budget_exceeded" or "managed_job_quote_out_of_policy"
+                ? AiProviderErrorCode.QuotaExhausted : AiProviderErrorCode.ValidationError;
             return Denied(code, admission.Summary);
         }
 
