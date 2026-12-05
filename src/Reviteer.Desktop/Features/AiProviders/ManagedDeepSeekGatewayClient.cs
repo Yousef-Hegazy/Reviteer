@@ -19,7 +19,9 @@ public sealed record ManagedBudgetSummary(int? EstimatedMicroUsd, int? Remaining
 
 public sealed record ManagedSessionCredential(
     string SessionToken,
-    string HardwareFingerprintHash);
+    string HardwareFingerprintHash,
+    string? Email = null,
+    string? DisplayName = null);
 
 public interface IManagedSessionCredentialProvider
 {
@@ -29,7 +31,12 @@ public interface IManagedSessionCredentialProvider
 /// <summary>Reads and persists a pilot session provisioned by Reviteer auth, encrypted to the current Windows user.</summary>
 public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath = null) : IManagedSessionCredentialProvider
 {
-    private sealed record StoredSession(string SessionToken, string HardwareFingerprintHash, DateTimeOffset ExpiresAtUtc);
+    private sealed record StoredSession(
+        string SessionToken,
+        string HardwareFingerprintHash,
+        DateTimeOffset ExpiresAtUtc,
+        string? Email = null,
+        string? DisplayName = null);
     private static readonly JsonSerializerOptions SessionJson = new(JsonSerializerDefaults.Web);
 
     public string ResolveSessionPath()
@@ -62,7 +69,7 @@ public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath 
                 session.HardwareFingerprintHash is not { Length: 64 } ||
                 session.HardwareFingerprintHash.Any(value => !char.IsAsciiHexDigitLower(value)))
                 return null;
-            return new(session.SessionToken, session.HardwareFingerprintHash);
+            return new(session.SessionToken, session.HardwareFingerprintHash, session.Email, session.DisplayName);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException
             or System.Security.Cryptography.CryptographicException)
@@ -75,7 +82,9 @@ public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath 
         string sessionToken,
         string hardwareFingerprintHash,
         DateTimeOffset expiresAtUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? email = null,
+        string? displayName = null)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("DPAPI session storage requires Windows.");
@@ -86,7 +95,7 @@ public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath 
             Directory.CreateDirectory(directory);
 
         var payload = JsonSerializer.Serialize(
-            new StoredSession(sessionToken, hardwareFingerprintHash, expiresAtUtc),
+            new StoredSession(sessionToken, hardwareFingerprintHash, expiresAtUtc, email, displayName),
             SessionJson);
         var protectedBytes = OcrSessionTokenProtection.Protect(payload);
         await File.WriteAllBytesAsync(path, protectedBytes, cancellationToken).ConfigureAwait(false);

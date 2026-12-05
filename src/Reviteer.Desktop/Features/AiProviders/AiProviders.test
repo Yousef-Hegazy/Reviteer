@@ -792,6 +792,57 @@ public sealed class AiProvidersTests
     }
 
     [Fact]
+    public async Task ManagedAccountService_PreservesEmailAndDisplayName_AcrossAppRestart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("reviteer-auth-restart-");
+        var sessionFile = Path.Combine(tempDir.FullName, "managed-session.bin");
+        try
+        {
+            using var handler = new StubHttpMessageHandler((req, _, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/auth/sign-in/email")
+                {
+                    var response = JsonResponse(HttpStatusCode.OK, """{"user":{"email":"pilot@reviteer.app","name":"Pilot User"}}""");
+                    response.Headers.Add("set-auth-token", "restart-token-123");
+                    return response;
+                }
+                if (req.RequestUri.AbsolutePath == "/v1/ai/status")
+                {
+                    return JsonResponse(HttpStatusCode.OK, """{"entitled":true,"remainingJobs":4,"monthlyJobs":5}""");
+                }
+                return JsonResponse(HttpStatusCode.NotFound, "{}");
+            });
+
+            var options = new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true);
+            using (var firstInstance = new ManagedAccountService(
+                options,
+                new DefaultManagedSessionCredentialProvider(sessionFile),
+                handler))
+            {
+                await firstInstance.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct);
+            }
+
+            // Simulate app restart with a fresh ManagedAccountService instance (even if gateway is unreachable)
+            using var unreachableHandler = new StubHttpMessageHandler((_, _, _) =>
+                Task.FromException<HttpResponseMessage>(new HttpRequestException("Connection refused")));
+            using var restartedInstance = new ManagedAccountService(
+                options,
+                new DefaultManagedSessionCredentialProvider(sessionFile),
+                unreachableHandler);
+
+            var status = await restartedInstance.GetStatusAsync(ct);
+            Assert.True(status.SignedIn);
+            Assert.Equal("pilot@reviteer.app", status.Email);
+            Assert.Equal("Pilot User", status.DisplayName);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void ManagedDeepSeekGatewayClient_DebugLoopback_IsConfiguredAndDefaultsWhenEnvUnset()
     {
         var originalUrl = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL");

@@ -60,6 +60,9 @@ public sealed class ManagedAccountService : IDisposable
             return SignedOutStatus();
         }
 
+        cachedEmail ??= credential.Email;
+        cachedDisplayName ??= credential.DisplayName;
+
         return await QueryStatusWithTokenAsync(credential.SessionToken, credential.HardwareFingerprintHash, cancellationToken)
             .ConfigureAwait(false);
     }
@@ -107,7 +110,9 @@ public sealed class ManagedAccountService : IDisposable
             token,
             deviceHash,
             DateTimeOffset.UtcNow.Add(DefaultSessionLifetime),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            cachedEmail,
+            cachedDisplayName).ConfigureAwait(false);
 
         return await QueryStatusWithTokenAsync(token, deviceHash, cancellationToken).ConfigureAwait(false);
     }
