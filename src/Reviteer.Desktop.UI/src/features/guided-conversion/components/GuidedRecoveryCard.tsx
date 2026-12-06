@@ -9,6 +9,7 @@ interface GuidedRecoveryCardProps {
   recovery: GuidedSimplifiedRecovery;
   disabled: boolean;
   onAction: (action: GuidedRecoveryAction) => void;
+  onApprovePartial?: () => void;
 }
 
 const BLOCKER_KEYS: Record<GuidedRecoveryBlockerKind, string> = {
@@ -28,7 +29,7 @@ const ACTION_KEYS: Record<GuidedRecoveryAction, string> = {
   RecheckDrawing: 'guided.recovery.actionRecheck',
 };
 
-export function GuidedRecoveryCard({ t, recovery, disabled, onAction }: GuidedRecoveryCardProps) {
+export function GuidedRecoveryCard({ t, recovery, disabled, onAction, onApprovePartial }:GuidedRecoveryCardProps) {
   const blocker = recovery.firstBlocker;
   const partial = recovery.partialExportProposal;
   return (
@@ -41,7 +42,7 @@ export function GuidedRecoveryCard({ t, recovery, disabled, onAction }: GuidedRe
             category: blocker.suggestedCategory ?? t('guided.recovery.unknownCategory'),
           })}</p>
           {blocker.verificationTask && <p className="text-muted-foreground">{blocker.verificationTask}</p>}
-          <Button type="button" variant="outline" disabled={disabled} onClick={() => onAction(blocker.nextAction)}>
+          <Button type="button" disabled={disabled} onClick={() => onAction(blocker.nextAction)}>
             {t(ACTION_KEYS[blocker.nextAction])}
           </Button>
         </>
@@ -49,12 +50,20 @@ export function GuidedRecoveryCard({ t, recovery, disabled, onAction }: GuidedRe
         !recovery.questionLimitReached && <p>{t('guided.needsAdvanced')}</p>
       )}
       {partial?.hasPartialContent && (
-        <p className="text-muted-foreground">
-          {t('guided.recovery.partialProposal', {
-            built: partial.buildableGeometryCount,
-            excluded: partial.excludedElementCount,
-          })}
-        </p>
+        <div className="space-y-2" data-testid="guided-partial-export">
+          <p className="text-muted-foreground">
+            {t('guided.recovery.partialProposal', {
+              built: partial.buildableGeometryCount,
+              excluded: partial.excludedElementCount,
+            })}
+          </p>
+          {onApprovePartial && partial.buildableGeometryCount > 0 && (
+            <Button type="button" variant={blocker ? 'outline' : 'default'} disabled={disabled}
+              onClick={onApprovePartial}>
+              {t('guided.recovery.actionPartialExport')}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

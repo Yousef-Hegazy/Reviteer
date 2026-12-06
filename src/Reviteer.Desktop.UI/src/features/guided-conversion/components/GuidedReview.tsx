@@ -8,6 +8,7 @@ import { GuidedBuildPlanSummary } from '@/features/guided-conversion/components/
 import { GuidedProviderFields } from '@/features/guided-conversion/components/GuidedProviderFields';
 import { QuestionCard } from '@/features/guided-conversion/components/QuestionCard';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
+import { usePartialExportConsentMutation } from '@/features/project-import/api/useBuildAuthority';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { GuidedIntentReason, GuidedIntentSnapshot, GuidedRecoveryAction } from '@/shared/contracts/generated';
 import { getLocaleDirection, type LocaleCode } from '@/shared/stores/useShellStore';
@@ -108,6 +109,7 @@ export function GuidedReview({
   const reviewRef = useRef<HTMLButtonElement | null>(null);
   const lastSequence = useRef<number | null>(null);
   const answerSubmitting = useRef(false);
+  const partialConsent = usePartialExportConsentMutation();
 
   useEffect(() => {
     if (resumeSend && connected && provider && !intent && account.data?.signedIn) {
@@ -263,6 +265,16 @@ export function GuidedReview({
       return;
     }
     void handoff();
+  }
+
+  async function approvePartial() {
+    if (!intent || busy || partialConsent.isPending) return;
+    try {
+      await partialConsent.mutateAsync({ intentId: intent.id });
+      onReview();
+    } catch {
+      // The alert below explains the failure; Advanced stays available as a secondary link.
+    }
   }
 
   function runReview() {
@@ -436,12 +448,12 @@ export function GuidedReview({
         </form>
       )}
 
-      {(stale || needsRecovery || prepareError || mutation.isError || answer.isError || hostSnapshot.isError) && (
+      {(stale || needsRecovery || prepareError || mutation.isError || answer.isError || hostSnapshot.isError || partialConsent.isError) && (
         <div ref={recoveryRef} tabIndex={-1} className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Alert><AlertDescription>
             {stale ? t('guided.stale') : showRecoveryCard && snapshot?.simplifiedRecovery
               ? <GuidedRecoveryCard t={t} recovery={snapshot.simplifiedRecovery} disabled={busy || !connected || !ready}
-                onAction={recoveryAction} />
+                onAction={recoveryAction} onApprovePartial={() => void approvePartial()} />
               : recoveryText}
             {errorDetail && (
               <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="mt-2">
@@ -474,7 +486,7 @@ export function GuidedReview({
       <div className="flex flex-wrap gap-2 border-t border-border pt-2">
         {intent && <Button type="button" variant="outline" disabled={busy}
           onClick={() => mutation.mutate({ kind: 'reset' })}>{t('guided.restart')}</Button>}
-        <Button ref={handoffRef} type="button" variant="ghost" disabled={busy} onClick={() => void handoff()}>
+        <Button ref={handoffRef} type="button" variant="link" size="sm" disabled={busy} onClick={() => void handoff()}>
           {t('guided.handoff')}
         </Button>
       </div>

@@ -861,6 +861,7 @@
       "actionConfirmMapping": "Confirm mapping in Advanced",
       "actionProvideInfo": "Provide information in Advanced",
       "actionRecheck": "Recheck drawing",
+      "actionPartialExport": "Build what is ready",
       "partialProposal": "A partial export of {{built}} elements is possible; {{excluded}} elements would be excluded."
     },
     "errorDetails": "Details",
