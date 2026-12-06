@@ -36,6 +36,12 @@ public sealed class NamedPipeServerOptions
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
     /// <summary>
+    /// Execution timeout for <c>buildModel</c>. Must be at least the desktop's build wait and the
+    /// dispatcher's build idle timeout so the bridge never gives up before the desktop does.
+    /// </summary>
+    public TimeSpan BuildRequestTimeout { get; set; } = TimeSpan.FromMinutes(35);
+
+    /// <summary>
     /// Grace period when draining active connections during server shutdown.
     /// </summary>
     public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
