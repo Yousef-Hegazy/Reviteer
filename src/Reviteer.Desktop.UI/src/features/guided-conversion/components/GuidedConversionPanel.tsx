@@ -2,8 +2,9 @@ import { AlertTriangle } from 'lucide-react';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLaunchRevitMutation, useRevitStatus } from '@/features/health-shell/api/useRevitStatus';
-import { GuidedTemplateField } from '@/features/guided-conversion/components/GuidedTemplateField';
 import { GuidedReview } from '@/features/guided-conversion/components/GuidedReview';
+import { GuidedSettings } from '@/features/guided-conversion/components/GuidedSettings';
+import { useAddDrawing } from '@/features/project-import/components/AddDrawingButton';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import {
   useCadCoordinationQuery,
@@ -11,7 +12,6 @@ import {
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
 import { CadIntakeSection } from '@/features/project-import/components/CadIntakeSection';
-import { FirmProfileSection } from '@/features/project-import/components/FirmProfileSection';
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
 import { CadFileCoordinationSheet } from '@/features/project-import/components/CadFileCoordinationSheet';
 import { CoordinationDecisionCard } from '@/features/project-import/components/CoordinationDecisionCard';
@@ -21,16 +21,14 @@ import { usePreflightStore } from '@/features/preflight-exceptions/store/usePref
 import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore';
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
-import { Label } from '@/shared/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 export function GuidedConversionPanel() {
   const { i18n } = useTranslation();
   const uiLanguage = useShellStore((s) => s.locale);
   const languageOverride = useConversionMode((s) => s.language);
   const language = languageOverride ?? uiLanguage;
-  const setLanguage = useConversionMode((s) => s.setLanguage);
   const t = i18n.getFixedT(language);
+  const { addDrawing, fileInput } = useAddDrawing();
   const launchRevit = useLaunchRevitMutation();
   const revit = useRevitStatus(launchRevit.isSuccess ? 1500 : 15000);
   const resetLaunch = launchRevit.reset;
@@ -71,9 +69,13 @@ export function GuidedConversionPanel() {
 
   return (
     <aside className="flex min-h-0 w-full min-w-0 flex-col overflow-hidden border-s border-border bg-card"
-      aria-labelledby="guided-title">
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5" lang={language} dir={getLocaleDirection(language)}>
-        <h2 id="guided-title" className="font-semibold">{t('guided.prepare')}</h2>
+      aria-labelledby="guided-title" lang={language} dir={getLocaleDirection(language)}>
+      <h2 id="guided-title" className="sr-only">{t('guided.prepare')}</h2>
+      <GuidedReview t={t} language={language} connected={!revit.isError && revit.data?.connected === true}
+        ready={hasValidatedCurrentInputs && !busy} canPrepare={canValidate} preparing={validate.isPending}
+        hasDrawing={files.length > 0} prepare={prepare} revision={revision} onReview={() => setDrawerOpen(true)}
+        inputKey={inputKey} onAddDrawing={addDrawing} onOpenRevit={() => launchRevit.mutate()}
+        settings={<GuidedSettings t={t} uiLanguage={uiLanguage} language={language} disabled={busy} />}>
         {blocked && (
           <Alert variant="destructive" className="border-status-red-border bg-status-red-bg">
             <AlertTriangle aria-hidden="true" />
@@ -95,32 +97,24 @@ export function GuidedConversionPanel() {
           </Alert>
         )}
         <div dir={getLocaleDirection(uiLanguage)} lang={uiLanguage} className="space-y-3">
-          <CadIntakeSection />
-          <FirmProfileSection />
-          <CoordinationDecisionCard isFetching={coordination.isFetching} />
-        </div>
-        <GuidedTemplateField t={t} disabled={busy} />
-        <div className="space-y-2">
-          <Label htmlFor="guided-language">{t('guided.language')}</Label>
-          <Select value={languageOverride ?? 'app'} dir={getLocaleDirection(language)} onValueChange={(value) => {
-            if (value === 'app') setLanguage(null);
-            else if (value === 'en' || value === 'ar') setLanguage(value);
-          }}>
-            <SelectTrigger id="guided-language" className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="app">{t('guided.useAppLanguage', { language: uiLanguage === 'en' ? 'English' : 'العربية' })}</SelectItem>
-              <SelectItem value="en">English</SelectItem>
-              <SelectItem value="ar">العربية</SelectItem>
-            </SelectContent>
-          </Select>
+          {files.length === 0 ? (
+            <div data-testid="guided-welcome" className="space-y-2 rounded-lg border border-dashed border-border p-4 text-center">
+              <p className="text-sm font-medium">{t('guided.welcomeTitle')}</p>
+              <p className="text-xs text-muted-foreground">{t('guided.welcomeBody')}</p>
+              <Button type="button" size="sm" onClick={addDrawing}>{t('guided.action.addDrawing')}</Button>
+            </div>
+          ) : (
+            <>
+              <CadIntakeSection />
+              <CoordinationDecisionCard isFetching={coordination.isFetching} />
+            </>
+          )}
         </div>
         <BuildProgressSection compact onRetry={() => setDrawerOpen(true)} onRetryValidate={() => {
           void prepare();
         }} />
-        <GuidedReview t={t} language={language} connected={!revit.isError && revit.data?.connected === true}
-          ready={hasValidatedCurrentInputs && !busy} canPrepare={canValidate} preparing={validate.isPending}
-          hasDrawing={files.length > 0} prepare={prepare} revision={revision} onReview={() => setDrawerOpen(true)} />
-      </div>
+      </GuidedReview>
+      {fileInput}
       <ProfileRulesSheet />
       <CadFileCoordinationSheet />
     </aside>

@@ -141,6 +141,14 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
     expect(screen.queryByTestId('viewport-scene')).not.toBeInTheDocument();
   });
 
+  it('offers an Add drawing call to action in the empty viewer', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockResolvedValue(null);
+    useProjectImportStore.setState({ files: [] });
+    renderViewport();
+    const empty = await screen.findByTestId('viewport-state-empty');
+    expect(empty.querySelector('button')).toHaveTextContent('Add drawing');
+  });
+
   it('shows empty state when preview produces zero renderable geometry', async () => {
     renderViewport();
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));

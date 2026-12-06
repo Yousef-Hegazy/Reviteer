@@ -153,7 +153,6 @@ it('surfaces a rejected prepare step instead of silently doing nothing', async (
 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Allow AI review' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent(/Managed AI session has expired/);
   expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();

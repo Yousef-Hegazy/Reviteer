@@ -23,7 +23,7 @@ function renderReview() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready
+      <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready inputKey="input-key"
         revision={4} canPrepare preparing={false} hasDrawing
         prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
     </QueryClientProvider>,
@@ -115,12 +115,12 @@ it('shows validated partial scope separately from answered history and review ap
   expect(screen.getByText('Walls')).toBeInTheDocument();
   expect(screen.getByText('Missing categories: Openings')).toBeInTheDocument();
   expect(screen.getByText('A partial export is available and will need explicit review.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Review conversion' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
   expect(screen.queryByText(/allowPartialExport\s*:/i)).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Answered questions (1)' }));
 
   expect(await screen.findByText('Question 1?')).toBeInTheDocument();
   expect(screen.getByText('Verify A-WALL layer mapping')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Review conversion' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
 });
