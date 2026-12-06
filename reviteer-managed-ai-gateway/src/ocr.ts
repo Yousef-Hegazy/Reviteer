@@ -1,18 +1,42 @@
 import { BudgetError } from './ledger'
 
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10]
+const MAX_IMAGE_BYTES = 4_194_304
+const MAX_BASE64_CHARS = 5_592_408
+// Base64 of the first 7 signature bytes (iVBORw0KGg); the eleventh character depends on the next byte.
+const PNG_BASE64_PREFIX = 'iVBORw0KGg'
 
+type Base64Decoder = { fromBase64?: (value: string) => Uint8Array<ArrayBuffer> }
+
+function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
+  // The native decoder runs outside JS and avoids a per-byte callback over multi-megabyte pages.
+  const native = (Uint8Array as unknown as Base64Decoder).fromBase64
+  if (native) return native.call(Uint8Array, value)
+  const binary = atob(value)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
+/** Cheap checks first, from the string alone, so oversized or non-PNG payloads cost no decoding CPU. */
 export function decodePage(body: Record<string, unknown>): Uint8Array<ArrayBuffer> {
-  if (body.cloudConsent !== true || typeof body.pageImage !== 'string' || body.pageImage.length > 5_592_408) {
+  const encoded = body.pageImage
+  if (body.cloudConsent !== true || typeof encoded !== 'string' || encoded.length > MAX_BASE64_CHARS) {
     throw new BudgetError('invalid_ocr_request', 400)
+  }
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+  const decodedLength = Math.floor(encoded.length * 3 / 4) - padding
+  if (encoded.length % 4 !== 0 || decodedLength < 24 || decodedLength > MAX_IMAGE_BYTES
+    || !encoded.startsWith(PNG_BASE64_PREFIX)) {
+    throw new BudgetError('invalid_ocr_image', 400)
   }
   let image: Uint8Array<ArrayBuffer>
   try {
-    image = Uint8Array.from(atob(body.pageImage), (value) => value.charCodeAt(0))
+    image = decodeBase64(encoded)
   } catch {
     throw new BudgetError('invalid_ocr_image', 400)
   }
-  if (image.length < 24 || image.length > 4_194_304 || !pngSignature.every((value, index) => image[index] === value)) {
+  if (image.length !== decodedLength || !pngSignature.every((value, index) => image[index] === value)) {
     throw new BudgetError('invalid_ocr_image', 400)
   }
   return image

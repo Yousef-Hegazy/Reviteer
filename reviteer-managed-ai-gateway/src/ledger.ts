@@ -1,10 +1,11 @@
 import { and, count, eq, not, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import type { Client } from 'pg'
+import type { Client, PoolClient } from 'pg'
+import { deviceProofAccepted, issueDeviceKey, type DeviceProof } from './device'
 import { attempts, entitlements, jobs } from './schema'
 import { attemptCeiling, cost, MAX_GLOBAL_MICRO_USD, MAX_JOB_MICRO_USD, MANAGED_JOB_POLICY, type Rate } from './pricing'
 
-type Identity = { accountId: string; deviceHash: string }
+export type Identity = { accountId: string; deviceHash: string; proof?: DeviceProof; requireProof?: boolean }
 export type Budget = {
   jobId: string
   maxInput: number
@@ -36,7 +37,7 @@ export class BudgetError extends Error {
 export class Ledger {
   private readonly db
 
-  constructor(client: Client, private readonly rate: Rate, private readonly jobCap: number,
+  constructor(client: Client | PoolClient, private readonly rate: Rate, private readonly jobCap: number,
     private readonly globalCap: number, private readonly now = () => new Date()) {
     this.db = drizzle(client)
   }
@@ -61,6 +62,25 @@ export class Ledger {
     })
   }
 
+  private deviceAccepted(entitlement: typeof entitlements.$inferSelect | undefined, identity: Identity) {
+    return !!entitlement?.enabled && entitlement.deviceHash === identity.deviceHash
+      && deviceProofAccepted(entitlement.deviceKey, identity.proof, identity.requireProof === true, this.now())
+  }
+
+  /** Issues the device key exactly once for an entitled account whose hash matches. */
+  enrollDevice(identity: Identity) {
+    return this.locked(identity, 'account', async (tx) => {
+      const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
+      if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+        throw new BudgetError('entitlement_required', 403)
+      }
+      if (entitlement.deviceKey) throw new BudgetError('device_already_enrolled', 409)
+      const deviceKey = issueDeviceKey()
+      await tx.update(entitlements).set({ deviceKey }).where(eq(entitlements.accountId, identity.accountId))
+      return { deviceKey }
+    })
+  }
+
   // Read-only: no lock, no writes. Expired reservations are filtered by time instead of being flipped.
   private snapshot<T>(action: (tx: Tx, now: Date) => Promise<T>) {
     return this.db.transaction(async (tx) => action(tx, this.now()), { accessMode: 'read only' })
@@ -69,7 +89,7 @@ export class Ledger {
   status(identity: Identity) {
     return this.snapshot(async (tx, now) => {
       const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
-      if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+      if (!this.deviceAccepted(entitlement, identity)) {
         return { entitled: false, remainingJobs: 0, monthlyJobs: 0 }
       }
 
@@ -166,7 +186,7 @@ export class Ledger {
   close(identity: Identity, jobId: string) {
     return this.locked(identity, 'account', async (tx) => {
       const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
-      if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+      if (!this.deviceAccepted(entitlement, identity)) {
         throw new BudgetError('entitlement_required', 403)
       }
       await tx.update(jobs).set({ state: 'closed' }).where(this.jobFilter(identity, jobId))
@@ -177,7 +197,7 @@ export class Ledger {
     tx: Tx, now: Date, identity: Identity, budget: Budget,
   ): Promise<BudgetInfo> {
     const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
-    if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+    if (!this.deviceAccepted(entitlement, identity)) {
       throw new BudgetError('entitlement_required', 403)
     }
 
@@ -239,7 +259,7 @@ export class Ledger {
     input: number, output: number, ocr = false,
   ) {
     const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
-    if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
+    if (!this.deviceAccepted(entitlement, identity)) {
       throw new BudgetError('entitlement_required', 403)
     }
     if (rateVersion !== this.rate.version) throw new BudgetError('rate_revision_changed', 409)

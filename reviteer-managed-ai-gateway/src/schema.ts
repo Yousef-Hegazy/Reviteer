@@ -3,6 +3,8 @@ import { boolean, index, integer, pgTable, primaryKey, text, timestamp } from 'd
 export const entitlements = pgTable('managed_entitlements', {
   accountId: text().primaryKey(),
   deviceHash: text().notNull(),
+  // Issued once by POST /v1/ai/enroll; later requests must carry an HMAC proof made with it.
+  deviceKey: text(),
   enabled: boolean().notNull().default(false),
   monthlyJobs: integer().notNull(),
 })
