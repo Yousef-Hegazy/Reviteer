@@ -54,6 +54,9 @@ public sealed partial class GuidedQuestionService(
         public string? AcceptedBuildJobId { get; set; }
         public GuidedBuildPlanSummary? BuildPlan { get; set; }
         public GuidedSimplifiedRecovery? SimplifiedRecovery { get; set; }
+        public GuidedMappingPlan? MappingPlan { get; set; }
+        public string? PlanSummary { get; set; }
+        public string? SummarySignature { get; set; }
         public GuidedBuildScopeState BuildScope { get; set; } = GuidedBuildScopeState.FullBuildRequired;
         public object Sync { get; } = new();
         public long Sequence { get; set; } = 1;

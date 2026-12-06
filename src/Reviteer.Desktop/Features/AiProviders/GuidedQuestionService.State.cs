@@ -90,7 +90,9 @@ public sealed partial class GuidedQuestionService
         ErrorDetail: intent.ErrorDetail,
         BuildPlan: intent.BuildPlan,
         Budget: intent.Budget,
-        SimplifiedRecovery: intent.SimplifiedRecovery);
+        SimplifiedRecovery: intent.SimplifiedRecovery,
+        MappingPlan: intent.MappingPlan,
+        PlanSummary: intent.PlanSummary);
 
     private GuidedIntentSnapshot EmptySnapshot(
         string intentId,

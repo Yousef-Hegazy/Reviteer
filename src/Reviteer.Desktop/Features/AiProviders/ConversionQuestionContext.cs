@@ -23,7 +23,11 @@ public sealed record ConversionQuestionContext(
     bool PreferStreaming = true,
     int MaxAttempts = 8,
     string? UserNote = null,
-    McpReadScopeContext? McpScope = null)
+    McpReadScopeContext? McpScope = null,
+    ConversionAiPhase Phase = ConversionAiPhase.Questions,
+    MappingProposalCollector? Proposals = null,
+    string? PhaseFacts = null,
+    string? BuildJobScopeId = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -101,6 +105,8 @@ public sealed record ConversionQuestionContext(
 
             {{format}}
             When MCP tools and mcpScope are provided, use only the read-only tools to inspect readiness, standards and preflight evidence.
+            You may call the mapping proposal tool to validate the CAD-to-Revit mappings you recommend; valid proposals are shown to the
+            user as a plan they approve, and are never applied by you.
             Never apply mappings, start a build, claim a build job, authorize export, or request approval. Those actions require
             a separate local review step owned by the host. No approval token, output path, or mutation capability is provided here.
             Return a JSON object with version:1 and questions:[...]. Each question has version:1, id (stable ASCII slug),

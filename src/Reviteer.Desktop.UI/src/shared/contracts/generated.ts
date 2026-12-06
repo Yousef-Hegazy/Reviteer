@@ -630,9 +630,19 @@ export interface GuidedIntentSnapshot {
   readonly budget?: GuidedBudgetSnapshot | null;
   readonly simplifiedRecovery?: GuidedSimplifiedRecovery | null;
   readonly errorDetail?: string | null;
+  readonly mappingPlan?: GuidedMappingPlan | null;
+  readonly planSummary?: string | null;
 }
 
 export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'SimplifiedRecovery' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';
+
+export interface GuidedMappingPlan {
+  readonly fileScopeId: string;
+  readonly revision: number;
+  readonly fingerprint: string;
+  readonly proposals: ReadonlyArray<McpValidatedMappingProposal>;
+  readonly rejectedCount: number;
+}
 
 export type GuidedMappingSource = 'Unknown' | 'ExistingProfileRules' | 'ReviewedLocalOverrides' | 'ExistingProfileRulesAndReviewedOverrides';
 
