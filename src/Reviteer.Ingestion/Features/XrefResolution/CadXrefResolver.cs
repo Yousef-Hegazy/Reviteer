@@ -24,8 +24,8 @@ public static class CadXrefResolver
         Func<string, XrefPathValidationResult> validateTrustedPath,
         IReadOnlyDictionary<string, CadFileCoordinationOverride>? overridesByPath = null,
         bool normalizeArabic = true,
-        CancellationToken cancellationToken = default,
-        CadXrefCache? sharedCache = null)
+        CadXrefCache? sharedCache = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(rootScaledMmGraph);
         ArgumentException.ThrowIfNullOrWhiteSpace(rootFilePath);

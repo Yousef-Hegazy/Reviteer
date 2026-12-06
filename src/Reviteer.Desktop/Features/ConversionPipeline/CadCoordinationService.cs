@@ -321,8 +321,8 @@ public sealed class CadCoordinationService(
             candidate => ValidateTrustedXref(candidate),
             overridesByPath,
             arabicCadNormalization,
-            cancellationToken,
-            sharedXrefCache).ConfigureAwait(false);
+            sharedXrefCache,
+            cancellationToken).ConfigureAwait(false);
 
         return new LoadedCadFile(
             FileId: fileNamespace,
