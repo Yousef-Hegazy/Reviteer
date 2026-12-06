@@ -1,9 +1,23 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 
+// The 3D viewport pulls in three.js / react-three-fiber. Hoisting this mock
+// keeps the cold App import graph small enough to load well inside the test
+// timeout; the locale behaviour under test does not depend on WebGL.
+vi.mock('@/features/viewport-3d/components/ViewportCanvas', () => ({
+  ViewportCanvas: () => <div data-testid="viewport-canvas" />,
+}));
+
 describe('Locale persistence across reload', () => {
+  // First-time transform and evaluation of the full App import graph is slow
+  // and is setup cost, not the behaviour under test. Pay it once here, under a
+  // dedicated hook timeout, so the test body itself stays well inside 5s.
+  beforeAll(async () => {
+    await import('@/App');
+  }, 60_000);
+
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.classList.remove('dark', 'high-contrast-grid');
@@ -32,9 +46,6 @@ describe('Locale persistence across reload', () => {
 
   async function bootFreshSession() {
     vi.resetModules();
-    vi.doMock('@/features/viewport-3d/components/ViewportCanvas', () => ({
-      ViewportCanvas: () => <div data-testid="viewport-canvas" />,
-    }));
     const bridgeMod = await import('@/shared/bridge/photinoBridge');
     vi.spyOn(bridgeMod.photinoBridge, 'invoke').mockImplementation(async (method) => {
       if (method === 'ping') {

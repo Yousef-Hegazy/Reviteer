@@ -10,7 +10,7 @@ namespace Reviteer.Desktop.Features.AiProviders;
 
 public sealed partial class GuidedQuestionService
 {
-    private object Cancel(GuidedQuestionCommand payload, Action<GuidedIntentSnapshot> progress)
+    private GuidedIntentSnapshot Cancel(GuidedQuestionCommand payload, Action<GuidedIntentSnapshot> progress)
     {
         var intent = Volatile.Read(ref active);
         if (!IsCurrent(intent, payload.IntentId))
