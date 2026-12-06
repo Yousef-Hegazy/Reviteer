@@ -861,6 +861,7 @@
       "actionConfirmMapping": "أكّد التعيين في الوضع المتقدّم",
       "actionProvideInfo": "قدّم المعلومات في الوضع المتقدّم",
       "actionRecheck": "أعد فحص الرسم",
+      "actionPartialExport": "ابنِ ما هو جاهز",
       "partialProposal": "يمكن تصدير جزئي لـ {{built}} عنصراً؛ وسيُستبعد {{excluded}} عنصراً."
     },
     "errorDetails": "التفاصيل",

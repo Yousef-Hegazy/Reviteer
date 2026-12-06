@@ -168,3 +168,25 @@ export function useReopenLocalBuildQaMutation() {
     onError: (error) => useBuildAuthorityStore.getState().setError(errorCode(error)),
   });
 }
+
+/**
+ * Records the explicit "build what is ready" consent for the current reviewed revision.
+ * Resolves false when the output already exists; the review drawer then collects the
+ * overwrite decision and re-issues the partial consent itself.
+ */
+export function usePartialExportConsentMutation() {
+  return useMutation({
+    mutationFn: async ({ intentId }: { intentId: string }) => {
+      const current = await reviewLocalBuild({ intentId });
+      if (!current.hasPartialContent || current.outputExists) return false;
+      const expected = {
+        intentId,
+        expectedRevision: current.revision,
+        expectedFingerprint: current.fingerprint,
+      };
+      await approveLocalBuild({ ...expected, overwriteExisting: false });
+      await consentToPartialExport({ ...expected, allowPartialExport: true });
+      return true;
+    },
+  });
+}

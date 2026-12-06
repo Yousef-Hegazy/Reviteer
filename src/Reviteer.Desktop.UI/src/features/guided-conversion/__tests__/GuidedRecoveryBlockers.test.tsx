@@ -158,3 +158,43 @@ it('surfaces a rejected prepare step instead of silently doing nothing', async (
   expect(await screen.findByRole('alert')).toHaveTextContent(/Managed AI session has expired/);
   expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
 });
+
+function partialSnapshot() {
+  return recoverySnapshot('ExcludedContent', 'ConfirmMapping', {
+    nextAction: 'ReviewPartialExport',
+    simplifiedRecovery: {
+      questionLimitReached: false, fullBuildRequired: false, buildScope: 'PartialExportProposed',
+      firstBlocker: null,
+      partialExportProposal: {
+        previewRevision: 4, buildableGeometryCount: 12, builtCategories: ['Walls'], excludedElementCount: 3,
+        excludedCadLayerNames: ['A-ANNO'], hasPartialContent: true, requiresExplicitApproval: true, approved: false,
+      },
+    },
+  });
+}
+
+it('offers Build what is ready as the primary action and demotes Advanced to a link', async () => {
+  mockHost(partialSnapshot());
+  renderReview();
+  expect(await screen.findByRole('button', { name: 'Build what is ready' })).toHaveAttribute('data-variant', 'default');
+  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toHaveAttribute('data-variant', 'link');
+});
+
+it('records partial-export consent through review and approval, then opens the build review', async () => {
+  const base = partialSnapshot();
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    if (method === 'conversion.build.review') return { revision: 4, fingerprint: 'fp', hasPartialContent: true, outputExists: false };
+    if (method === 'conversion.build.approve' || method === 'conversion.build.partialExportConsent') return {};
+    return base;
+  });
+  const onReview = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><GuidedReview t={i18n.getFixedT('en')} language="en" connected ready
+    revision={4} canPrepare preparing={false} hasDrawing prepare={vi.fn()} onReview={onReview} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Build what is ready' }));
+  await waitFor(() => expect(onReview).toHaveBeenCalledTimes(1));
+  const methods = invoke.mock.calls.map((c) => c[0]);
+  expect(methods).toEqual(expect.arrayContaining(['conversion.build.review', 'conversion.build.approve', 'conversion.build.partialExportConsent']));
+  expect(invoke).toHaveBeenCalledWith('conversion.build.partialExportConsent', expect.objectContaining({ intentId, allowPartialExport: true, expectedFingerprint: 'fp' }));
+});
