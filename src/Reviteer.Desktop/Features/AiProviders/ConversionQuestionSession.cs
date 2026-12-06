@@ -66,7 +66,23 @@ public sealed partial class ConversionQuestionSession
 
     public bool HasUnresolvedDecisions
     {
-        get { lock (sync) return statuses.Values.Any(status => status != GuidedDecisionStatus.Resolved); }
+        get { lock (sync) return questions.Values.Select(ToRecord).Any(record => !IsSettledOrParked(record)); }
+    }
+
+    /// <summary>Decisions the user deferred; they are defaulted inside Simplified with a visible note.</summary>
+    public int ParkedDecisionCount
+    {
+        get { lock (sync) return statuses.Values.Count(status => status == GuidedDecisionStatus.Deferred); }
+    }
+
+    private bool IsSettledOrParked(GuidedQuestionRecord record)
+    {
+        if (record.Status is GuidedDecisionStatus.Resolved or GuidedDecisionStatus.Deferred)
+            return true;
+        // A question blocked only because its prerequisite was parked is parked with it.
+        return record.Status == GuidedDecisionStatus.Blocked && record.Question.DependencyIds.Any(id =>
+            questionByDecisionId.TryGetValue(id, out var dependencyId) &&
+            statuses.TryGetValue(dependencyId, out var dependencyStatus) && dependencyStatus == GuidedDecisionStatus.Deferred);
     }
 
     internal GuidedIntentReason AdvancedReviewReason
@@ -100,7 +116,7 @@ public sealed partial class ConversionQuestionSession
         {
             return questions.Values.OrderBy(question => question.Order)
                 .Select(ToRecord)
-                .Where(question => question.Status != GuidedDecisionStatus.Resolved)
+                .Where(question => !IsSettledOrParked(question))
                 .Select(question => new GuidedUnresolvedDecision(
                     question.DecisionId,
                     question.Question.Id,
@@ -144,7 +160,7 @@ public sealed partial class ConversionQuestionSession
 
     internal bool HasQueuedQuestions
     {
-        get { lock (sync) return statuses.Values.Any(status => status != GuidedDecisionStatus.Resolved) || requiresRevalidation.Count > 0; }
+        get { lock (sync) return questions.Values.Select(ToRecord).Any(record => !IsSettledOrParked(record)) || requiresRevalidation.Count > 0; }
     }
 
     internal bool TryBind(string intentId)
@@ -206,11 +222,8 @@ public sealed partial class ConversionQuestionSession
                 fullBuildRequired = false;
                 partialExportProposed = true;
             }
-            else if (selected.Action == GuidedQuestionAction.Defer)
-            {
-                requiresAdvancedReview = true;
-                advancedReviewReason = GuidedIntentReason.DecisionDeferred;
-            }
+            // A deferred decision is parked inside the simplified flow (defaulted, shown as a note).
+            // Advanced review is entered only through an explicit user hand-off.
 
             if (selected.Action == GuidedQuestionAction.Resolve && selected.Effect is
                 GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude or GuidedQuestionOptionEffect.Unverified)

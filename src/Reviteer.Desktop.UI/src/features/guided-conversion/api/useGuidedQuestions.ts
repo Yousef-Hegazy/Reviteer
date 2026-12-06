@@ -287,6 +287,7 @@ export function useGuidedQuestions(intent: Intent | null) {
     mutationFn: async (action:
       | { kind: 'prepare'; intent: Intent; consent: boolean }
       | { kind: 'run'; locale: LocaleCode; note?: string }
+      | { kind: 'recheck'; locale: LocaleCode }
       | { kind: 'reset' | 'handoff' }) => {
       const current = action.kind === 'prepare'
         ? action.intent
@@ -320,6 +321,15 @@ export function useGuidedQuestions(intent: Intent | null) {
             }
           }
           break;
+        case 'recheck':
+          // Ask the host to re-read the preview and overrides so local-review items resolve and the plan recomputes.
+          await cache.cancelQueries({ queryKey: activeKey });
+          response = await withProgress(current.id, cache, activeKey, () =>
+            send<GuidedIntentSnapshot>('revalidate', current.id, {
+              locale: action.locale,
+              operationId: operationId(),
+            }));
+          break;
         case 'reset':
         case 'handoff':
           response = await send<GuidedIntentSnapshot>(action.kind, current.id);
@@ -338,7 +348,7 @@ export function useGuidedQuestions(intent: Intent | null) {
     },
   });
   const answer = useMutation({
-    mutationFn: async (choice: { questionId: string; optionId: string }) => {
+    mutationFn: async (choice: { questionId: string; optionId: string; note?: string }) => {
       const current = intent ?? useGuidedSession.getState().intent;
       if (!current) throw new Error('PreviewChanged');
       const activeKey = ['guided-questions', current.id] as const;
@@ -356,6 +366,7 @@ export function useGuidedQuestions(intent: Intent | null) {
           questionId: choice.questionId,
           cardRevision: record.cardRevision,
           optionId: choice.optionId,
+          note: choice.note,
           operationId: answerId,
           }));
         inFlightAnswers.current.set(idempotencyKey, pending);

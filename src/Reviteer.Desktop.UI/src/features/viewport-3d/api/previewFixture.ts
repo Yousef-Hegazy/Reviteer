@@ -34,7 +34,7 @@ const entities: RawCadGraph['entities'] = [
   { id: 'xref-a', layer: 'XREF', type: 'LINE', xrefPath: 'site.dwg', points: [{x: -1000, y: -1000, z: 0}, {x: 15000, y: -1000, z: 0}] },
 ];
 export const previewFixture: FixtureViewportPreview = {
-  rawCadGraph: { sourceFileName: 'ksa-villa.dwg', units: 'mm', origin: {x: 0, y: 0, z: 0}, layers: ['A-WALL', 'S-GRID', 'XREF'].map(name => ({name, colorIndex: 7, isVisible: true})), entities, blocks: [] },
+  rawCadGraph: { sourceFileName: 'ksa-villa.dwg', units: 'mm', origin: {x: 0, y: 0, z: 0}, layers: ['A-WALL', 'S-GRID', 'XREF'].map(name => ({name, colorIndex: 7, isVisible: true})), entities, blocks: [], diagnostics: [] },
   semanticModel: {
     projectInfo: {name: 'KSA Villa', trueNorthAngleDeg: 0}, levels: [{id: levelId, name: 'Level 01 Ground', elevationMm: 0}],
     grids: [{id: 'g1', name: 'A', start: {x: 5000, y: 0}, end: {x: 5000, y: 10000}}], walls,

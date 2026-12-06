@@ -59,7 +59,7 @@ public sealed partial class GuidedQuestionService
             return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
 
         var unresolvedMappingCount = CountUnresolvedMappings(current);
-        var defaultedItemCount = CountDefaultedItems(current);
+        var defaultedItemCount = CountDefaultedItems(current) + intent.Session.ParkedDecisionCount;
         var unsupportedMappingAnswers = intent.Session.CountUnverifiedExistingMappingAnswers(mappingEvidence.VerifiedProfileEvidenceIds);
         var unresolvedCount = preflight.RedCount + preflight.TextReviewCount + unresolvedMappingCount +
             intent.Session.GetUnresolvedDecisions().Count + unsupportedMappingAnswers;

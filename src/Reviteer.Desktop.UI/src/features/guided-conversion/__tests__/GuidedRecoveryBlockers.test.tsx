@@ -109,14 +109,14 @@ it('recovery action for a mapping blocker hands off to Advanced', async () => {
     'ai.guidedQuestions', expect.objectContaining({ operation: 'handoff', intentId }), 120_000));
 });
 
-it('recheck action asks the host to continue the review', async () => {
+it('recheck action asks the host to revalidate the preview and overrides', async () => {
   const invoke = mockHost(recoverySnapshot('PreviewChanged', 'RecheckDrawing'));
   renderReview();
 
   fireEvent.click(await screen.findByRole('button', { name: 'Recheck drawing' }));
 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith(
-    'ai.guidedQuestions', expect.objectContaining({ operation: 'run', intentId }), 600_000));
+    'ai.guidedQuestions', expect.objectContaining({ operation: 'revalidate', intentId, operationId: expect.any(String) }), 120_000));
 });
 
 it('keeps a labelled fallback visible when SimplifiedRecovery has no blocker detail', async () => {

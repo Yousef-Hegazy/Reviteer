@@ -259,7 +259,7 @@ export function GuidedReview({
 
   function recoveryAction(action: GuidedRecoveryAction) {
     if (action === 'RecheckDrawing') {
-      retry();
+      recheck();
       return;
     }
     void handoff();
@@ -270,6 +270,15 @@ export function GuidedReview({
     mutation.mutate({ kind: 'run', locale: language, note: note.trim() || undefined }, {
       onSuccess: () => setNote(''),
     });
+  }
+
+  function recheck() {
+    if (!intent || !snapshot || busy) return;
+    if (budget?.status === 'Refused') {
+      mutation.mutate({ kind: 'prepare', intent, consent: true });
+      return;
+    }
+    mutation.mutate({ kind: 'recheck', locale: language });
   }
 
   function retry() {
