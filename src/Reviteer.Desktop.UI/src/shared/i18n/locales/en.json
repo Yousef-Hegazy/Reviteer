@@ -472,6 +472,10 @@
     "badge": "Bilingual & Theme Ready",
     "exportConfig": "Export Configuration (.json)",
     "exportedToast": "Settings configuration exported.",
+    "aiTrace": {
+      "title": "AI response capture is on",
+      "description": "AI replies, which can include text from your drawings, are saved locally for diagnostics. Files older than 7 days are removed automatically."
+    },
     "languageCard": {
       "title": "Language & Text Direction",
       "subtitle": "Configures bidirectional shaping, font stack, and logical layout",

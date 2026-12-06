@@ -309,7 +309,7 @@ public sealed class ViewportPreviewReliabilityTests
         {
             Directory.CreateDirectory(root);
             var cad = Path.Combine(root, "drawing.dxf");
-            var profile = Path.Combine(root, "profile.json");
+            var profile = Path.Combine(root, "profile.reviteer-profile.json");
             File.WriteAllText(cad, "cad");
             File.WriteAllText(profile, "{}");
             Guard = new TrustedPathGuard(Enum.GetValues<PipelineFileRole>().ToDictionary(role => role, _ => (IEnumerable<string>)[root]));

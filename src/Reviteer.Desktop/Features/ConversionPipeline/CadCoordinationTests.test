@@ -32,7 +32,7 @@ public sealed class CadCoordinationTests
         try
         {
             var token = TestContext.Current.CancellationToken;
-            var profilePath = Path.Combine(root, "profile.json");
+            var profilePath = Path.Combine(root, "profile.reviteer-profile.json");
             await File.WriteAllTextAsync(profilePath, "{}", token);
 
             // XREF file in meters with a colliding block name "ColSym" (600x600mm = 0.6x0.6m)

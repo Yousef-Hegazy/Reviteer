@@ -26,7 +26,7 @@ public sealed class SingleFloorSmokeTests
         try
         {
             var cad = Path.Combine(root, "floor.dxf");
-            var profile = Path.Combine(root, "profile.json");
+            var profile = Path.Combine(root, "profile.reviteer-profile.json");
             await File.WriteAllTextAsync(cad, "fixture", TestContext.Current.CancellationToken);
             await File.WriteAllTextAsync(profile, "{}", TestContext.Current.CancellationToken);
             var guard = new TrustedPathGuard(Enum.GetValues<PipelineFileRole>().ToDictionary(x => x, _ => (IEnumerable<string>)[root]));

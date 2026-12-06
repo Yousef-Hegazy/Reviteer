@@ -112,7 +112,7 @@ public sealed class TextDispositionTests
             root = Path.Combine(Path.GetTempPath(), $"reviteer-text-{Guid.NewGuid():N}");
             Directory.CreateDirectory(root);
             var cad = Path.Combine(root, "floor.dxf");
-            var profile = Path.Combine(root, "profile.json");
+            var profile = Path.Combine(root, "profile.reviteer-profile.json");
             var output = Path.Combine(root, "out.rvt");
             File.WriteAllText(cad, "cad");
             File.WriteAllText(profile, """{ "name": "Test", "layerMappings": { "wallsInterior": ["A-WALL"], "rooms": ["A-ROOM"] } }""");

@@ -3,8 +3,10 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+// style-src keeps 'unsafe-inline' deliberately: sonner and Radix scroll-lock inject <style> elements at runtime and React
+// uses style attributes (viewport sizing); a hash/nonce cannot cover those. Scripts stay strictly 'self'.
 const STRICT_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none';";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';";
 
 function buildOnlyCspPlugin(): Plugin {
   return {

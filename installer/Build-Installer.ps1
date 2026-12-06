@@ -69,7 +69,7 @@ try {
 
     Invoke-BuildStep dotnet @('publish', 'src/Reviteer.Desktop/Reviteer.Desktop.csproj',
         '-c', 'Release', '-r', 'win-x64', '--no-self-contained', '-o', $desktop)
-    foreach ($asset in @('Reviteer.Desktop.exe', 'wwwroot/index.html', 'Profiles/metric-residential.json',
+    foreach ($asset in @('Reviteer.Desktop.exe', 'wwwroot/index.html', 'Profiles/metric-residential.reviteer-profile.json',
             'templates/reviteer-starter-metric.rte')) {
         if (-not (Test-Path -LiteralPath (Join-Path $desktop $asset) -PathType Leaf)) {
             throw "Desktop publish is missing $asset."

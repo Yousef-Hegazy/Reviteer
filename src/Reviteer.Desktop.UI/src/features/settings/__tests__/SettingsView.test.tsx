@@ -47,6 +47,16 @@ describe('SettingsView bilingual & theme polish', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows a capture indicator only while AI response capture is enabled', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method: string) =>
+      method === 'diagnostics.aiTraceStatus'
+        ? { enabled: true }
+        : { autoCad: true, oda: false, winget: true },
+    );
+    renderSettings();
+    expect(await screen.findByText('AI response capture is on')).toBeInTheDocument();
+  });
+
   it('switches between English LTR and Arabic RTL via RadioGroup and updates document attributes', async () => {
     renderSettings();
 

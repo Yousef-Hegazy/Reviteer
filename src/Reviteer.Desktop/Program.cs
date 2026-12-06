@@ -29,6 +29,8 @@ public static partial class Program
         var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Reviteer.Desktop");
 
         using var cts = new CancellationTokenSource();
+        // Retention sweep of old AI diagnostic traces; runs off the UI thread and is best effort.
+        _ = serviceProvider.GetRequiredService<AiResponseTrace>().SweepAsync(cts.Token);
 
         var indexPath = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html");
         var app = new PhotinoApplication { NotificationsEnabled = false };
@@ -38,16 +40,25 @@ public static partial class Program
             .SetSize(new System.Drawing.Size(1366, 768))
             .Center();
 
+        window.SetGrantBrowserPermissions(false);
 #if DEBUG
         window.SetDevToolsEnabled(true);
 #else
         window.SetDevToolsEnabled(false);
+        window.SetContextMenuEnabled(false);
 #endif
 
         serviceProvider.GetRequiredService<NativeCadPicker>().Window = window;
 
 #if DEBUG
-        window.RegisterWebMessageReceivedHandler((_, message) => dispatcher.EnqueueRawMessage(message.Message));
+        var devPolicy = new DesktopNavigationPolicy(
+            new Uri(indexPath),
+            TryGetAllowedDevUri(out var allowedDevUri) ? allowedDevUri : null);
+        window.RegisterWebMessageReceivedHandler((_, message) =>
+        {
+            if (devPolicy.IsApplicationPage(message.Uri) || devPolicy.IsDevOrigin(message.Uri))
+                dispatcher.EnqueueRawMessage(message.Message);
+        });
 #else
         var policy = new DesktopNavigationPolicy(new Uri(indexPath));
         window.RegisterNavigationStartingHandler((_, navigation) => navigation.Cancel = !policy.CanNavigate(navigation.Uri));

@@ -435,12 +435,12 @@ public sealed class InteractiveHandlersTests
         public string Output => Path.Combine(Root, "result.rvt");
         public string State => Path.Combine(Root, "state");
         public TrustedPathGuard Guard { get; }
-        public ConversionRequest Request => new([Cad], Path.Combine(Root, "profile.json"), null, Output);
+        public ConversionRequest Request => new([Cad], Path.Combine(Root, "profile.reviteer-profile.json"), null, Output);
         public Fixture()
         {
             Directory.CreateDirectory(Root);
             File.WriteAllText(Cad, "cad");
-            File.WriteAllText(Path.Combine(Root, "profile.json"), "{\"name\":\"Test\"}");
+            File.WriteAllText(Path.Combine(Root, "profile.reviteer-profile.json"), "{\"name\":\"Test\"}");
             Guard = new TrustedPathGuard(Enum.GetValues<PipelineFileRole>().Where(x => x != PipelineFileRole.State).ToDictionary(x => x, _ => (IEnumerable<string>)[Root]));
         }
         public void Dispose() => Directory.Delete(Root, true);

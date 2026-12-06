@@ -716,7 +716,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(dir.FullName, "plan.dxf");
-            var profilePath = Path.Combine(dir.FullName, "profile.json");
+            var profilePath = Path.Combine(dir.FullName, "profile.reviteer-profile.json");
             var outputPath = Path.Combine(dir.FullName, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -978,7 +978,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(dir.FullName, "plan.dxf");
-            var profilePath = Path.Combine(dir.FullName, "profile.json");
+            var profilePath = Path.Combine(dir.FullName, "profile.reviteer-profile.json");
             var outputPath = Path.Combine(dir.FullName, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -1083,7 +1083,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var profilePath = Path.Combine(tempRoot, "profile.reviteer-profile.json");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
             var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
@@ -1173,7 +1173,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var profilePath = Path.Combine(tempRoot, "profile.reviteer-profile.json");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
             var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
@@ -1262,7 +1262,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var profilePath = Path.Combine(tempRoot, "profile.reviteer-profile.json");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
             var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
@@ -1452,7 +1452,7 @@ public sealed class AiProvidersTests
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             await File.WriteAllTextAsync(profilePath, "{}", ct);
             var outPath = Path.Combine(tempRoot, "out.rvt");
 
@@ -1942,7 +1942,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -2038,7 +2038,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath,
@@ -2133,7 +2133,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath,
@@ -2242,7 +2242,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath,
@@ -2335,7 +2335,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var profilePath = Path.Combine(tempRoot, "profile.reviteer-profile.json");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath,
                 """{"name":"Mapped test profile","layerMappings":{"wallsInterior":["A-WALL"]},"familyBindings":{},"fallbackFamily":"Default"}""", ct);
@@ -2441,7 +2441,7 @@ public sealed class AiProvidersTests
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             await File.WriteAllTextAsync(profilePath, "{}", ct);
             var outPath = Path.Combine(tempRoot, "out.rvt");
 
@@ -2662,7 +2662,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -2789,7 +2789,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var profilePath = Path.Combine(tempRoot, "profile.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -3054,7 +3054,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "profile.json");
+            var profilePath = Path.Combine(tempRoot, "profile.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -3150,7 +3150,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath,
@@ -3254,7 +3254,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath,
@@ -3352,7 +3352,7 @@ public sealed class AiProvidersTests
         try
         {
             var cadPath = Path.Combine(tempRoot, "plan.dxf");
-            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var profilePath = Path.Combine(tempRoot, "firm.reviteer-profile.json");
             var outputPath = Path.Combine(tempRoot, "out.rvt");
             await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
             await File.WriteAllTextAsync(profilePath, "{}", ct);
@@ -3628,5 +3628,31 @@ public sealed class AiProvidersTests
         public Task<BuildRevitModelResponse> BuildRevitAsync(
             SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
             Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("10.1.2.3", true)]
+    [InlineData("192.168.0.9", true)]
+    [InlineData("169.254.169.254", true)]
+    [InlineData("::1", true)]
+    [InlineData("fd00::1", true)]
+    [InlineData("::ffff:10.0.0.1", true)]
+    [InlineData("::ffff:127.0.0.1", true)]
+    [InlineData("::ffff:8.8.8.8", false)]
+    [InlineData("8.8.8.8", false)]
+    public void PrivateNetworkGuard_BlocksPrivateAndMappedAddresses(string address, bool blocked) =>
+        Assert.Equal(blocked, AiProviderCatalog.IsBlockedAddress(System.Net.IPAddress.Parse(address)));
+
+    [Fact]
+    public async Task PrivateNetworkGuard_BlocksDnsNamesThatResolveToLoopback()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        using var handler = new SocketsHttpHandler { ConnectCallback = PrivateNetworkConnectGuard.ConnectAsync };
+        using var client = new HttpClient(handler);
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetAsync($"http://localhost:{port}/", TestContext.Current.CancellationToken));
     }
 }

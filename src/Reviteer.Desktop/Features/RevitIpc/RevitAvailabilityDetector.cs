@@ -151,7 +151,7 @@ public sealed class RevitAvailabilityDetector(
                         new XAttribute("Type", "Application"),
                         new XElement("Name", "Reviteer Dev"),
                         new XElement("Assembly", stagedDll),
-                        new XElement("AddInId", "F8B5F81E-1B03-4975-BA5F-FF3E88D15F26"),
+                        new XElement("AddInId", "D2C6B7A4-5E1F-4C3A-9B8D-7A0E4F2C1B65"),
                         new XElement("FullClassName", "Reviteer.RevitBridge.ReviteerApplication"),
                         new XElement("VendorId", "RVTR"),
                         new XElement("VendorDescription", "Reviteer Revit bridge"))));
@@ -292,14 +292,17 @@ public sealed class RevitAvailabilityDetector(
     {
         var tfm = int.TryParse(version, out var year) && year >= 2027 ? "net10.0-windows" : "net8.0-windows";
         var baseDir = AppContext.BaseDirectory;
-        var candidates = new[]
+        var candidates = new List<string>
         {
             Path.Combine(baseDir, "RevitAddin", version),
             Path.Combine(baseDir, "revit-addin", version),
             Path.Combine(baseDir, "RevitAddin"),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "Reviteer.RevitBridge", "bin", "Release", tfm)),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "Reviteer.RevitBridge", "bin", "Debug", tfm)),
         };
+#if DEBUG
+        // Source-tree build output is only probed in developer builds; a packaged app never loads a stray dev add-in.
+        candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "Reviteer.RevitBridge", "bin", "Release", tfm)));
+        candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "Reviteer.RevitBridge", "bin", "Debug", tfm)));
+#endif
 
         return candidates.FirstOrDefault(dir =>
             Directory.Exists(dir) && File.Exists(Path.Combine(dir, "Reviteer.RevitBridge.dll")));

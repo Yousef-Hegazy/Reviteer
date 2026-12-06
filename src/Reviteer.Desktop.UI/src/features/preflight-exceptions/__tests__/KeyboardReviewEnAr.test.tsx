@@ -62,7 +62,7 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
     });
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
       if (method === 'revit.status') return { connected: true, version: '2027' };
-      if (method === 'profiles.list') return [{ id: 'metric-residential', name: 'Metric residential', path: 'Profiles/metric-residential.json' }];
+      if (method === 'profiles.list') return [{ id: 'metric-residential', name: 'Metric residential', path: 'Profiles/metric-residential.reviteer-profile.json' }];
       if (method === 'preflight.getDiagnostics') return buildFallbackPreflightSnapshot();
       return {};
     });
@@ -176,7 +176,7 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
       client.setQueryData(PREFLIGHT_QUERY_KEY, snapshot);
       vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
         if (method === 'revit.status') return { connected: true, version: '2027' };
-        if (method === 'profiles.list') return [{ id: 'metric-residential', name: 'Metric residential', path: 'Profiles/metric-residential.json' }];
+        if (method === 'profiles.list') return [{ id: 'metric-residential', name: 'Metric residential', path: 'Profiles/metric-residential.reviteer-profile.json' }];
         if (method === 'preflight.getDiagnostics') return snapshot;
         return {};
       });

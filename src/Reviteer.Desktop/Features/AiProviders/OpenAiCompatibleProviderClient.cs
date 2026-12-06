@@ -38,6 +38,7 @@ public sealed partial class OpenAiCompatibleProviderClient : IAiProviderClient, 
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                ConnectCallback = PrivateNetworkConnectGuard.ConnectAsync,
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
             };
             httpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };

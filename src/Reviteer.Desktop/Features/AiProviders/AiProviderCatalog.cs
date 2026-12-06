@@ -212,6 +212,17 @@ public static class AiProviderCatalog
             return false;
         }
 
+        return IsBlockedAddress(ip);
+    }
+
+    /// <summary>True for loopback, unspecified, link-local, private and CGNAT ranges; IPv4-mapped IPv6 is unmapped first.</summary>
+    public static bool IsBlockedAddress(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
         if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
         {
             return true;

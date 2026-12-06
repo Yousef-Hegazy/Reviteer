@@ -23,6 +23,7 @@ public sealed class CadCoordinationService(
 {
     private const double FarOriginThresholdMm = 1_000_000.0;
     private const int MaxIngestionParallelism = 4;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> hostDirectories = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<CadCoordinationDecision> InspectAsync(
         InspectCadCoordinationRequest request,
@@ -58,6 +59,10 @@ public sealed class CadCoordinationService(
         var profileDefaults = await LoadProfileDefaultsAsync(profilePath, cancellationToken).ConfigureAwait(false);
 
         var validatedPaths = cadPaths.Select(p => paths.Validate(p, PipelineFileRole.Cad)).ToArray();
+        foreach (var validatedPath in validatedPaths)
+        {
+            if (Path.GetDirectoryName(validatedPath) is { } hostDirectory) hostDirectories.TryAdd(hostDirectory, 0);
+        }
         var overridesByPath = BuildOverrideMap(overrides);
 
         var sharedXrefCache = new CadXrefCache();
@@ -355,12 +360,36 @@ public sealed class CadCoordinationService(
         return profile.Defaults ?? new FirmProfileDefaults();
     }
 
+    private bool IsUnderHostDirectory(string candidateFullPath)
+    {
+        var full = Path.GetFullPath(candidateFullPath);
+        return hostDirectories.Keys.Any(dir =>
+            full.StartsWith(Path.TrimEndingDirectorySeparator(dir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+    }
+
     private XrefPathValidationResult ValidateTrustedXref(string candidateFullPath)
     {
         try
         {
             var validated = paths.Validate(candidateFullPath, PipelineFileRole.Cad);
             return new XrefPathValidationResult(true, validated);
+        }
+        catch (UnauthorizedAccessException) when (IsUnderHostDirectory(candidateFullPath))
+        {
+            // Xrefs referenced by a user-selected drawing are host-derived, not UI-supplied, so trust that exact file only.
+            if (!File.Exists(candidateFullPath)) return new XrefPathValidationResult(true, Path.GetFullPath(candidateFullPath));
+            var extension = Path.GetExtension(candidateFullPath);
+            if (!extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase))
+                return new XrefPathValidationResult(false, null, "Xref has an unsupported extension.");
+            try
+            {
+                paths.RegisterFile(PipelineFileRole.Cad, candidateFullPath);
+                return new XrefPathValidationResult(true, paths.Validate(candidateFullPath, PipelineFileRole.Cad));
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                return new XrefPathValidationResult(false, null, ex.Message);
+            }
         }
         catch (FileNotFoundException)
         {
