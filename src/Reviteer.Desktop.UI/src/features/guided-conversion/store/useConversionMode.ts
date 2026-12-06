@@ -14,7 +14,7 @@ interface ConversionModeState {
 export const useConversionMode = create<ConversionModeState>()(
   persist(
     (set) => ({
-      mode: 'advanced',
+      mode: 'simplified',
       language: null,
       setMode: (mode) => set({ mode }),
       setLanguage: (language) => set({ language }),
