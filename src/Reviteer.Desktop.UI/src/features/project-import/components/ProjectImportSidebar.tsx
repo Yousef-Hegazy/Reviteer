@@ -13,6 +13,7 @@ import {
 import { useBuildAuthority } from '@/features/project-import/api/useBuildAuthority';
 import { BuildProgressSection } from '@/features/project-import/components/BuildProgressSection';
 import { CadFileCoordinationSheet } from '@/features/project-import/components/CadFileCoordinationSheet';
+import { getImportActionDisabledReason } from '@/features/project-import/components/importActionDisabledReason';
 import { CadIntakeSection } from '@/features/project-import/components/CadIntakeSection';
 import { CoordinationDecisionCard } from '@/features/project-import/components/CoordinationDecisionCard';
 import { FirmProfileSection } from '@/features/project-import/components/FirmProfileSection';
@@ -81,6 +82,23 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
   const isScopeBlocked = pendingScopeChanges > 0 || Boolean(scopeSyncError);
   const isCoordinationBlocked = Boolean(coordinationDecision && !coordinationDecision.canBuild);
   const canExecute = files.length > 0 && Boolean(selectedProfile) && !isBusy;
+  const actionDisabledReason = getImportActionDisabledReason({
+    hasFiles: files.length > 0,
+    hasProfile: Boolean(selectedProfile),
+    isBusy,
+    isMutationPending: startMutation.isPending || reviewMutation.isPending || validateMutation.isPending,
+    isScopeBlocked,
+    isCoordinationBlocked,
+  });
+  const actionDisabledText = actionDisabledReason
+    ? t(`projectImport.disabledReason${{
+        noDrawing: 'NoDrawing',
+        noProfile: 'NoProfile',
+        busy: 'Busy',
+        scope: 'Scope',
+        coordination: 'Coordination',
+      }[actionDisabledReason]}`)
+    : null;
 
   const handleConvert = () => {
     if (!request || !inputKey || isBusy || startMutation.isPending || reviewMutation.isPending || isCoordinationBlocked) {
@@ -298,7 +316,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
           </div>
         </TabsContent>
 
-        <div data-testid="project-import-action-dock" className="flex shrink-0 items-center gap-2 border-t border-border bg-card p-3">
+        <div data-testid="project-import-action-dock" className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card p-3">
           <Button
             type="button"
             className="min-w-0 flex-1 text-xs"
@@ -325,6 +343,11 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
             <CheckSquare className="size-3.5" aria-hidden="true" />
             <span>{t('projectImport.validate')}</span>
           </Button>
+          {actionDisabledText && (
+            <p data-testid="project-import-action-reason" className="w-full text-xs text-muted-foreground text-start">
+              {actionDisabledText}
+            </p>
+          )}
         </div>
       </Tabs>
 
