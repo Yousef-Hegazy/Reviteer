@@ -144,9 +144,10 @@ public static partial class CadOpeningExtractor
             .ToArray();
 
         var pairs = new List<(int I, int J, double Width)>();
+        var jambGrid = BuildGrid(jambs.Select(x => x.Mid).ToArray(), MaxOpeningWidthMm);
         for (var i = 0; i < jambs.Length; i++)
         {
-            for (var j = i + 1; j < jambs.Length; j++)
+            foreach (var j in Neighbours(jambGrid, jambs[i].Mid, MaxOpeningWidthMm, i))
             {
                 if (jambs[i].Cat != jambs[j].Cat) continue;
                 if (AxialAngleDiffDeg(jambs[i].AngleDeg, jambs[j].AngleDeg) > 10.0) continue;
@@ -188,18 +189,21 @@ public static partial class CadOpeningExtractor
             .OrderBy(x => x.Entity.Id, StringComparer.Ordinal)
             .ToArray();
 
+        const double winGroupRadiusMm = 300.0;
+        var winGrid = BuildGrid(winLines.Select(x => new Point2((x.A.X + x.B.X) * 0.5, (x.A.Y + x.B.Y) * 0.5)).ToArray(), winGroupRadiusMm);
         for (var i = 0; i < winLines.Length; i++)
         {
             if (consumed.Contains(winLines[i].Entity.Id)) continue;
             var group = new List<int> { i };
-            for (var j = i + 1; j < winLines.Length; j++)
+            var winMid = new Point2((winLines[i].A.X + winLines[i].B.X) * 0.5, (winLines[i].A.Y + winLines[i].B.Y) * 0.5);
+            foreach (var j in Neighbours(winGrid, winMid, winGroupRadiusMm, i))
             {
                 if (consumed.Contains(winLines[j].Entity.Id)) continue;
                 if (AxialAngleDiffDeg(winLines[i].AngleDeg, winLines[j].AngleDeg) > 5.0) continue;
                 if (Math.Abs(winLines[i].Len - winLines[j].Len) > 50.0) continue;
                 var midI = new Point2((winLines[i].A.X + winLines[i].B.X) * 0.5, (winLines[i].A.Y + winLines[i].B.Y) * 0.5);
                 var midJ = new Point2((winLines[j].A.X + winLines[j].B.X) * 0.5, (winLines[j].A.Y + winLines[j].B.Y) * 0.5);
-                if (Dist(midI, midJ) <= 300.0) group.Add(j);
+                if (Dist(midI, midJ) <= winGroupRadiusMm) group.Add(j);
             }
 
             if (group.Count >= 2)
@@ -402,6 +406,32 @@ public static partial class CadOpeningExtractor
     }
 
     private static Point2 P2(Point3 p) => new(p.X, p.Y);
+    private static Dictionary<(long X, long Y), List<int>> BuildGrid(Point2[] points, double cell)
+    {
+        var grid = new Dictionary<(long X, long Y), List<int>>();
+        for (var i = 0; i < points.Length; i++)
+        {
+            var key = ((long)Math.Floor(points[i].X / cell), (long)Math.Floor(points[i].Y / cell));
+            if (!grid.TryGetValue(key, out var list)) grid[key] = list = [];
+            list.Add(i);
+        }
+        return grid;
+    }
+
+    /// <summary>Indices greater than <paramref name="after"/> in the 3x3 cells around the point, ascending.</summary>
+    private static List<int> Neighbours(Dictionary<(long X, long Y), List<int>> grid, Point2 point, double cell, int after)
+    {
+        var cx = (long)Math.Floor(point.X / cell);
+        var cy = (long)Math.Floor(point.Y / cell);
+        var result = new List<int>();
+        for (var dx = -1; dx <= 1; dx++)
+            for (var dy = -1; dy <= 1; dy++)
+                if (grid.TryGetValue((cx + dx, cy + dy), out var list))
+                    foreach (var k in list) if (k > after) result.Add(k);
+        result.Sort();
+        return result;
+    }
+
     private static double Dist(Point2 a, Point2 b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
     [GeneratedRegex(@"(\d+(?:\.\d+)?)", RegexOptions.CultureInvariant)]
