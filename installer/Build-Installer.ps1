@@ -38,6 +38,22 @@ function Invoke-BuildStep([string]$Executable, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$Executable failed with exit code $LASTEXITCODE." }
 }
 
+# Optional code signing. Set REVITEER_SIGN_THUMBPRINT to a certificate thumbprint in the
+# current user/machine store; REVITEER_SIGN_TIMESTAMP_URL overrides the RFC 3161 timestamp server.
+$signThumbprint = $env:REVITEER_SIGN_THUMBPRINT
+$signTimestamp = if ($env:REVITEER_SIGN_TIMESTAMP_URL) { $env:REVITEER_SIGN_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+$signTool = $null
+if ($signThumbprint) {
+    if ($signThumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw 'REVITEER_SIGN_THUMBPRINT must be a 40-character SHA-1 thumbprint.' }
+    $signTool = if ($env:REVITEER_SIGNTOOL) { $env:REVITEER_SIGNTOOL } else { (Get-Command signtool.exe -ErrorAction Stop).Source }
+} else {
+    Write-Warning 'REVITEER_SIGN_THUMBPRINT is not set; the installer and binaries will be UNSIGNED.'
+}
+
+function Get-SignArguments([string[]]$Files) {
+    @('sign', '/sha1', $signThumbprint, '/fd', 'SHA256', '/tr', $signTimestamp, '/td', 'SHA256') + $Files
+}
+
 $stage = Join-Path $root "artifacts/installer/$([guid]::NewGuid())"
 $desktop = Join-Path $stage 'desktop'
 Push-Location $root
@@ -70,11 +86,22 @@ try {
         }
     }
 
+    $compilerArgs = @("/DPayloadRoot=$stage", "/DReleaseVersion=$Version")
+    if ($signTool) {
+        $binaries = @(Get-ChildItem -Path $stage -Recurse -File |
+            Where-Object { $_.Name -like 'Reviteer*.exe' -or $_.Name -like 'Reviteer*.dll' } |
+            ForEach-Object FullName)
+        Invoke-BuildStep $signTool (Get-SignArguments $binaries)
+        # Inno Setup signs the setup and uninstaller through this named tool; $f is the file.
+        $signCommand = "`"$signTool`" sign /sha1 $signThumbprint /fd SHA256 /tr $signTimestamp /td SHA256 `$f"
+        $compilerArgs += @('/DSignToolName=reviteersign', "/Sreviteersign=$signCommand")
+    }
+
     $output = Join-Path $stage 'setup'
-    Invoke-BuildStep $compilerPath @("/DPayloadRoot=$stage", "/DReleaseVersion=$Version", "/O$output",
-        (Join-Path $PSScriptRoot 'Reviteer.iss'))
+    Invoke-BuildStep $compilerPath ($compilerArgs + @("/O$output", (Join-Path $PSScriptRoot 'Reviteer.iss')))
     $setup = Get-Item -LiteralPath (Join-Path $output "Reviteer-Setup-$Version.exe")
     if ($setup.Length -ge 120000000) { throw "Installer exceeds the 120 MB limit ($($setup.Length) bytes)." }
+    if ($signTool) { Invoke-BuildStep $signTool @('verify', '/pa', $setup.FullName) }
     Write-Host "Installer at $($setup.FullName) ($($setup.Length) bytes)."
 } finally {
     Pop-Location

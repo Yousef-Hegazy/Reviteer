@@ -36,3 +36,11 @@ The script prints the output path under artifacts/installer and checks that the 
 4. Uninstall and verify that the Reviteer manifests are removed and unrelated add-ins are preserved. Repeat setup after updating Revit across a .5 boundary to verify the manifest points to the new runtime.
 
 [Autodesk .NET 10 transition guidance](https://help.autodesk.com/view/RVT/2025/ENU/?caas=caas%2Fsfdcarticles%2Fsfdcarticles%2FRevit--Requirements-for-products-affected-by-the-Microsoft--NET-10-transition.html)
+
+## Code signing (optional)
+
+Set REVITEER_SIGN_THUMBPRINT to the SHA-1 thumbprint of a code-signing certificate in your certificate store before running the build script. The script then signs the Reviteer executables and DLLs, the setup, and the uninstaller (SignedUninstaller=yes) with SignTool and verifies the setup. Optional: REVITEER_SIGNTOOL (path to signtool.exe) and REVITEER_SIGN_TIMESTAMP_URL. Without the thumbprint the build warns and produces unsigned output. The certificate is not stored in this repository.
+
+## Runtime check and upgrades
+
+Setup detects the x64 .NET 10 Desktop Runtime and offers to open the download page when it is missing (silent installs only log it). Setup warns when Revit is running and uses Inno Setup CloseApplications to close apps that lock Reviteer files. Uninstall asks whether to delete %LOCALAPPDATA%\Reviteer (default No; silent uninstall keeps the data).

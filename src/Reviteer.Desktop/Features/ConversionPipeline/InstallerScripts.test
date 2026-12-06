@@ -1,0 +1,42 @@
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class InstallerScriptTests
+{
+    private static string Read(string name)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Reviteer.sln")))
+            dir = dir.Parent;
+        var root = dir?.FullName ?? throw new DirectoryNotFoundException("Could not locate Reviteer.sln");
+        return File.ReadAllText(Path.Combine(root, "installer", name));
+    }
+
+    [Fact]
+    public void SetupChecksDesktopRuntimeAndWarnsWhenRevitRuns()
+    {
+        var iss = Read("Reviteer.iss");
+        Assert.Contains("function InitializeSetup", iss);
+        Assert.Contains("Microsoft.WindowsDesktop.App", iss);
+        Assert.Contains("IsRevitRunning", iss);
+    }
+
+    [Fact]
+    public void SetupClosesApplicationsSignsUninstallerAndOffersDataCleanup()
+    {
+        var iss = Read("Reviteer.iss");
+        Assert.Contains("CloseApplications=yes", iss);
+        Assert.Contains("SignedUninstaller=yes", iss);
+        Assert.Contains("CurUninstallStepChanged", iss);
+        Assert.Contains("{localappdata}\\Reviteer", iss);
+    }
+
+    [Fact]
+    public void BuildScriptSignsOnlyWhenThumbprintIsConfigured()
+    {
+        var ps1 = Read("Build-Installer.ps1");
+        Assert.Contains("REVITEER_SIGN_THUMBPRINT", ps1);
+        Assert.Contains("SignToolName", ps1);
+    }
+}

@@ -18,6 +18,13 @@ OutputBaseFilename=Reviteer-Setup-{#ReleaseVersion}
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\desktop\Reviteer.Desktop.exe
+CloseApplications=yes
+CloseApplicationsFilter=Reviteer.Desktop.exe,Reviteer.RevitBridge.dll
+RestartApplications=no
+SignedUninstaller=yes
+#ifdef SignToolName
+SignTool={#SignToolName}
+#endif
 
 [Files]
 Source: "{#PayloadRoot}\desktop\*"; DestDir: "{app}\desktop"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -30,6 +37,75 @@ Source: "{tmp}\2027.addin"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2027";
 Name: "{userprograms}\Reviteer"; Filename: "{app}\desktop\Reviteer.Desktop.exe"; WorkingDir: "{app}\desktop"
 
 [Code]
+const
+  DotNetDownloadUrl = 'https://dotnet.microsoft.com/download/dotnet/10.0/runtime';
+
+function HasDesktopRuntime10(): Boolean;
+var
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  if RegGetValueNames(HKLM64, 'SOFTWARE\dotnet\Setup\InstalledVersionsd\sharedfx\Microsoft.WindowsDesktop.App', Names) then
+    for I := 0 to GetArrayLength(Names) - 1 do
+      if Pos('10.', Names[I]) = 1 then
+      begin
+        Result := True;
+        Exit;
+      end;
+end;
+
+function IsRevitRunning(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\cmd.exe'),
+    '/C tasklist /FI "IMAGENAME eq Revit.exe" /NH | find /I "Revit.exe"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+function InitializeSetup(): Boolean;
+var
+  ErrorCode: Integer;
+begin
+  Result := True;
+  if not HasDesktopRuntime10() then
+  begin
+    Log('.NET 10 Desktop Runtime (x64) was not found.');
+    if not WizardSilent() then
+      if MsgBox('Reviteer needs the x64 .NET 10 Desktop Runtime, which was not found on this PC. ' +
+          'Reviteer will not start without it.' + #13#10#13#10 +
+          'Open the Microsoft download page now and cancel setup? Choose No to install anyway and add the runtime later.',
+          mbConfirmation, MB_YESNO) = IDYES then
+      begin
+        ShellExec('open', DotNetDownloadUrl, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+        Result := False;
+        Exit;
+      end;
+  end;
+  if IsRevitRunning() then
+  begin
+    Log('Revit is running; its Reviteer add-in files may be locked.');
+    if not WizardSilent() then
+      MsgBox('Revit is running. Close Revit before continuing so setup can update the Reviteer add-in. ' +
+        'Setup will offer to close applications that lock Reviteer files.', mbInformation, MB_OK);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  DataDir := ExpandConstant('{localappdata}\Reviteer');
+  if UninstallSilent() or not DirExists(DataDir) then
+    Exit;
+  if MsgBox('Also delete your Reviteer settings, templates, overrides and logs in' + #13#10 +
+      DataDir + '?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    DelTree(DataDir, True, True, True);
+end;
+
 function RevitRuntime(const ExePath: String; Year: Integer): String;
 var
   Major, Minor, Revision, Build: Word;
