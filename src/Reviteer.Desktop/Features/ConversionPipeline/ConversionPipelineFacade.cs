@@ -167,10 +167,10 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                     throw new InvalidOperationException("NO_MAPPED_ELEMENTS");
                 await channel.Writer.WriteAsync(new("Enrichment", 50), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                // Recheck immediately before passing file names to the separate Revit process.
+                // Re-validate the path only. The authoritative exists check is atomic inside the Revit
+                // bridge (SaveAs without OverwriteExistingFile), so a second File.Exists here would just
+                // be a check-then-save race (CORE-29). The first check above stays as fail-fast UX.
                 output = paths.Validate(output, PipelineFileRole.Output);
-                if (!request.OverwriteExisting && File.Exists(output))
-                    throw new OutputFileExistsException(output);
                 if (template is not null) template = paths.Validate(template, PipelineFileRole.Template);
                 await channel.Writer.WriteAsync(new("RevitBridge", 75), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -187,6 +187,9 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 }, (this, channel.Writer));
                 cancellationToken.ThrowIfCancellationRequested();
                 var result = await stages.BuildRevitAsync(model, template, output, settings, request.OverwriteExisting, request.JobId, CancellationToken.None).ConfigureAwait(false);
+                if (!result.Succeeded && !request.OverwriteExisting
+                    && result.Errors.Any(e => e.StartsWith("OUTPUT_FILE_EXISTS", StringComparison.Ordinal)))
+                    throw new OutputFileExistsException(output);
                 if (!result.Succeeded && cancellationToken.IsCancellationRequested
                     && result.Errors.Any(e => e.StartsWith("BUILD_CANCELLED", StringComparison.Ordinal)))
                     throw new OperationCanceledException(cancellationToken);

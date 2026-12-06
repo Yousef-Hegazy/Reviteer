@@ -340,8 +340,8 @@ public sealed class ConversionPipelineTests
 
         var resolved = OutputPathResolver.ResolveForCadPaths(fixture.Request.CadPaths, fixture.Guard);
         Assert.True(resolved.DefaultOutputExists);
-        Assert.Equal(existingDefault, resolved.AutoRenamedFrom);
-        Assert.EndsWith("drawing_reviteer.rvt", resolved.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(resolved.AutoRenamedFrom);
+        Assert.Equal(existingDefault, resolved.OutputPath);
 
         var stages = new FakeStages();
         var facade = new ConversionPipelineFacade(fixture.Guard, stages);
@@ -350,6 +350,32 @@ public sealed class ConversionPipelineTests
             facade.ConvertAsync(collidingRequest, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Null(stages.Output);
         Assert.Equal("existing-rvt", await File.ReadAllTextAsync(existingDefault, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task FacadeMapsBridgeOutputFileExistsInsteadOfRacingAFileExistsRecheck()
+    {
+        using var fixture = new Fixture();
+        // Output does not exist at the early check; the bridge (atomic SaveAs) reports it was created meanwhile.
+        var stages = new OutputRaceStages();
+        var facade = new ConversionPipelineFacade(fixture.Guard, stages);
+        await Assert.ThrowsAsync<OutputFileExistsException>(() =>
+            facade.ConvertAsync(fixture.Request, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal(1, stages.BuildCalls);
+    }
+
+    private sealed class OutputRaceStages : IConversionStages
+    {
+        public int BuildCalls { get; private set; }
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph()]);
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides overrides, CancellationToken token) =>
+            Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((new SemanticBuildingModel { Walls = [new WallElement("wall", "level", new Point2(0, 0), new Point2(1000, 0), 200, 3000)] }, [], []));
+        public Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? template, string output, ConversionOverrides settings, CancellationToken token)
+        {
+            BuildCalls++;
+            return Task.FromResult(new BuildRevitModelResponse(false, null, [], [], [$"OUTPUT_FILE_EXISTS: Refusing to overwrite existing Revit file '{output}'."], 0));
+        }
     }
 
     [Fact]

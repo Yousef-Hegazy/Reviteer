@@ -104,6 +104,7 @@ export function AmberExceptionDrawer() {
   const hostPreviewRevision = useProjectImportStore((s) => s.hostPreviewRevision);
   const reviewedFingerprint = useProjectImportStore((s) => s.reviewedFingerprint);
   const outputPath = useProjectImportStore((s) => s.outputPath);
+  const overwriteApprovedForPath = useProjectImportStore((s) => s.overwriteApprovedPath === s.outputPath);
   const hasCurrentBuildReview = Boolean(
     buildReview &&
     inputKey &&
@@ -365,7 +366,8 @@ export function AmberExceptionDrawer() {
       }
     }
     setBlockedReason(null);
-    if (hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved) {
+    const overwriteApproved = useProjectImportStore.getState().overwriteApprovedPath === outputPath;
+    if (hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved && !overwriteApproved) {
       browseOutputMutation.mutate(outputPath);
       return;
     }
@@ -376,7 +378,7 @@ export function AmberExceptionDrawer() {
       : state.inputKey === inputKey && state.intentId && (!guidedIntentId || guidedIntentId === state.intentId)
         ? state.intentId
         : guidedIntentId ?? crypto.randomUUID();
-    startMutation.mutate({ intentId, inputKey }, {
+    startMutation.mutate({ intentId, inputKey, overwriteExisting: overwriteApproved }, {
       onSuccess: closeDrawer,
       onError: (buildError) => {
         if (buildError instanceof Error && buildError.message.startsWith('REVALIDATION_REQUIRED:')) {
@@ -708,7 +710,7 @@ export function AmberExceptionDrawer() {
               onClick={handleAcceptAndBuild}
               className="flex-1 text-xs"
             >
-              {hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved
+              {hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved && !overwriteApprovedForPath
                 ? t('projectImport.changeOutput')
                 : t('preflight.acceptAndBuild')}
             </Button>
