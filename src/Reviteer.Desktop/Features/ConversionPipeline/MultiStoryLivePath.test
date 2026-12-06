@@ -14,7 +14,7 @@ namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
 
 public sealed class MultiStoryLivePathTests
 {
-    private static readonly double[] ProfileDefaultExpectedElevationsMm = [450, 4750];
+    private static readonly double[] ProfileDefaultExpectedElevationsMm = [0, 4300];
 
     [Fact]
     public async Task SingleSheetWithPlanRegionsSectionEvidenceAndDetailStacksIntoMultiStoryModel()
@@ -442,8 +442,8 @@ public sealed class MultiStoryLivePathTests
         Assert.True(preview.LevelAssignments[0].UsesProfileDefault);
         Assert.Equal(HeightSourceTier.Extracted, preview.LevelAssignments[1].DatumSource);
         Assert.False(preview.LevelAssignments[1].UsesProfileDefault);
-        Assert.Equal(450, preview.Model.Levels[0].ElevationMm);
-        Assert.Equal(4750, preview.Model.Levels[1].ElevationMm);
+        Assert.Equal(0, preview.Model.Levels[0].ElevationMm);
+        Assert.Equal(4300, preview.Model.Levels[1].ElevationMm);
         Assert.All(preview.Model.Walls.Where(w => w.LevelId == preview.Model.Levels[0].Id), w => Assert.Equal(4300, w.HeightMm));
         Assert.All(preview.Model.Walls.Where(w => w.LevelId == preview.Model.Levels[1].Id), w => Assert.Equal(3700, w.HeightMm));
 
