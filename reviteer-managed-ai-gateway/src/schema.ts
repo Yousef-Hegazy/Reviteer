@@ -33,4 +33,5 @@ export const attempts = pgTable('managed_attempts', {
   attemptId: text().notNull(),
   ceiling: integer().notNull(),
   spent: integer(),
+  claimedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (table) => [primaryKey({ columns: [table.accountId, table.jobId, table.attemptId] })])

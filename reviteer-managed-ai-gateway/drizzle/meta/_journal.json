@@ -15,6 +15,13 @@
       "when": 1796441243427,
       "tag": "0001_sturdy_aqueduct",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796593746729,
+      "tag": "0002_jittery_black_widow",
+      "breakpoints": true
     }
   ]
 }
