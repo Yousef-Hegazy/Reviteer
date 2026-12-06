@@ -52,6 +52,34 @@ public sealed class AiProvidersTests
     }
 
     [Fact]
+    public async Task ManagedBudgetReservesUnderFreshGatewayJobIdAfterClose()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var jobIds = new List<string>();
+        using var handler = new StubHttpMessageHandler((request, requestBody, _) =>
+        {
+            jobIds.Add($"{request.RequestUri!.AbsolutePath}:{JsonNode.Parse(requestBody!)!["jobId"]}");
+            var path = request.RequestUri.AbsolutePath;
+            if (path.EndsWith("/close", StringComparison.Ordinal)) return new HttpResponseMessage(HttpStatusCode.NoContent);
+            // The first reserve disagrees with its quote, which makes the client close the job.
+            var estimate = path.EndsWith("/reserve", StringComparison.Ordinal) && jobIds.Count == 2 ? 40000 : 50000;
+            return JsonResponse(HttpStatusCode.OK, $$"""{"estimatedMicroUsd":{{estimate}},"remainingJobs":3,"rateVersion":"r1"}""");
+        });
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), handler);
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: "session-test", hardwareFingerprintHash: new string('a', 64));
+
+        await client.QuoteAndReserveManagedJobAsync("intent-1", 128_000, 4_096, 3, context, ct);
+        await client.QuoteAndReserveManagedJobAsync("intent-1", 128_000, 4_096, 3, context, ct);
+
+        Assert.Equal(
+            ["/v1/ai/quote:intent-1", "/v1/ai/reserve:intent-1", "/v1/ai/close:intent-1",
+             "/v1/ai/quote:intent-1-r1", "/v1/ai/reserve:intent-1-r1"],
+            jobIds);
+    }
+
+    [Fact]
     public void CatalogExposesManagedAndPersonalProvidersAndBlocksUnsafeEndpoints()
     {
         var providers = AiProviderCatalog.GetProviders();

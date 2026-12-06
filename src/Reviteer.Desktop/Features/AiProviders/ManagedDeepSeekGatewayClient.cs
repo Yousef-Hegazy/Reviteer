@@ -136,7 +136,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
         var proxyUri = new Uri($"{options.ProxyBaseUrl!.TrimEnd('/')}/v1/ai/chat", UriKind.Absolute);
         var payload = new JsonObject
         {
-            ["jobId"] = request.JobId,
+            ["jobId"] = GatewayJobId(request.JobId),
             ["model"] = request.ModelId,
             ["maxOutputTokens"] = Math.Clamp(request.MaxOutputTokens, 16, MaximumManagedOutputTokens),
             ["responseFormat"] = request.ResponseFormat == AiResponseFormatKind.JsonObject ? "json_object" : "text"
