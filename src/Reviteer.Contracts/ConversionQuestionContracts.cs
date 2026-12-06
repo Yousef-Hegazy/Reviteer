@@ -3,15 +3,15 @@ using System.Text.Json.Serialization;
 namespace Reviteer.Contracts;
 
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedQuestionAction>))]
-public enum GuidedQuestionAction { Resolve, Verify, Defer }
+public enum GuidedQuestionAction { Resolve, Verify, Wait, ProposePartialExport, Defer }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedDecisionStatus>))]
-public enum GuidedDecisionStatus { Open, VerificationPending, Resolved, Deferred, Blocked }
+public enum GuidedDecisionStatus { Open, VerificationPending, LocalReviewRequired, Resolved, Deferred, Blocked }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentState>))]
-public enum GuidedIntentState { Preparing, AwaitingAnswer, Checking, ReadyForApproval, AdvancedRequired, Building, Completed, Retryable, Failed, Cancelled }
+public enum GuidedIntentState { Preparing, AwaitingAnswer, Checking, SimplifiedRecovery, ReadyForApproval, AdvancedRequired, Building, Completed, Retryable, Failed, Cancelled }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentReason>))]
-public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable, MappingReviewRequired }
+public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable, MappingReviewRequired, PartialExportApprovalRequired }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedNextAction>))]
-public enum GuidedNextAction { None, AnswerQuestion, ContinueCheck, ReviewInAdvanced, ApproveBuild, MonitorBuild, Retry }
+public enum GuidedNextAction { None, AnswerQuestion, ContinueCheck, ResolveLocalBlocker, ReviewPartialExport, ReviewInAdvanced, ApproveBuild, MonitorBuild, Retry }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedDeliveryMode>))]
 public enum GuidedDeliveryMode { NativeEvents, AppManagedBatch }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedBudgetStatus>))]
@@ -20,6 +20,12 @@ public enum GuidedBudgetStatus { Admitted, Refused }
 public enum GuidedQuestionOptionEffect { Unverified, KeepExistingMapping, ChangeMapping, Exclude }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedMappingSource>))]
 public enum GuidedMappingSource { Unknown, ExistingProfileRules, ReviewedLocalOverrides, ExistingProfileRulesAndReviewedOverrides }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedBuildScopeState>))]
+public enum GuidedBuildScopeState { FullBuildRequired, PartialExportProposed, PartialExportApproved }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedRecoveryBlockerKind>))]
+public enum GuidedRecoveryBlockerKind { NoBuildableGeometry, MissingMapping, MissingEvidence, VerificationPending, MappingReview, ExcludedContent, BuildPlanUnavailable, PreviewChanged }
+[JsonConverter(typeof(JsonStringEnumConverter<GuidedRecoveryAction>))]
+public enum GuidedRecoveryAction { ConfirmMapping, ProvideVerifiedInformation, RecheckDrawing }
 
 public sealed record ConversionQuestionOption(
     string Id,
@@ -81,6 +87,31 @@ public sealed record GuidedBuildPlanSummary(
     int VerifiedProfileMappingCount,
     int VerifiedOverrideMappingCount);
 
+public sealed record GuidedRecoveryBlocker(
+    GuidedRecoveryBlockerKind Kind,
+    string? CadLayerName,
+    IReadOnlyList<string> SourceElementIds,
+    string? SuggestedCategory,
+    string? VerificationTask,
+    GuidedRecoveryAction NextAction);
+
+public sealed record GuidedPartialExportProposal(
+    long PreviewRevision,
+    int BuildableGeometryCount,
+    IReadOnlyList<string> BuiltCategories,
+    int ExcludedElementCount,
+    IReadOnlyList<string> ExcludedCadLayerNames,
+    bool HasPartialContent,
+    bool RequiresExplicitApproval,
+    bool Approved);
+
+public sealed record GuidedSimplifiedRecovery(
+    bool QuestionLimitReached,
+    bool FullBuildRequired,
+    GuidedBuildScopeState BuildScope,
+    GuidedRecoveryBlocker? FirstBlocker,
+    GuidedPartialExportProposal? PartialExportProposal);
+
 public sealed record GuidedIntentSnapshot(
     int Version,
     string IntentId,
@@ -98,7 +129,8 @@ public sealed record GuidedIntentSnapshot(
     AiProviderErrorCode ErrorCode = AiProviderErrorCode.None,
     bool Retryable = false,
     GuidedBuildPlanSummary? BuildPlan = null,
-    GuidedBudgetSnapshot? Budget = null);
+    GuidedBudgetSnapshot? Budget = null,
+    GuidedSimplifiedRecovery? SimplifiedRecovery = null);
 
 public sealed record GuidedQuestionAnswerRequest(
     string IntentId,

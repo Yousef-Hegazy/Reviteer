@@ -19,7 +19,8 @@ public sealed class ConversionQuestionsTests
         Assert.Empty(intent.Accept(Question(1), incremental: true, EvidenceIds));
         Assert.True(intent.Answer("decision-1", "verify"));
         Assert.Empty(intent.Accept($$"""{"version":1,"questions":[{{Question(6)}}]}""", incremental: false, EvidenceIds));
-        Assert.True(intent.RequiresAdvancedReview);
+        Assert.False(intent.RequiresAdvancedReview);
+        Assert.Equal(5, intent.GetHistory().Count);
     }
 
     [Fact]
@@ -107,6 +108,35 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(5, session.GetQuestionRecords().Select(question => question.DecisionId).Distinct(StringComparer.Ordinal).Count());
     }
 
+    [Fact]
+    public void RecordedLegacyQuestionsInferStableIdsAndReservedActionsFromOptionIds()
+    {
+        const string question = """{"version":1,"id":"build-scope","order":1,"dependencyIds":[],"prompt":"How should the current scope proceed?","options":[{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"opt-verify","label":"Verify the wall evidence"},{"id":"opt-partial","label":"Allow partial export"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-wait","rationale":"The host needs a local decision","evidenceIds":[],"uncertainty":null}""";
+        var waitSession = new ConversionQuestionSession();
+
+        var accepted = Assert.Single(waitSession.Accept(question, incremental: true, EvidenceIds));
+
+        Assert.Equal("build-scope", accepted.DecisionId);
+        Assert.Equal(GuidedQuestionAction.Wait, Assert.Single(accepted.Options.Where(option => option.Id == "opt-wait")).Action);
+        Assert.Equal(GuidedQuestionAction.Verify, Assert.Single(accepted.Options.Where(option => option.Id == "opt-verify")).Action);
+        Assert.False(string.IsNullOrWhiteSpace(accepted.Options.Single(option => option.Id == "opt-verify").VerificationTask));
+        Assert.Equal(GuidedQuestionAction.ProposePartialExport, Assert.Single(accepted.Options.Where(option => option.Id == "opt-partial")).Action);
+        Assert.Equal(GuidedQuestionAction.Defer, Assert.Single(accepted.Options.Where(option => option.Id == "defer")).Action);
+
+        Assert.True(waitSession.Answer("build-scope", "opt-wait", cardRevision: 1));
+        Assert.False(waitSession.RequiresAdvancedReview);
+    }
+
+    [Fact]
+    public void RecordedReservedActionCannotBeReboundToProviderHandoff()
+    {
+        const string conflicting = """{"version":1,"id":"build-scope","decisionId":"build-scope","order":1,"dependencyIds":[],"prompt":"How should the current scope proceed?","options":[{"id":"opt-wait","label":"Wait — resolve all layers before building","action":"defer"},{"id":"opt-partial","label":"Allow partial export"}],"recommendedOptionId":"opt-wait","rationale":"The host needs a local decision","evidenceIds":[],"uncertainty":null}""";
+        var session = new ConversionQuestionSession();
+
+        Assert.Throws<System.Text.Json.JsonException>(() => session.Accept(conflicting, incremental: true, EvidenceIds));
+        Assert.Empty(session.GetHistory());
+    }
+
     private static readonly IReadOnlySet<string> EvidenceIds = new HashSet<string>(["A-WALL"], StringComparer.Ordinal);
 
     private static string Question(int order, string? dependencyId = null)
@@ -114,7 +144,7 @@ public sealed class ConversionQuestionsTests
         var dependencies = dependencyId is null
             ? "[]"
             : System.Text.Json.JsonSerializer.Serialize(new[] { dependencyId });
-        return $$"""{"version":1,"id":"decision-{{order}}","decisionId":"decision-{{order}}","order":{{order}},"dependencyIds":{{dependencies}},"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use selected option","action":"resolve"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
+        return $$"""{"version":1,"id":"decision-{{order}}","decisionId":"decision-{{order}}","order":{{order}},"dependencyIds":{{dependencies}},"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use selected option","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
     }
 
     [Theory]
@@ -173,6 +203,7 @@ public sealed class ConversionQuestionsTests
         Assert.Equal("verify", answers["decision-1"]);
         Assert.Equal("defer", answers["decision-2"]);
         Assert.True(session.RequiresAdvancedReview);
+        Assert.Equal(5, session.GetHistory().Count);
     }
 
     [Fact]
@@ -284,7 +315,8 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(600, published[0].Prompt.Length);
         Assert.Null(published[0].Uncertainty);
         Assert.Equal("verify", published[0].RecommendedOptionId);
-        Assert.True(session.RequiresAdvancedReview);
+        Assert.False(session.RequiresAdvancedReview);
+        Assert.Equal(5, session.GetHistory().Count);
     }
 
     private static string SimpleQuestion(int order) =>

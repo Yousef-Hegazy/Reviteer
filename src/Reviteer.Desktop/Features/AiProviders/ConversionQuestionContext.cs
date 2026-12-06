@@ -50,6 +50,8 @@ public sealed record ConversionQuestionContext(
             locale = Locale,
             userNote = UserNote,
             mcpScope = McpScope,
+            uniqueQuestionCount = Session.GetHistory().Count,
+            maxUniqueQuestions = ConversionQuestionSession.QuestionLimit,
             evidence,
             approvedRules = rules,
             previousDecisions = Session.GetQuestionRecords().Select(record => new
@@ -88,7 +90,13 @@ public sealed record ConversionQuestionContext(
             decisionId (stable identity for the material issue, unchanged when the card is revised), order (positive integer),
             dependencyIds (earlier decision IDs), prompt (use requested locale), options (2-4 objects with id, label, action, and effect),
             recommendedOptionId (an exact supplied option ID), rationale, evidenceIds (only supplied evidence IDs), and uncertainty
-            (string or null). Each option action is resolve, verify, or defer. A verify option also has a bounded verificationTask.
+            (string or null). Each option action is resolve, verify, wait, proposePartialExport, or defer. A verify option also has a bounded verificationTask.
+            Use only five unique decisions for the entire intent. Repeated decisionId values revise an existing decision and do not
+            consume another slot. Do not request another question after the fifth unique decision; the host will close inference and
+            run local checks against current drawing evidence. Action may also be wait or proposePartialExport. Wait preserves the
+            user's full-build requirement and asks the host to check local evidence. Verify leaves evidence pending. A partial-export
+            proposal only previews the current local scope; it never grants approval or consent. Defer is the explicit choice to leave
+            Simplified for Advanced review. Never use defer for wait, missing evidence, or a question-limit response.
             Effect is keepExistingMapping only when the option keeps a host-supplied profile-map evidence rule unchanged; use
             changeMapping or exclude when the choice would alter the conversion. If the effect is not provable from supplied evidence,
             use unverified. A verify answer requests a check and does not settle the material decision. A defer answer leaves the

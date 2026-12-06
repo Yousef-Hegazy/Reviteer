@@ -8,7 +8,8 @@ namespace Reviteer.Desktop.Features.AiProviders;
 
 public sealed partial class GuidedQuestionService
 {
-    private sealed record BuildElementSource(string Id, string Category, IReadOnlyList<string> Layers);
+    private sealed record BuildElementSource(string Id, string Category, IReadOnlyList<string> Layers,
+        IReadOnlyList<string> SourceElementIds);
     private sealed record ProfileRule(string Category, string Layer);
     private sealed record GuidedMappingEvidence(
         IReadOnlyList<string> BuiltCategories,
@@ -16,7 +17,9 @@ public sealed partial class GuidedQuestionService
         int VerifiedProfileMappingCount,
         int VerifiedOverrideMappingCount,
         IReadOnlyList<ConversionEvidence> Evidence,
-        IReadOnlySet<string> VerifiedProfileEvidenceIds);
+        IReadOnlySet<string> VerifiedProfileEvidenceIds,
+        IReadOnlyDictionary<string, string> ProfileLayerByEvidenceId,
+        IReadOnlyDictionary<string, IReadOnlyList<string>> SourceElementIdsByEvidenceId);
 
     private async Task<GuidedMappingEvidence> BuildGuidedMappingEvidenceAsync(
         ConversionPreview current,
@@ -62,11 +65,21 @@ public sealed partial class GuidedQuestionService
             .ThenBy(item => item.Layer, StringComparer.OrdinalIgnoreCase)
             .Take(24)
             .ToArray();
-        var evidence = mappingPairs.Select((mapping, index) => new ConversionEvidence(
-                $"profile-map-{index + 1}",
+        var evidence = mappingPairs.Select(mapping => new ConversionEvidence(
+                StableEvidenceId("profile-map", mapping.Category.ToUpperInvariant(), mapping.Layer.Trim().ToUpperInvariant()),
                 DecisionFor(mapping.Category),
                 $"Existing profile rule: CAD layer '{mapping.Layer}' maps to {mapping.Category}."))
             .ToArray();
+        var profileLayers = mappingPairs.ToDictionary(
+            mapping => StableEvidenceId("profile-map", mapping.Category.ToUpperInvariant(), mapping.Layer.Trim().ToUpperInvariant()),
+            mapping => mapping.Layer,
+            StringComparer.Ordinal);
+        var sourceElementIds = mappingPairs.ToDictionary(
+            mapping => StableEvidenceId("profile-map", mapping.Category.ToUpperInvariant(), mapping.Layer.Trim().ToUpperInvariant()),
+            mapping => (IReadOnlyList<string>)current.RawCadGraph.Entities
+                .Where(entity => string.Equals(entity.Layer, mapping.Layer, StringComparison.OrdinalIgnoreCase))
+                .Select(entity => entity.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+            StringComparer.Ordinal);
         var source = (profileMatched.Length > 0, overrideMatched.Length > 0) switch
         {
             (true, true) => GuidedMappingSource.ExistingProfileRulesAndReviewedOverrides,
@@ -77,7 +90,8 @@ public sealed partial class GuidedQuestionService
         var builtCategories = elements.Select(element => element.Category)
             .Distinct(StringComparer.Ordinal).OrderBy(category => category, StringComparer.Ordinal).ToArray();
         var verifiedEvidenceIds = evidence.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
-        return new(builtCategories, source, profileMatched.Length, overrideMatched.Length, evidence, verifiedEvidenceIds);
+        return new(builtCategories, source, profileMatched.Length, overrideMatched.Length, evidence, verifiedEvidenceIds,
+            profileLayers, sourceElementIds);
     }
 
     private async Task<IReadOnlyList<ProfileRule>> LoadProfileRulesAsync(string? profilePath, CancellationToken token)
@@ -115,13 +129,23 @@ public sealed partial class GuidedQuestionService
         void Add(string id, string category, string? declaredLayer, IEnumerable<string?> sourceIds)
         {
             var layers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sourceElementIds = new HashSet<string>(StringComparer.Ordinal);
             if (!string.IsNullOrWhiteSpace(declaredLayer)) layers.Add(declaredLayer);
             foreach (var sourceId in sourceIds.Append(id))
             {
-                if (sourceId is not null && entities.TryGetValue(sourceId, out var entity) && !string.IsNullOrWhiteSpace(entity.Layer))
-                    layers.Add(entity.Layer);
+                if (sourceId is not null && entities.TryGetValue(sourceId, out var entity))
+                {
+                    sourceElementIds.Add(entity.Id);
+                    if (!string.IsNullOrWhiteSpace(entity.Layer)) layers.Add(entity.Layer);
+                }
             }
-            result.Add(new(id, category, layers.ToArray()));
+            if (sourceElementIds.Count == 0 && layers.Count > 0)
+            {
+                foreach (var entity in entities.Values.Where(entity => layers.Contains(entity.Layer)))
+                    sourceElementIds.Add(entity.Id);
+            }
+            result.Add(new(id, category, layers.Order(StringComparer.OrdinalIgnoreCase).ToArray(),
+                sourceElementIds.Order(StringComparer.Ordinal).ToArray()));
         }
 
         foreach (var wall in model.Walls) Add(wall.Id, "Walls", wall.SourceLayer, [wall.SourceEntityId]);
