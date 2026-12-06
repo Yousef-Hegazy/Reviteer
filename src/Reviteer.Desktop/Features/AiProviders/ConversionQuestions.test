@@ -137,7 +137,53 @@ public sealed class ConversionQuestionsTests
         Assert.Empty(session.GetHistory());
     }
 
-    private static readonly IReadOnlySet<string> EvidenceIds = new HashSet<string>(["A-WALL"], StringComparer.Ordinal);
+    [Fact]
+    public void ManyEvidenceItemsAreCappedAtThirtyTwoWithProfileMapFirstAndAMarker()
+    {
+        var evidence = Enumerable.Range(0, 70).Select(i => new ConversionEvidence($"preflight-{i:D3}", ConversionDecision.Openings, "fact"))
+            .Concat(Enumerable.Range(0, 5).Select(i => new ConversionEvidence($"profile-map-{i}", ConversionDecision.Openings, "map")))
+            .ToList();
+        var context = new ConversionQuestionContext("en", evidence, [], new());
+
+        var capped = ConversionQuestionContext.CapEvidence(evidence);
+        Assert.Equal(32, capped.Count);
+        Assert.Equal(5, capped.Count(item => item.Id.StartsWith("profile-map-", StringComparison.Ordinal)));
+        Assert.Contains(capped, item => item.Id == ConversionQuestionContext.EvidenceTruncatedId);
+        var messages = context.BuildMessages();
+        Assert.Contains(ConversionQuestionContext.EvidenceTruncatedId, messages[1].Content);
+        Assert.Contains(ConversionQuestionContext.EvidenceTruncatedId, context.EvidenceIds);
+    }
+
+    [Fact]
+    public void ArabicFiveQuestionBatchIsAcceptedAndArabicTextUsesTheLowerLimit()
+    {
+        var longArabic = new string('ع', 550);
+        var questions = Enumerable.Range(1, 5).Select(order => Question(order)
+            .Replace("\"rationale\":\"Width missing\"", $"\"rationale\":\"{longArabic}\""));
+        var session = new ConversionQuestionSession();
+        var accepted = session.Accept($$"""{"version":1,"questions":[{{string.Join(",", questions)}}]}""",
+            incremental: false, EvidenceIds, locale: "ar");
+
+        Assert.Equal(5, accepted.Count);
+        Assert.All(accepted, question => Assert.Equal(ConversionQuestionSession.ArabicTextLimit, question.Rationale.Length));
+    }
+
+    [Fact]
+    public void ManagedOutputLimitFitsFiveQuestionsAndToolPayloadsStayBounded()
+    {
+        Assert.Equal(4096, ManagedDeepSeekGatewayClient.MaximumManagedOutputTokens);
+        var truncated = AiPayloadBudget.TruncateUtf8(new string('ع', 20_000), AiPayloadBudget.MaxToolResultBytes);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(truncated) <= AiPayloadBudget.MaxToolResultBytes);
+
+        var messages = new List<AiChatMessage> { new(AiMessageRole.User, "go") };
+        for (var i = 0; i < 40; i++)
+            messages.Add(new(AiMessageRole.Tool, new string('x', AiPayloadBudget.MaxToolResultBytes), ToolCallId: $"c{i}", ToolName: "t"));
+        Assert.True(AiPayloadBudget.Enforce(messages));
+        Assert.True(messages.Sum(m => System.Text.Encoding.UTF8.GetByteCount(m.Content!)) <= AiPayloadBudget.MaxPayloadBytes);
+        Assert.Contains("omitted", messages[1].Content);
+    }
+
+    private static readonly IReadOnlySet<string> EvidenceIds =new HashSet<string>(["A-WALL"], StringComparer.Ordinal);
 
     private static string Question(int order, string? dependencyId = null)
     {

@@ -47,6 +47,15 @@ public sealed partial class AiToolCallingOrchestrator(
                 cancellationToken.ThrowIfCancellationRequested();
                 await jobPinRegistry.VerifyCurrentProfileKeyAsync(request.JobId, cancellationToken).ConfigureAwait(false);
 
+                if (!AiPayloadBudget.Enforce(messages))
+                {
+                    stopwatch.Stop();
+                    return BuildFailedOrchestration(
+                        request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                        traces, new AiTokenUsageSummary(promptTokens, completionTokens, totalTokens, cachedTokens),
+                        stopwatch.ElapsedMilliseconds, AiProviderErrorCode.ValidationError,
+                        "AI request exceeds the maximum payload size.");
+                }
                 var inputEstimate = EstimateDispatchTokens(messages, request.Tools);
                 var outputLimit = Math.Clamp(request.MaxOutputTokens, 1, 16384);
                 var dispatchNumber = round + 1;
@@ -264,7 +273,9 @@ public sealed partial class AiToolCallingOrchestrator(
                             $"Tool '{call.ToolName}' returned {AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode)}.");
                     }
 
-                    var scrubbedOutput = AiCredentialProtector.Redact(outcome.Content, context.ApiKey, context.ManagedSessionToken);
+                    var scrubbedOutput = AiPayloadBudget.TruncateUtf8(
+                        AiCredentialProtector.Redact(outcome.Content, context.ApiKey, context.ManagedSessionToken),
+                        AiPayloadBudget.MaxToolResultBytes);
                     roundSignature.Append(call.ToolName).Append('\n')
                         .Append(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(call.ArgumentsJson)))).Append('\n')
                         .Append(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scrubbedOutput)))).Append('\n');

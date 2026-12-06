@@ -168,6 +168,9 @@ public sealed partial class ConversionQuestionSession
         return questions;
     }
 
+    /// <summary>Arabic costs more tokens per character, so prompt and rationale use a lower character cap.</summary>
+    public const int ArabicTextLimit = 400;
+
     private static ConversionQuestion ParseQuestion(JsonElement element, string locale)
     {
         if (element.ValueKind != JsonValueKind.Object ||
@@ -183,7 +186,8 @@ public sealed partial class ConversionQuestionSession
         var decisionId = ReadOptionalString(element, "decisionId") is { Length: > 0 } suppliedDecisionId
             ? ReadSlugValue(suppliedDecisionId, "decisionId")
             : id;
-        var prompt = NormalizeText(ReadRequiredString(element, "prompt"), 600);
+        var textLimit = locale == "ar" ? ArabicTextLimit : 600;
+        var prompt = NormalizeText(ReadRequiredString(element, "prompt"), textLimit);
         if (prompt.Length == 0)
             throw new JsonException("Question prompt is empty.");
 
@@ -199,7 +203,7 @@ public sealed partial class ConversionQuestionSession
             var optionId = ReadSlug(optionElement, "id");
             if (!optionIds.Add(optionId))
                 throw new JsonException("Question contains duplicate option IDs.");
-            var label = NormalizeText(ReadRequiredString(optionElement, "label"), 240);
+            var label = NormalizeText(ReadRequiredString(optionElement, "label"), locale == "ar" ? 160 : 240);
             if (label.Length == 0)
                 throw new JsonException("Question option label is empty.");
 
@@ -233,7 +237,7 @@ public sealed partial class ConversionQuestionSession
         if (evidence.Distinct(StringComparer.Ordinal).Count() != evidence.Length)
             throw new JsonException("Question contains duplicate evidence IDs.");
 
-        var rationale = NormalizeText(ReadRequiredString(element, "rationale"), 600);
+        var rationale = NormalizeText(ReadRequiredString(element, "rationale"), textLimit);
         if (rationale.Length == 0)
             throw new JsonException("Question rationale is empty.");
         var uncertainty = ReadOptionalString(element, "uncertainty");

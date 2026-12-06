@@ -18,7 +18,7 @@ namespace Reviteer.Desktop.Features.AiProviders;
 /// </summary>
 public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, IDisposable
 {
-    public const int MaximumManagedOutputTokens = 1_024;
+    public const int MaximumManagedOutputTokens = 4_096;
 
     private readonly ManagedAiGatewayOptions options;
     private readonly HttpClient httpClient;
