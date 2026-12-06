@@ -52,6 +52,7 @@ public sealed partial class ManagedDeepSeekGatewayClient
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", context.ManagedSessionToken);
             request.Headers.Add("X-Reviteer-Device-Hash", context.HardwareFingerprintHash);
+            await deviceKeys.ApplyProofAsync(request, context.HardwareFingerprintHash!, operation, timeout.Token).ConfigureAwait(false);
             using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.NoContent)
             {

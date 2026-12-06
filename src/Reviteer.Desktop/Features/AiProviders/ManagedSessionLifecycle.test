@@ -98,8 +98,9 @@ public sealed class ManagedSessionLifecycleTests : IDisposable
         Assert.Null(await provider.GetSessionCredentialAsync(ct));
     }
 
-    private static ManagedAccountService CreateService(DefaultManagedSessionCredentialProvider provider, HttpMessageHandler handler) =>
-        new(new ManagedAiGatewayOptions(ProxyBaseUrl, ManagedInferenceEnabled: true), provider, handler);
+    private ManagedAccountService CreateService(DefaultManagedSessionCredentialProvider provider, HttpMessageHandler handler) =>
+        new(new ManagedAiGatewayOptions(ProxyBaseUrl, ManagedInferenceEnabled: true), provider, handler,
+            new ManagedDeviceKeyStore(Path.Combine(directory, "managed-device-key.bin")));
 
     private sealed record RecordedRequest(string Method, string Path, string? Authorization);
 
