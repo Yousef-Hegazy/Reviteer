@@ -30,7 +30,7 @@ function renderReview() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready
+      <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready inputKey="input-key"
         revision={4} canPrepare preparing={false} hasDrawing prepare={vi.fn()}
         onReview={vi.fn()} />
     </QueryClientProvider>,
@@ -153,7 +153,7 @@ it('advances a four-question batch one submit at a time, then shows recovery wit
   expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
   expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Review conversion' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
   expect(answerPayloads).toHaveLength(4);
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'run' }), expect.any(Number));

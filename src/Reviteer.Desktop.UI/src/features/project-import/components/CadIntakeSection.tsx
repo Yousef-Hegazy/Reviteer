@@ -13,11 +13,8 @@ import {
   useSaveAsNewOutputMutation,
 } from '@/features/project-import/api/useConversionPipeline';
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
-import {
-  createQueuedCadFile,
-  useProjectImportStore,
-} from '@/features/project-import/store/useProjectImportStore';
-import type { QueuedCadFile } from '@/features/project-import/types';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { toQueuedFiles } from '@/features/project-import/api/cadFileIntake';
 import { VIEWPORT_PREVIEW_QUERY_KEY } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -33,30 +30,6 @@ function formatFileSize(bytes: number): string {
     return `${kb.toFixed(0)} KB`;
   }
   return `${(kb / 1024).toFixed(1)} MB`;
-}
-
-function toQueuedFiles(fileList: FileList | null): { valid: QueuedCadFile[]; rejected: number } {
-  if (!fileList) {
-    return { valid: [], rejected: 0 };
-  }
-  const valid: QueuedCadFile[] = [];
-  let rejected = 0;
-
-  for (const file of Array.from(fileList)) {
-    const fileWithPath = file as File & { path?: string };
-    const queued = createQueuedCadFile({
-      name: file.name,
-      path: fileWithPath.path && fileWithPath.path.length > 0 ? fileWithPath.path : file.name,
-      sizeBytes: file.size,
-    });
-    if (queued) {
-      valid.push(queued);
-    } else {
-      rejected += 1;
-    }
-  }
-
-  return { valid, rejected };
 }
 
 function splitOutputPath(path: string): { name: string; folder: string } {

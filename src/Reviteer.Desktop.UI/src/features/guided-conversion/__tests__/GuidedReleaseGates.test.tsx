@@ -24,7 +24,7 @@ function renderReview(prepare: () => Promise<{ ok: true; revision: number } | { 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rendered = render(
     <QueryClientProvider client={client}>
-      <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready
+      <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready inputKey="input-key"
         revision={4} canPrepare preparing={false} hasDrawing prepare={prepare} onReview={vi.fn()} />
     </QueryClientProvider>,
   );
@@ -137,7 +137,7 @@ it('shows blockers and handoff, without Review conversion, for an empty question
 
   expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Review conversion' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
 });
 
 it('shows the host-validated buildable plan before exposing Review conversion', async () => {
@@ -177,7 +177,7 @@ it('shows the host-validated buildable plan before exposing Review conversion', 
   expect(screen.getByText('12')).toBeInTheDocument();
   expect(screen.getByText('Walls')).toBeInTheDocument();
   expect(screen.getByText('Openings')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Review conversion' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
   expect((useGuidedSession.getState() as unknown as { reviewApprovalEvidence?: unknown }).reviewApprovalEvidence)
     .toEqual({ intentId: 'intent-review-plan', previewRevision: 4, sequence: 1 });
 });
@@ -216,7 +216,7 @@ it('does not expose Review conversion for an invalid ReadyForApproval snapshot',
 
   expect(await screen.findByText('Buildable elements')).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Review conversion' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
 });
 
 it('auto-runs the review once consent is granted and the managed quote is admitted', async () => {
@@ -245,7 +245,6 @@ it('auto-runs the review once consent is granted and the managed quote is admitt
 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
   await waitFor(() => expect(runCalls).toBe(1));
   expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',

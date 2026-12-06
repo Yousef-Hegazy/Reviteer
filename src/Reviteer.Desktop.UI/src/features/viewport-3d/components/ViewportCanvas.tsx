@@ -7,7 +7,9 @@ import { usePreflightValidationState } from '@/features/preflight-exceptions/api
 import { AmberExceptionDrawer } from '@/features/preflight-exceptions/components/AmberExceptionDrawer';
 import { PreflightStatusTrigger } from '@/features/preflight-exceptions/components/PreflightStatusTrigger';
 import { useCancelValidationMutation } from '@/features/project-import/api/useConversionPipeline';
+import { AddDrawingButton } from '@/features/project-import/components/AddDrawingButton';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import { previewFixture } from '@/features/viewport-3d/api/previewFixture';
 import {
   PREVIEW_IPC_TIMEOUT_MS,
@@ -60,6 +62,8 @@ export function ViewportCanvas() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
+  const hasDrawing = useProjectImportStore((s) => s.files.length > 0);
+  const guidedMode = useConversionMode((s) => s.mode === 'simplified');
   const { needsValidation } = usePreflightValidationState();
   const previewQuery = useViewportModelQuery();
   const cancelValidationMutation = useCancelValidationMutation();
@@ -446,6 +450,16 @@ export function ViewportCanvas() {
               {t('viewport.states.emptyTitle')}
             </p>
             <p className="text-xs text-muted-foreground">{emptyMessage}</p>
+            {!hasDrawing && (
+              <>
+                {guidedMode && (
+                  <p data-testid="viewport-empty-guided-hint" className="text-xs text-muted-foreground">
+                    {t('viewport.states.emptyGuidedHint')}
+                  </p>
+                )}
+                <AddDrawingButton size="lg" />
+              </>
+            )}
           </div>
         </div>
       )}
