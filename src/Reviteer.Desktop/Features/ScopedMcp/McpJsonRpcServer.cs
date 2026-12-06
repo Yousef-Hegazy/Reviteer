@@ -10,6 +10,7 @@ namespace Reviteer.Desktop.Features.ScopedMcp;
 public sealed class McpJsonRpcServer(ScopedMcpToolHost toolHost)
 {
     private const string ProtocolVersion = "2024-11-05";
+    internal const int MaxLineLength = 1024 * 1024;
 
     public async Task RunAsync(TextReader input, TextWriter output, CancellationToken cancellationToken = default)
     {
@@ -29,7 +30,28 @@ public sealed class McpJsonRpcServer(ScopedMcpToolHost toolHost)
                 continue;
             }
 
-            var response = await ProcessLineAsync(line, cancellationToken).ConfigureAwait(false);
+            string? response;
+            if (line.Length > MaxLineLength)
+            {
+                response = SerializeError(null, -32600, "Invalid Request: line too long.");
+            }
+            else
+            {
+                try
+                {
+                    response = await ProcessLineAsync(line, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception)
+                {
+                    // One malformed or failing message must not kill the tool server.
+                    response = SerializeError(null, -32603, "Internal error.");
+                }
+            }
+
             if (response is not null)
             {
                 await output.WriteLineAsync(response.AsMemory(), cancellationToken).ConfigureAwait(false);
@@ -55,8 +77,11 @@ public sealed class McpJsonRpcServer(ScopedMcpToolHost toolHost)
             return SerializeError(null, -32600, "Invalid Request.");
         }
 
-        var idNode = root["id"]?.DeepClone();
-        var method = root["method"]?.GetValue<string>();
+        var idNode = root["id"] is JsonValue { } idValue
+            && idValue.GetValueKind() is JsonValueKind.String or JsonValueKind.Number
+            ? root["id"]!.DeepClone()
+            : null;
+        var method = StringOrNull(root["method"]);
         if (string.IsNullOrWhiteSpace(method))
         {
             return idNode is null ? null : SerializeError(idNode, -32600, "Invalid Request: missing method.");
@@ -121,7 +146,7 @@ public sealed class McpJsonRpcServer(ScopedMcpToolHost toolHost)
         JsonObject? parameters,
         CancellationToken cancellationToken)
     {
-        var toolName = parameters?["name"]?.GetValue<string>();
+        var toolName = StringOrNull(parameters?["name"]);
         if (string.IsNullOrWhiteSpace(toolName))
         {
             return SerializeError(idNode, -32602, "Invalid params: 'name' is required.");
@@ -129,7 +154,7 @@ public sealed class McpJsonRpcServer(ScopedMcpToolHost toolHost)
 
         var argumentsNode = parameters?["arguments"];
         var argumentsJson = argumentsNode?.ToJsonString();
-        var idempotencyKey = parameters?["idempotencyKey"]?.GetValue<string>();
+        var idempotencyKey = StringOrNull(parameters?["idempotencyKey"]);
 
         var result = await toolHost.InvokeAsync(
             new McpToolCallRequest(toolName, argumentsJson, idempotencyKey),
@@ -163,6 +188,9 @@ public sealed class McpJsonRpcServer(ScopedMcpToolHost toolHost)
 
         return SerializeResult(idNode, payload);
     }
+
+    private static string? StringOrNull(JsonNode? node) =>
+        node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
     private static string SerializeResult(JsonNode idNode, JsonObject result) =>
         new JsonObject

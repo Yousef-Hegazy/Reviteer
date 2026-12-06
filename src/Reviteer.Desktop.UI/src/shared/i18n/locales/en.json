@@ -227,6 +227,11 @@
     "download": "Official ODA download",
     "checking": "Checking tools…",
     "error": "Could not check tools. Try again.",
+    "consentTitle": "Install ODA File Converter?",
+    "consentBody": "This installs third-party software and accepts the Open Design Alliance licence on your behalf. Review the licence terms before continuing.",
+    "licenseLink": "View the ODA licence terms",
+    "consentCancel": "Cancel",
+    "consentAccept": "Accept and install",
     "retry": "Retry"
   },
   "viewport": {

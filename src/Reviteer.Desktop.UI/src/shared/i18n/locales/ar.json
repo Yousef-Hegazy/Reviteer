@@ -227,6 +227,11 @@
     "download": "تنزيل ODA الرسمي",
     "checking": "جارٍ فحص الأدوات…",
     "error": "تعذر فحص الأدوات. حاول مرة أخرى.",
+    "consentTitle": "تثبيت محوّل ODA؟",
+    "consentBody": "سيؤدي هذا إلى تثبيت برنامج تابع لجهة خارجية وقبول ترخيص Open Design Alliance نيابةً عنك. راجع شروط الترخيص قبل المتابعة.",
+    "licenseLink": "عرض شروط ترخيص ODA",
+    "consentCancel": "إلغاء",
+    "consentAccept": "قبول وتثبيت",
     "retry": "إعادة المحاولة"
   },
   "viewport": {

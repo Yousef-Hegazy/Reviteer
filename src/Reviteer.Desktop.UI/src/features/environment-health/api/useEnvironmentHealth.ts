@@ -17,7 +17,7 @@ export function useEnvironmentHealth() {
   });
 
   const install = useMutation({
-    mutationFn: () => photinoBridge.invoke('environment.install'),
+    mutationFn: () => photinoBridge.invoke('environment.install', { licenseAccepted: true }),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: ['environment-install'] });
       setStarted(true);
