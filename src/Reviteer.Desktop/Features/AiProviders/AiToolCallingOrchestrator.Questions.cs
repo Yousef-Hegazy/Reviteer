@@ -24,6 +24,9 @@ public sealed partial class AiToolCallingOrchestrator
             if (!session.TryBind(request.JobId))
                 return QuestionFailure(request, AiProviderErrorCode.ValidationError, "Question session belongs to another conversion intent.");
 
+            if (questions.Phase != ConversionAiPhase.Questions)
+                return await RunPhaseTurnAsync(request, questions, cancellationToken).ConfigureAwait(false);
+
             if (session.RequiresAdvancedReview)
                 return QuestionFailure(request, AiProviderErrorCode.ValidationError, "Continue unresolved decisions in Advanced review.")
                     with
@@ -177,7 +180,50 @@ public sealed partial class AiToolCallingOrchestrator
             context.Progress?.Report(accepted[^1]);
     }
 
-    internal static IReadOnlyList<AiToolDefinition> BuildScopedMcpReadOnlyToolDefinitions(ScopedMcpToolHost? host)
+    /// <summary>
+    /// One model turn after the question stage: either the post-answer plan summary (read-only evidence tools, no new
+    /// questions) or the post-build report (read-only build status). The reply is plain text returned in Content.
+    /// </summary>
+    private async Task<AiOrchestrationResult> RunPhaseTurnAsync(
+        AiOrchestrationRequest request, ConversionQuestionContext questions, CancellationToken cancellationToken)
+    {
+        var tools = toolExecutor is ScopedMcpAiToolExecutor scopedExecutor
+            ? BuildScopedMcpReadOnlyToolDefinitions(scopedExecutor.ToolHost, questions.Phase)
+            : [];
+        var maxOutput = Math.Clamp(request.MaxOutputTokens, 16, 2048);
+        return await ExecuteCoreAsync(request with
+        {
+            ModelId = GuidedModelId(request.ModelId),
+            Messages = ConversionPhaseMessages.Build(questions),
+            Tools = tools.Count > 0 ? tools : null,
+            ResponseFormat = AiResponseFormatKind.Text,
+            MaxToolRounds = tools.Count > 0 ? 4 : 1,
+            MaxOutputTokens = maxOutput,
+            AttemptId = questions.Session.NextAttempt().ToString(CultureInfo.InvariantCulture)
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Keeps validated mapping.propose results so the host can bind them to the intent as an approvable plan.</summary>
+    private static void CaptureMappingProposals(
+        AiOrchestrationRequest request, AiToolCall call, AiToolExecutionOutcome outcome)
+    {
+        if (request.ConversionQuestions?.Proposals is not { } collector || !outcome.Succeeded ||
+            string.IsNullOrWhiteSpace(outcome.Content) ||
+            !string.Equals(call.ToolName.Replace('_', '.'), "reviteer.mapping.propose", StringComparison.Ordinal))
+            return;
+        try
+        {
+            if (JsonSerializer.Deserialize(outcome.Content, ReviteerJsonContext.Default.McpProposeMappingsResponse) is { } response)
+                collector.Add(response);
+        }
+        catch (JsonException)
+        {
+            // A malformed tool payload is ignored; the model-facing result already flowed through the normal tool path.
+        }
+    }
+
+    internal static IReadOnlyList<AiToolDefinition> BuildScopedMcpReadOnlyToolDefinitions(
+        ScopedMcpToolHost? host, ConversionAiPhase phase = ConversionAiPhase.Questions)
     {
         if (host is null)
             return [];
@@ -185,8 +231,15 @@ public sealed partial class AiToolCallingOrchestrator
         var definitions = new List<AiToolDefinition>();
         foreach (var tool in host.ListTools())
         {
-            if (tool.Name is not ("reviteer.readiness.check" or "reviteer.standards.list" or "reviteer.standards.get" or
-                "reviteer.preflight.get" or "reviteer.mapping.propose"))
+            var allowed = phase switch
+            {
+                ConversionAiPhase.PostBuild => tool.Name == "reviteer.build.status",
+                ConversionAiPhase.PlanSummary => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or
+                    "reviteer.standards.get" or "reviteer.preflight.get",
+                _ => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or "reviteer.standards.get" or
+                    "reviteer.preflight.get" or "reviteer.mapping.propose"
+            };
+            if (!allowed)
                 continue;
 
             var schemaJson = tool.Name switch
@@ -196,6 +249,7 @@ public sealed partial class AiToolCallingOrchestrator
                 "reviteer.standards.get" => """{"type":"object","properties":{"profileId":{"type":"string"},"maxLayerRules":{"type":"integer"},"offset":{"type":"integer"}},"required":["profileId"],"additionalProperties":false}""",
                 "reviteer.preflight.get" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"maxItems":{"type":"integer"},"offset":{"type":"integer"},"severityFilter":{"type":"string"}},"required":["fileScopeId"],"additionalProperties":false}""",
                 "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedFingerprint":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string"},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","expectedFingerprint","proposals"],"additionalProperties":false}""",
+                "reviteer.build.status" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{},"additionalProperties":true}"""
             };
 

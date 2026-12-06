@@ -272,6 +272,7 @@ public sealed partial class AiToolCallingOrchestrator(
                         AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode),
                         Math.Clamp(outcome.DurationMs, 0, 600_000),
                         attemptId));
+                    CaptureMappingProposals(request, call, outcome);
 
                     var toolFailed = !outcome.Succeeded || string.IsNullOrWhiteSpace(outcome.Content);
                     if (toolFailed)

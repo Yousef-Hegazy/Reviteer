@@ -28,6 +28,8 @@ public sealed partial class GuidedQuestionService
         {
             intent.Locale = locale;
             intent.BuildPlan = null;
+            intent.PlanSummary = null;
+            intent.SummarySignature = null;
             intent.SimplifiedRecovery = null;
         }
 
@@ -86,7 +88,8 @@ public sealed partial class GuidedQuestionService
             Progress: new QuestionProgress(() => PublishQuestionProgress(intent, progress)),
             MaxAttempts: AttemptLimit,
             UserNote: payload.Note?.Trim(),
-            McpScope: readScope);
+            McpScope: readScope,
+            Proposals: new MappingProposalCollector());
         var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
             intent.Id,
             intent.Provider.ProviderKind,
@@ -99,6 +102,8 @@ public sealed partial class GuidedQuestionService
 
         if (result.ManagedBudget is { } managedBudget)
             UpdateBudget(intent, managedBudget);
+
+        BindMappingPlan(intent, context.Proposals);
 
         if (!IsPreviewCurrent(intent))
             return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);

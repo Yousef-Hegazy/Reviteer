@@ -131,7 +131,17 @@ public sealed record GuidedIntentSnapshot(
     GuidedBuildPlanSummary? BuildPlan = null,
     GuidedBudgetSnapshot? Budget = null,
     GuidedSimplifiedRecovery? SimplifiedRecovery = null,
-    string? ErrorDetail = null);
+    string? ErrorDetail = null,
+    GuidedMappingPlan? MappingPlan = null,
+    string? PlanSummary = null);
+
+/// <summary>AI-proposed mappings bound to the intent's preview revision; the host applies them only after user approval.</summary>
+public sealed record GuidedMappingPlan(
+    string FileScopeId,
+    long Revision,
+    string Fingerprint,
+    IReadOnlyList<McpValidatedMappingProposal> Proposals,
+    int RejectedCount);
 
 public sealed record GuidedQuestionAnswerRequest(
     string IntentId,

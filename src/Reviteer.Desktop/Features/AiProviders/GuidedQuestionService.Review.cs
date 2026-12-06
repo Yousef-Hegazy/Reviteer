@@ -130,6 +130,7 @@ public sealed partial class GuidedQuestionService
         lock (intent.Sync)
             intent.BuildPlan = buildPlan;
 
+        await AttachPlanSummaryAsync(intent, buildPlan, token).ConfigureAwait(false);
         await CloseBudgetAsync(intent, token).ConfigureAwait(false);
         if (!hasBuildableGeometry)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.NoBuildableOutput,
@@ -236,6 +237,8 @@ public sealed partial class GuidedQuestionService
         lock (intent.Sync)
         {
             intent.BuildPlan = null;
+            intent.MappingPlan = null;
+            intent.PlanSummary = null;
             intent.SimplifiedRecovery = CreatePreviewChangedRecovery(intent);
         }
         await CloseBudgetAsync(intent, CancellationToken.None).ConfigureAwait(false);
