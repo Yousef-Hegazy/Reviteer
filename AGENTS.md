@@ -18,6 +18,8 @@ Never read full files in `docs/`, full JSON fixtures, or full `generated.ts`. Th
 
 Every GitHub story and `AGENT_QUEUE.md` entry lists exact `Requirements:` (FR-xx, NFR-xx, SEC-xx) and a surgical `Grep Command:` (`rg -n "..." docs/`). Run only the story's `rg -n` command (or symbol search in `src/`) and read only narrow matched ranges (`-C 5` or targeted line slices).
 
+- For AI review failures such as `Provider returned invalid conversion questions`, start with [AI response diagnostics](docs/ai-response-diagnostics.md#inspect-a-failed-review). Match the real local response by `jobId` and `attemptId` before changing the parser. Read only the relevant trace entries.
+
 # Vertical Slice Architecture (VSA) & Parallel 2-Agent Safety
 
 - Backend slices are self-contained in `Features/<SliceName>/`, owning request/response, handler, validator, tests, and `Add<SliceName>()` DI registration.

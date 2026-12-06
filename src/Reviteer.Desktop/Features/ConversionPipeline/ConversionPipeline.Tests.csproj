@@ -20,6 +20,7 @@
     <Compile Include="..\ScopedMcp\ScopedMcp.test" />
     <Compile Include="..\AiProviders\AiProviders.test" />
     <Compile Include="..\AiProviders\ConversionQuestions.test" />
+    <Compile Include="..\AiProviders\AiResponseTrace.test" />
     <ProjectReference Include="../../Reviteer.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

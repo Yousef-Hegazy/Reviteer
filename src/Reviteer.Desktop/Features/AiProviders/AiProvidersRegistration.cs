@@ -37,6 +37,7 @@ public static class AiProvidersRegistration
             var host = sp.GetService<ScopedMcpToolHost>();
             return host is null ? new NullAiToolExecutor() : new ScopedMcpAiToolExecutor(host);
         });
+        services.TryAddSingleton<AiResponseTrace>();
         services.TryAddSingleton<AiToolCallingOrchestrator>();
         services.TryAddSingleton<GuidedQuestionService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IIpcRequestHandler, GuidedQuestionHandler>());

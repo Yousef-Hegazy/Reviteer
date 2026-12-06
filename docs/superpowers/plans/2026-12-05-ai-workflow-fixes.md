@@ -30,7 +30,78 @@ When Phase 0 is ready, give me the baseline commit, each worktree path, and one 
 
 If a worker asks for another phase’s commit, give its chat the SHA once that phase publishes it. The coordinator handles cross-worktree integration. If you need to restart a worker chat, use its **Copy/paste prompt** below and provide its assigned worktree and baseline SHA.
 
+## Follow-up when B and E have already run
+
+Keep each phase’s existing commits. Reopen the original chats and give them the following follow-ups. If a phase landed in the integrated branch, have the coordinator assign an isolated follow-up worktree from that integrated commit. Use the latest version of this plan from the main workspace until those documentation edits reach the phase worktrees.
+
+**Paste into Phase B**
+
+```text
+Do the focused Phase B follow-up from the latest Reviteer AI workflow
+plan. Continue from your existing Phase B commit. Reuse the existing
+host-owned answer continuation and check it for one accepted submission,
+replay, and a batch of questions. Verify that all paths into
+ReadyForApproval require a current, validated buildable conversion plan.
+If any path only checks whether questions remain, fix that path and add
+the questions-only regression. Publish the follow-up commit, generated
+contract revision if it changed, and the test results for Phase E.
+```
+
+**Paste into Phase E**
+
+```text
+Do the focused Phase E follow-up from the latest Reviteer AI workflow
+plan. Start from the commit that contains your completed UI work.
+Keep one active question visible at a time. After one Submit answer,
+replace the card with the next eligible question or the live checking,
+review, or recovery state. Keep previous answers in collapsed history.
+The user must never have to find and click Send again to continue.
+Add the batch and questions-only regression tests. Wait for the Phase B
+follow-up commit before wiring live continuation and review readiness.
+Publish your follow-up commit and the test results for Phase F.
+```
+
+Give E the SHA that B publishes. If E’s assigned worktree has no completed UI commit, ask that chat for its actual branch or commit before starting the follow-up. Update the coordinator and Phase F with the incremental results.
+
 ## Coordination and shared contracts
+
+### Release requirement for questions-only runs
+
+The guided flow has to turn answers into a reviewable conversion. A provider can return questions, suggestions, or a terminal response. The host must use the answers to evaluate current CAD evidence, resolve or identify outstanding decisions, and prepare or revalidate the local conversion plan. A questions-only run followed by an empty or duplicate-only response must never unlock **Review conversion** by itself.
+
+| User-visible state | Required host evidence |
+| --- | --- |
+| Checking conversion | An active, bounded local check or provider operation that advances the current intent. Show the current stage and allow recovery if it fails. |
+| More evidence needed in Simplified | No valid buildable plan exists for the current revision. Preserve answers and show the unresolved item, why it matters, and where the user can act. |
+| Review plan / Approve and build | A current-revision, host-validated conversion plan with eligible CAD-derived output, concrete mappings or existing profile rules already verified, and a summary of buildable, excluded, defaulted and unresolved items. Identify available partial export and require separate explicit consent. A valid conversion based entirely on existing rules can qualify and should say so. At this point no RVT has been created. |
+| Building in Revit | The host has accepted an explicit approval for that revision and returned an actual build job ID. |
+| Model saved / QA | That job has a successful or explicitly partial outcome and a confirmed saved RVT. Reopened QA has its own verified or unavailable status. |
+
+**For a Phase E chat already in progress:** keep independent UI work. Before connecting the approval action, stop and wait for Phase B’s current-revision review-plan evidence and Phase C’s approval/build outcomes. The existing `intent.complete` flag, an empty question list, and a provider-reported job ID each fail this gate. Add the renderer regression for the current symptom even while waiting on those contracts.
+
+### Release requirement for answering questions
+
+- In Simplified, keep one active question card in the same place in the conversation. For both a batch and a streamed turn, show only the next eligible question. Dependent questions stay hidden until their premises are resolved and they are eligible.
+- The user selects a choice and presses **Submit answer** once. The host saves that answer and advances the same intent. An eligible next question replaces the card. If tools or checks are still running, show the live stage in the same place, followed by the next question, validated review, or actionable recovery. Initial **Send** starts a new review. Answering uses **Submit answer** through the end of the queue.
+- Keep the selected option visible while saving. After success, move that card into collapsed, read-only **Answered questions** history. Put keyboard focus on the next question heading or the next meaningful action, and keep the active card in view. If saving fails, keep the current question and its selected option available for retry. Replays and double clicks must not start a second paid continuation. Handoff still preserves the answers.
+
+### Simplified recovery at the question limit
+
+This follow-up supersedes the earlier acceptance criteria wherever a question limit, verification request, or missing buildable plan sends the user to Advanced. The current live reproduction uses four distinct questions followed by a second batch with three repeats and one new build-scope question. Choosing **Wait — resolve all layers before building** must leave the user in Simplified with their answers and full-build preference intact.
+
+| Answer or result | Next step in Simplified |
+| --- | --- |
+| **Wait** or **Verify** | Check existing drawing evidence and approved rules. Show the first unresolved item and an action the user can take there, such as confirming a supported mapping, supplying verified information, or rechecking an updated drawing. Leave Build disabled while the full-build requirement cannot be met. |
+| **Allow partial export** | Use the current host-validated scope to show what would be built and omitted. Keep approval separate from the answer. If there is no eligible output, show the missing prerequisite and keep the user in Simplified. |
+| Five unique questions reached | Close the AI question queue and continue eligible bounded checks. Preserve the answers and decisions through local fixes and revalidation. Show an explicit blocker when the available input is insufficient. An unresolved decision alone never changes modes. |
+| **Continue in Advanced** | Hand off only when the user chooses this action. Preserve project, answers, and unresolved items. |
+
+- **Phase B** verifies the exact traced replay in a host test. Four questions plus three repeated IDs and one new build-scope question count as five. `Wait` produces a typed local blocker or current review plan. It neither sets `ReviewInAdvanced` nor dispatches extra paid questions. Use verified CAD layer names and keep element IDs as source references. Keep wait, verify, mapping, partial-export proposal, and explicit handoff semantics distinct. Apply or revalidate local evidence through the current intent and revision without clearing prior answers.
+- **Phase C** verifies that the local Simplified actions use the same scoped validation and authority as Advanced. A full-build preference cannot become partial approval through a provider answer. A partial plan with eligible geometry requires explicit consent, and a plan with zero buildable geometry stays blocked.
+- **Phase E** shows the host's Simplified recovery and first useful action in the active question area. Use plain EN/AR labels and omit model tool parameters such as `allowPartialExport: true` from visible choices. Leave Advanced available as a secondary deliberate action. Reuse approved states and complete the repo design gate for any new recovery layout.
+- **Phase F** reruns the real five-question pattern on the integrated candidate. Verify that **Wait** shows a meaningful Simplified recovery step, **Allow partial export** leads to a clear scope and separate approval only when buildable, and **Continue in Advanced** is the only path that switches modes. Verify returning to a buildable revision preserves the earlier answers.
+
+### Worktree rules
 
 1. One coordinator captures a common baseline containing the existing uncommitted fixes, after accounting for each tracked path and excluding credentials. The auditor evaluated `554c5f4` plus working changes. Record the shared base SHA; a fresh branch at `554c5f4` alone omits relevant work. Preserve the active checkout and existing draft plans.
 2. Each session branches from that SHA under `C:\Users\GNM\.codex\worktrees\<phase>\Reviteer` on `codex/ai-<phase>`, with its worktree attached to its chat. Use `-BaseRef <shared-SHA>` when running Gate 1 after commits. Use distinct temp fixture/output folders, local Worker/Vite ports and browser profiles. The integration session alone uses the shared live Revit process and normal gateway account during release verification. Other phases use isolated test instances or deterministic tests. Never run DB migrations, global builds, or mixed interactive Revit trials against the same mutable instance concurrently.
@@ -83,6 +154,8 @@ If a worker asks for another phase’s commit, give its chat the SHA once that p
 **Owns** — `src/Reviteer.Contracts/ConversionQuestionContracts.cs`, guided additions to the relevant contract definitions, `src/Reviteer.Desktop.UI/src/shared/contracts/generated.ts` via ContractGen, `GuidedQuestionHandler.cs`, `ConversionQuestionSession*.cs`, `ConversionQuestionContext.cs`, `AiToolCallingOrchestrator.cs`, `AiToolCallingOrchestrator.Questions.cs`, `AiOrchestrationModels.cs`, `OpenAi*`, and only the guided cancellation/progress plumbing in `Health/IpcDispatcher.cs` and `shared/bridge/photinoBridge.ts`. Own AI test files `AiProviders.test` and `ConversionQuestions.test`. Coordinate any host registration change with C before editing.
 
 - [ ] Add red tests around the live reproduction: four visible cards and one pending dependency, `verify` leaves its decision open, no duplicate run on a replayed answer, fifth answer transitions with no sixth question, one host continuation after valid answer, and terminal snapshot equals the run response. Add empty/duplicate/malformed batch, dangling/reordered dependency and unauthorized evidence cases. Include resolved-all and handoff-required variants.
+- [ ] Add `QuestionsOnlyThenEmptyResponseDoesNotUnlockReview` at the guided service boundary. Replay questions, accepted answers and a successful empty/no-op response with zero eligible CAD-derived output and no validated plan. Assert no review payload, no `readyForApproval`, no job ID and a typed actionable recovery state. Also prove that accepted material choices or verified existing rules can produce a concrete review payload after local validation, and that a changed revision invalidates it.
+- [ ] Verify one answer submission advances the intent exactly once. In a four-question batch, release the next eligible question without another user operation and withhold any dependency that still needs evidence. After the last eligible answer, advance the bounded checks or publish an actionable state. Replay the same answer operation to confirm there is no duplicate continuation or paid dispatch.
 - [ ] Implement a versioned guided snapshot and phases (`preparing`, `awaitingAnswer`, `checking`, `readyForApproval`, `advancedRequired`, `building`, terminal/retryable state). The fifth unique question limits publication; evidence checks and deterministic finalization still work within existing budget and explicit semantics. The host owns exactly-once continuation and attaches it to the answer operation. Preserve previous evidence/decisions without resending unbounded raw transcripts. Use `dotnet run --project tools/Reviteer.ContractGen`, publish DTO/result examples to D/E and note expected stale/update semantics.
 - [ ] Unify native events and app-managed batch delivery behind sequence monotonicity. A reconnect asks for a snapshot since the last event. Host-scoped cancellation takes effect on provider, timers and tools; start and close bookkeeping survives a lost browser reply. Recheck readiness before paid dispatch and preserve state on reconnect. Treat missing or contradictory tool results, no-change loops, `length`, missing chunks or blocked tools as distinct, observable outcomes. Build success comes from Phase C’s accepted local job, then triggers progress immediately.
 - [ ] Verify per-dispatch usage and round limits in both the personal codec and managed adapter. Add bounded typed traces for intent, attempt, tool name/result code, duration and usage. Keep out provider keys, managed sessions, local paths, full model prompts and source text. Run desktop target tests and Gate 1. Exercise the old 12-round regression and a lost-reply continuation.
@@ -91,7 +164,7 @@ If a worker asks for another phase’s commit, give its chat the SHA once that p
 
 **Copy/paste prompt**
 
-> GPT-6 Luna xhigh/max. Implement Phase B only. Make the guided host automatically and safely continue after answers, distinguish verification from resolution, and finalize at five questions. Own the contract, IPC and generic tool loop. Use the agreed adapter boundaries and stop before paid/approval integration until Phase A and C commits arrive. Publish the generated contract SHA early. Report each completion check and its proof.
+> GPT-6 Luna xhigh/max. Implement Phase B only. Resume after answers and do the remaining conversion checks. Reproduce questions followed by an empty response with no buildable plan. Return an actionable state there and publish review-ready evidence only for a current, validated local plan. Follow the five-question limit. Own the contract, IPC and generic tool loop. Stop before paid/approval integration until A and C arrive. Publish the generated contract SHA and report each completion check with evidence.
 
 ## Phase C — Local approvals, scope and Revit job lifecycle
 
@@ -133,14 +206,15 @@ If a worker asks for another phase’s commit, give its chat the SHA once that p
 **Owns** — `features/guided-conversion/components/` except `AdvancedClarifications.tsx`, the guided hooks/store/tests, `features/account/` frontend, `src/shared/i18n/locales/{en,ar}.json`, and `App.tsx` or shell mode wiring only where needed for shared transition. B owns generated DTOs, transport wrapper and host sequencing.
 
 - [ ] Complete the approved UI design checks. Write renderer regressions for an answer that continues with no extra Send, waiting for a real dependent event, question five resolving or opening Advanced, progress/error after pane remount, stale snapshot/selection, and view reopening after accepted build. Check disconnected local Validate does provide actionable errors, and upstream auth outage does not become a generic Sign in prompt.
-- [ ] Drive the draft, active question, result, retry/handoff and explicit approval controls from the host snapshot. Show the active task and stage where the user is working, and announce only useful changes. Move focus predictably after submit/resume, retain history without silently jumping ahead, provide a progressively presented batch, and use message language and isolated CAD/Revit identifiers. Make both mode-switch controls share the correct state transition.
+- [ ] Add `QuestionsOnlyShowsRecoveryInsteadOfReviewConversion` to the Simplified tests. A questions-only/no-op result with no valid review plan shows a specific blocker and an action in Simplified. For a valid current plan, show what will actually be built and what will be left out, then offer explicit approval. Assert **Building** requires a host-accepted job and **Model saved** requires a saved RVT result from that job. Reuse the approved design and existing controls.
+- [ ] Drive the draft, one active question, collapsed answer history, result, retry/handoff and explicit approval controls from the host snapshot. Add `BatchShowsOneQuestionAndAdvancesOnSubmit`: a four-question batch has one visible active question; each accepted answer advances in place; after the last answer the next status appears without another Send. Add keyboard focus, failure-with-selection-preserved, and out-of-order progress checks. Apply the same interaction to streaming and use message language and isolated CAD/Revit identifiers. Make both mode-switch controls share the correct state transition.
 - [ ] Display estimate, allowance and remaining next action before confirming dispatch, with authenticated/signed-out, disconnected, over-cap, rate-limit and expired states. Display the Phase C explicit approval step and accepted build state. Separate the eligible outbound fields from local approval action in the UI. Test EN/AR chat with dark/light, keyboard only, mocked loss/recovery tests and real managed check. Run guided and i18n tests, Gate 1 and rendered validation.
 
 **Completion** — Mark independently: `[ ] approved visuals and current action visible` · `[ ] answer, continuation, handoff and recovery work from host state` · `[ ] estimate and approval controls are independently actionable` · `[ ] keyboard, bilingual and theme tests pass` · `[ ] targeted tests, Gate 1 and rendered evidence posted`.
 
 **Copy/paste prompt**
 
-> GPT-6 Luna xhigh/max. Implement Phase E only on the B contract and approved Simplified nodes. Replace the second generic Send with the single host-driven path. Keep the question, stage and recovery visible, and show the managed quote before confirming spend. Own guided UI, account UI and locale strings. Stop and wait if the generated contract, managed outcomes or required Figma approval is missing. Report each completion criterion separately.
+> GPT-6 Luna xhigh/max. Implement Phase E only on the B contract and approved Simplified nodes. Replace the second Send with host-driven continuation. A questions-only or empty run shows recovery when it produces no validated conversion plan. Show plan details before explicit approval, then report build and saved RVT from actual host results. Own guided UI, account UI and locales. Wait for B’s review-plan contract and C’s approval/build outcomes before wiring the approval action. Report each criterion separately.
 
 ## Phase F — Integrated release verification
 
@@ -148,6 +222,8 @@ If a worker asks for another phase’s commit, give its chat the SHA once that p
 
 - [ ] Wait for A–E and review the evidence. Cherry-pick in a dependency-safe order (C and A before B’s integration commit, B’s contract before D/E integration commits). Confirm no hand edits to `generated.ts`, preserve the prior work and review merge diff by owned paths.
 - [ ] On one PC session with a temporary DXF/RVT, run normal local caps and a real managed account through allowed, denied and interrupted cases. Confirm permission/estimate, first question, verification, exact five-question behavior, no surprise paid calls, no accidental mutation, one authorized build and reopened QA. Check personal-provider behavior with an authorized test profile, plus Advanced from an unconfigured/disconnected AI start. Verify build, partial/overwrite, stale revision, timeout, duplicate submit/replay, refresh/reconnect, Cancel, and fail/resume outcomes. Use controlled failures for repeatability and a live scripted or interactive check for each reachable main path.
+- [ ] Treat the questions-only result as a release gate. Replay questions followed by a valid empty response on an unmapped fixture and show that the desktop identifies missing work without offering **Review conversion** or reporting a saved model. Then run a buildable fixture through review evidence, explicit approval, one host-accepted job, a real saved RVT and reopened QA. Capture the snapshot and IPC evidence for each visible transition.
+- [ ] Use a four-question case to check one visible card at a time, no scroll to find the next card or Send, and one accepted submit per answer. Record the transition after the last answer and confirm there was no additional user action required to resume tools or show recovery. Verify keyboard focus and expand the compact answer history once to confirm all four answers were retained.
 - [ ] Compare EN/AR light/dark, keyboard focus/order and accessible progress at the audit window and one smaller/dpi-scaled size. Record sidebar heights and check the primary action at top before and after five questions. Capture redacted per-round correlation and the real Revit/QA output. Run the combined Gate 1. If the sprint is eligible to close, run Gate 2 before any sprint action.
 - [ ] Mark each finding closed once proven against its telemetry or acceptance assertion. Record untested conditions separately, including the exact missing credential or environment. Report the integrated SHA, commands, aggregate tests and live evidence.
 

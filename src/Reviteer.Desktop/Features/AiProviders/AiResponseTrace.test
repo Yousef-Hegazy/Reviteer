@@ -1,0 +1,112 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.AiProviders.Tests;
+
+public sealed class AiResponseTraceTests : IDisposable
+{
+    private readonly string directory = Path.Combine(Path.GetTempPath(), $"ReviteerAiTrace-{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task CaptureRequiresLocalOptInAndPreservesTheResponseJsonBoundary()
+    {
+        const string sessionToken = "private-session-for-trace-test";
+        const string prompt = "private-prompt-for-trace-test";
+        const string response = "{\"version\":1,\"questions\":[]}\n\n<think>{commentary}</think>";
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: sessionToken);
+        var request = new AiChatCompletionRequest("intent-123", "requested-model",
+            [new(AiMessageRole.User, prompt)], AttemptId: "2-r1");
+        var result = new AiChatCompletionResult(true, new(AiMessageRole.Assistant, $"{response}\nBearer {sessionToken}"),
+            "stop", new AiTokenUsageSummary(13, 21, 34, 0), ResolvedModelId: "resolved-model");
+        var token = TestContext.Current.CancellationToken;
+        using var trace = new AiResponseTrace(directory);
+
+        await trace.RecordAsync(request, context, result, token);
+        Assert.False(Directory.Exists(directory));
+
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "enabled"), "", token);
+        await trace.RecordAsync(request, context, result, token);
+
+        var file = Assert.Single(Directory.EnumerateFiles(directory, "responses-*.jsonl"));
+        var line = Assert.Single(await File.ReadAllLinesAsync(file, token));
+        using var document = JsonDocument.Parse(line);
+        Assert.Equal("intent-123", document.RootElement.GetProperty("jobId").GetString());
+        Assert.Equal("2-r1", document.RootElement.GetProperty("attemptId").GetString());
+        Assert.Equal("resolved-model", document.RootElement.GetProperty("resolvedModel").GetString());
+        Assert.Equal("stop", document.RootElement.GetProperty("finishReason").GetString());
+        Assert.Equal($"{response}\nBearer [REDACTED]", document.RootElement.GetProperty("assistantText").GetString());
+        Assert.DoesNotContain(prompt, line, StringComparison.Ordinal);
+        Assert.DoesNotContain(sessionToken, line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CaptureMarksTruncationAndKeepsTheInitialResponseText()
+    {
+        var context = new AiProviderExecutionContext(AiProviderKind.PersonalDeepSeek, CredentialCustodyMode.UserDpapi,
+            string.Empty);
+        var request = new AiChatCompletionRequest("intent-456", "requested-model", []);
+        var response = "<opening>" + new string('x', 70_000);
+        var result = new AiChatCompletionResult(true, new(AiMessageRole.Assistant, response),
+            "length", new AiTokenUsageSummary(13, 21, 34, 0));
+        var token = TestContext.Current.CancellationToken;
+        using var trace = new AiResponseTrace(directory);
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "enabled"), "", token);
+
+        await trace.RecordAsync(request, context, result, token);
+
+        var file = Assert.Single(Directory.EnumerateFiles(directory, "responses-*.jsonl"));
+        var line = Assert.Single(await File.ReadAllLinesAsync(file, token));
+        using var document = JsonDocument.Parse(line);
+        Assert.True(document.RootElement.GetProperty("textTruncated").GetBoolean());
+        Assert.Equal(response[..65_536], document.RootElement.GetProperty("assistantText").GetString());
+    }
+
+    [Fact]
+    public async Task GuidedTurnCapturesTheResponseEvenWhenQuestionParsingFails()
+    {
+        const string malformed = "{\"version\":1,\"questions\":[]}\n\n<think>{commentary}</think>";
+        var token = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "enabled"), "", token);
+        using var trace = new AiResponseTrace(directory);
+        using var profiles = new ProviderProfileStore(Path.Combine(directory, "profiles.json"));
+        var orchestrator = new AiToolCallingOrchestrator(profiles, new AiJobPinRegistry(profiles),
+            [new ResponseFixtureClient(malformed)], new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "session.bin")),
+            responseTrace: trace);
+        var request = new AiOrchestrationRequest(Guid.NewGuid().ToString("D"), AiProviderKind.ManagedDeepSeek, null,
+            AiProviderCatalog.DefaultDeepSeekChatModelId, [],
+            ConversionQuestions: new ConversionQuestionContext("en", [], [], new ConversionQuestionSession()));
+
+        var result = await orchestrator.ExecuteAsync(request, token);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(AiProviderErrorCode.ValidationError, result.ErrorCode);
+        var file = Assert.Single(Directory.EnumerateFiles(directory, "responses-*.jsonl"));
+        var line = Assert.Single(await File.ReadAllLinesAsync(file, token));
+        using var document = JsonDocument.Parse(line);
+        Assert.Equal(request.JobId, document.RootElement.GetProperty("jobId").GetString());
+        Assert.Equal(malformed, document.RootElement.GetProperty("assistantText").GetString());
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(directory))
+            Directory.Delete(directory, recursive: true);
+    }
+
+    private sealed class ResponseFixtureClient(string content) : IAiProviderClient
+    {
+        public bool CanHandle(AiProviderKind providerKind) => providerKind == AiProviderKind.ManagedDeepSeek;
+
+        public Task<AiChatCompletionResult> CompleteAsync(AiChatCompletionRequest request, AiProviderExecutionContext context,
+            CancellationToken cancellationToken) => Task.FromResult(new AiChatCompletionResult(true,
+                new AiChatMessage(AiMessageRole.Assistant, content), "stop", new AiTokenUsageSummary(13, 21, 34, 0)));
+
+        public Task<ProviderConnectionTestResult> TestConnectionAsync(AiProviderExecutionContext context, string modelId,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+}

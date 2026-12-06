@@ -18,7 +18,8 @@ public sealed partial class AiToolCallingOrchestrator(
     IEnumerable<IAiProviderClient> clients,
     IManagedSessionCredentialProvider managedSessions,
     IAiToolExecutor? toolExecutor = null,
-    IRevitReadinessService? readinessService = null)
+    IRevitReadinessService? readinessService = null,
+    AiResponseTrace? responseTrace = null)
 {
     private readonly IReadOnlyList<IAiProviderClient> clients = clients.ToArray();
 
@@ -89,6 +90,8 @@ public sealed partial class AiToolCallingOrchestrator(
 
                 var completion = await CompleteTurnAsync(client, completionRequest, context, request.ConversionQuestions, cancellationToken)
                     .ConfigureAwait(false);
+                if (responseTrace is not null && request.ConversionQuestions is not null)
+                    await responseTrace.RecordAsync(completionRequest, context, completion, cancellationToken).ConfigureAwait(false);
 
                 questions?.Session.CompleteDispatch(
                     questions.Locale,
