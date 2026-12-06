@@ -110,9 +110,14 @@ public sealed class NativeCadPicker : ICadPicker, IOutputPicker, IPdfPicker
 
 public static class OutputPathResolver
 {
+    /// <summary>
+    /// <paramref name="OutputPath"/> is stable per CAD set (<c>{stem}.rvt</c>) so repeated runs target the same model.
+    /// <paramref name="DefaultOutputExists"/> tells the UI to ask Overwrite / Save as new / Change folder.
+    /// <paramref name="AutoRenamedFrom"/> is only set when the caller explicitly asked for a new file.
+    /// </summary>
     public sealed record Resolution(string OutputPath, bool DefaultOutputExists, string? AutoRenamedFrom);
 
-    public static Resolution ResolveForCadPaths(IReadOnlyList<string> cadPaths, TrustedPathGuard guard)
+    public static Resolution ResolveForCadPaths(IReadOnlyList<string> cadPaths, TrustedPathGuard guard, bool saveAsNew = false)
     {
         if (cadPaths is null || cadPaths.Count == 0)
         {
@@ -127,9 +132,10 @@ public static class OutputPathResolver
         guard.RegisterRoot(PipelineFileRole.Output, directory);
 
         var defaultPath = guard.Validate(Path.Combine(directory, $"{stem}.rvt"), PipelineFileRole.Output);
-        if (!File.Exists(defaultPath))
+        var exists = File.Exists(defaultPath);
+        if (!saveAsNew || !exists)
         {
-            return new Resolution(defaultPath, DefaultOutputExists: false, AutoRenamedFrom: null);
+            return new Resolution(defaultPath, exists, AutoRenamedFrom: null);
         }
 
         var candidate = guard.Validate(Path.Combine(directory, $"{stem}_reviteer.rvt"), PipelineFileRole.Output);
@@ -206,7 +212,8 @@ public sealed partial class BrowseCadHandler(
             f.path,
             f.sizeBytes,
             suggestedOutputPath = idx == 0 ? resolution.OutputPath : null,
-            autoRenamedFrom = idx == 0 ? resolution.AutoRenamedFrom : null
+            autoRenamedFrom = idx == 0 ? resolution.AutoRenamedFrom : null,
+            outputExists = idx == 0 && resolution.DefaultOutputExists
         }).ToArray();
         return new(request.Id, true, JsonSerializer.Serialize(payload, Options));
     }
@@ -215,7 +222,7 @@ public sealed partial class BrowseCadHandler(
     private static partial void LogSettingsPersistFailed(ILogger logger, Exception ex, string directoryPath);
 }
 
-public sealed record ResolveOutputPathRequest(IReadOnlyList<string> CadPaths);
+public sealed record ResolveOutputPathRequest(IReadOnlyList<string> CadPaths, bool SaveAsNew = false);
 
 public sealed class ResolveOutputPathHandler(TrustedPathGuard guard) : IIpcRequestHandler
 {
@@ -226,7 +233,7 @@ public sealed class ResolveOutputPathHandler(TrustedPathGuard guard) : IIpcReque
     {
         var payload = JsonSerializer.Deserialize<ResolveOutputPathRequest>(request.PayloadJson ?? "null", Options)
             ?? throw new JsonException("CAD paths payload is required.");
-        var resolution = await Task.Run(() => OutputPathResolver.ResolveForCadPaths(payload.CadPaths, guard), cancellationToken)
+        var resolution = await Task.Run(() => OutputPathResolver.ResolveForCadPaths(payload.CadPaths, guard, payload.SaveAsNew), cancellationToken)
             .ConfigureAwait(false);
         return new(request.Id, true, JsonSerializer.Serialize(resolution, Options));
     }

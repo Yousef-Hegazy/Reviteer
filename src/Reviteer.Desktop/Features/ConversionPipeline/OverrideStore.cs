@@ -50,6 +50,8 @@ public sealed class OverrideStore : IDisposable
     private readonly string directory;
     private readonly SemaphoreSlim mutex = new(1, 1);
     private readonly Dictionary<string, SessionEntry> session = new(StringComparer.OrdinalIgnoreCase);
+    // Output path -> CAD set key, so output-path based clears can still find the CAD-set keyed state.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> keyByOutput = new(StringComparer.OrdinalIgnoreCase);
 
     public OverrideStore(TrustedPathGuard paths, string? directory = null)
     {
@@ -71,9 +73,30 @@ public sealed class OverrideStore : IDisposable
             var info = new FileInfo(validated);
             cadSignatures[i] = new CadFileSignature(validated, info.Exists ? info.Length : -1L, info.Exists ? info.LastWriteTimeUtc.Ticks : -1L);
         }
-        var project = paths.Validate(request.OutputPath, PipelineFileRole.Output);
+        var output = paths.Validate(request.OutputPath, PipelineFileRole.Output);
+        // Project state follows the CAD drawing set, not the output file name, so renaming or
+        // re-pointing the output never drops layer/height corrections (CORE-02).
+        var project = CadSetKey(cadSignatures);
+        keyByOutput[output] = project;
         var profile = paths.Validate(request.ProfilePath, PipelineFileRole.Profile);
         return (project, profile, new SessionInputSignature(profile, cadSignatures));
+    }
+
+    private static string CadSetKey(IEnumerable<CadFileSignature> cadFiles) =>
+        "cadset:" + string.Join('|', cadFiles.Select(f => f.FullPath.ToUpperInvariant()).Order(StringComparer.Ordinal));
+
+    /// <summary>Reads project tolerances for a CAD set, migrating a legacy output-path keyed file on first use.</summary>
+    private async Task<Tier2Override?> ReadTier2Async(string cadSetKey, ConversionRequest request, CancellationToken token)
+    {
+        var current = FileFor("project", cadSetKey);
+        var value = await ReadAsync<Tier2Override>(current, token).ConfigureAwait(false);
+        if (value is not null) return value;
+        var legacy = FileFor("project", paths.Validate(request.OutputPath, PipelineFileRole.Output));
+        value = await ReadAsync<Tier2Override>(legacy, token).ConfigureAwait(false);
+        if (value is null) return null;
+        await WriteAsync(current, value, token).ConfigureAwait(false);
+        File.Delete(legacy);
+        return value;
     }
 
     private string FileFor(string kind, string source)
@@ -108,7 +131,7 @@ public sealed class OverrideStore : IDisposable
         await mutex.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var tier2 = await ReadAsync<Tier2Override>(FileFor("project", project), token).ConfigureAwait(false);
+            var tier2 = await ReadTier2Async(project, request, token).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(tier2?.TemplatePath)) paths.Validate(tier2.TemplatePath, PipelineFileRole.Template);
             var tier3 = await ReadAsync<Tier3Override[]>(FileFor("profile", profile), token).ConfigureAwait(false) ?? [];
             if (session.TryGetValue(project, out var entry) && !entry.Signature.Matches(signature))
@@ -256,7 +279,8 @@ public sealed class OverrideStore : IDisposable
                 if (clearAllIfEmpty) session.Clear();
                 return;
             }
-            foreach (var project in validated) session.Remove(project);
+            foreach (var output in validated)
+                if (keyByOutput.TryGetValue(output, out var key)) session.Remove(key);
         }
         finally { mutex.Release(); }
     }

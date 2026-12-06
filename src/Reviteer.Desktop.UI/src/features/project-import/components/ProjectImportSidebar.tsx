@@ -55,6 +55,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
   const { review: reviewMutation, start: startMutation } = useBuildAuthority();
   const browseOutputMutation = useBrowseOutputMutation();
   const outputPath = useProjectImportStore((s) => s.outputPath);
+  const overwriteApprovedForPath = useProjectImportStore((s) => s.overwriteApprovedPath === s.outputPath);
   const buildReview = useBuildAuthorityStore((s) => s.review);
   const authorityInputKey = useBuildAuthorityStore((s) => s.inputKey);
   const hostPreviewRevision = useProjectImportStore((s) => s.hostPreviewRevision);
@@ -85,7 +86,8 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
     if (!request || !inputKey || isBusy || startMutation.isPending || reviewMutation.isPending || isCoordinationBlocked) {
       return;
     }
-    if (hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved) {
+    const overwriteApproved = useProjectImportStore.getState().overwriteApprovedPath === outputPath;
+    if (hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved && !overwriteApproved) {
       browseOutputMutation.mutate(outputPath);
       return;
     }
@@ -127,7 +129,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
       reviewMutation.mutate({ intentId, inputKey });
       return;
     }
-    startMutation.mutate({ intentId: buildReview.intentId, inputKey }, {
+    startMutation.mutate({ intentId: buildReview.intentId, inputKey, overwriteExisting: overwriteApproved }, {
       onError: (buildError) => {
         if (buildError instanceof Error && buildError.message.startsWith('REVALIDATION_REQUIRED:')) {
           validateMutation.mutate(request);
@@ -304,7 +306,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
             onClick={handleConvert}
           >
             <Zap className="size-3.5" aria-hidden="true" />
-            <span>{hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved
+            <span>{hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved && !overwriteApprovedForPath
               ? t('projectImport.changeOutput')
               : hasCurrentBuildReview
                 ? t('guided.acceptAndBuild', {
