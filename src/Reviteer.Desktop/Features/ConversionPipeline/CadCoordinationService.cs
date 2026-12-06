@@ -22,6 +22,7 @@ public sealed class CadCoordinationService(
     IFirmProfileLoader? profileLoader = null)
 {
     private const double FarOriginThresholdMm = 1_000_000.0;
+    private const int MaxIngestionParallelism = 4;
 
     public async Task<CadCoordinationDecision> InspectAsync(
         InspectCadCoordinationRequest request,
@@ -59,60 +60,20 @@ public sealed class CadCoordinationService(
         var validatedPaths = cadPaths.Select(p => paths.Validate(p, PipelineFileRole.Cad)).ToArray();
         var overridesByPath = BuildOverrideMap(overrides);
 
-        var loadedFiles = new List<LoadedCadFile>(validatedPaths.Length);
-        var allXrefDiagnostics = new List<CadXrefDiagnostic>();
+        var sharedXrefCache = new CadXrefCache();
+        var loadedArray = new LoadedCadFile[validatedPaths.Length];
+        var degree = Math.Clamp(Environment.ProcessorCount / 2, 1, MaxIngestionParallelism);
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, validatedPaths.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = degree, CancellationToken = cancellationToken },
+            async (i, token) =>
+            {
+                loadedArray[i] = await LoadFileAsync(
+                    validatedPaths[i], i, overridesByPath, arabicCadNormalization, sharedXrefCache, token).ConfigureAwait(false);
+            }).ConfigureAwait(false);
 
-        for (var i = 0; i < validatedPaths.Length; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var path = validatedPaths[i];
-            var fileNamespace = $"f{i}";
-            overridesByPath.TryGetValue(path, out var fileOverride);
-
-            var role = fileOverride?.Role ?? InferDefaultRole(path, i);
-            var rawGraph = await ingestion.ImportRawAsync(path, arabicCadNormalization, cancellationToken).ConfigureAwait(false);
-            var unitAnalysis = CadUnitAnalyzer.Analyze(
-                rawGraph,
-                fileOverride?.ExplicitMillimetersPerUnit,
-                fileOverride?.KnownDistanceCheck,
-                fileOverride?.ConfirmContradictoryUnits ?? false);
-
-            var scaleTransform = new CadTransformSpec(
-                unitAnalysis.EffectiveMillimetersPerUnit,
-                new Point3(0, 0, 0),
-                new Point3(0, 0, 0),
-                0.0,
-                IsRebased: false,
-                unitAnalysis.InsUnits,
-                unitAnalysis.Evidence);
-
-            var scaledMmGraph = CadNormalizer.ApplyTransform(
-                rawGraph,
-                scaleTransform,
-                normalizeArabic: arabicCadNormalization);
-
-            var xrefResult = await CadXrefResolver.ResolveAsync(
-                scaledMmGraph,
-                path,
-                fileNamespace,
-                ingestion,
-                candidate => ValidateTrustedXref(candidate),
-                overridesByPath,
-                arabicCadNormalization,
-                cancellationToken).ConfigureAwait(false);
-
-            allXrefDiagnostics.AddRange(xrefResult.Diagnostics);
-
-            loadedFiles.Add(new LoadedCadFile(
-                FileId: fileNamespace,
-                FileName: Path.GetFileName(path),
-                Path: path,
-                Role: role,
-                Override: fileOverride,
-                UnitAnalysis: unitAnalysis,
-                WorldMmGraph: xrefResult.Graph,
-                XrefResult: xrefResult));
-        }
+        var loadedFiles = new List<LoadedCadFile>(loadedArray);
+        var allXrefDiagnostics = loadedFiles.SelectMany(f => f.XrefResult.Diagnostics).ToList();
 
         // Compute world bounds across spatial files (excluding pure elevation/section/detail/reference sheets).
         var spatialFiles = loadedFiles
@@ -317,6 +278,61 @@ public sealed class CadCoordinationService(
         };
 
         return new CoordinatedIngestionOutput(finalGraphs, decision);
+    }
+
+    private async Task<LoadedCadFile> LoadFileAsync(
+        string path,
+        int index,
+        Dictionary<string, CadFileCoordinationOverride> overridesByPath,
+        bool arabicCadNormalization,
+        CadXrefCache sharedXrefCache,
+        CancellationToken cancellationToken)
+    {
+        var fileNamespace = $"f{index}";
+        overridesByPath.TryGetValue(path, out var fileOverride);
+
+        var role = fileOverride?.Role ?? InferDefaultRole(path, index);
+        var rawGraph = await ingestion.ImportRawAsync(path, arabicCadNormalization, cancellationToken).ConfigureAwait(false);
+        var unitAnalysis = CadUnitAnalyzer.Analyze(
+            rawGraph,
+            fileOverride?.ExplicitMillimetersPerUnit,
+            fileOverride?.KnownDistanceCheck,
+            fileOverride?.ConfirmContradictoryUnits ?? false);
+
+        var scaleTransform = new CadTransformSpec(
+            unitAnalysis.EffectiveMillimetersPerUnit,
+            new Point3(0, 0, 0),
+            new Point3(0, 0, 0),
+            0.0,
+            IsRebased: false,
+            unitAnalysis.InsUnits,
+            unitAnalysis.Evidence);
+
+        var scaledMmGraph = CadNormalizer.ApplyTransform(
+            rawGraph,
+            scaleTransform,
+            normalizeArabic: arabicCadNormalization);
+
+        var xrefResult = await CadXrefResolver.ResolveAsync(
+            scaledMmGraph,
+            path,
+            fileNamespace,
+            ingestion,
+            candidate => ValidateTrustedXref(candidate),
+            overridesByPath,
+            arabicCadNormalization,
+            cancellationToken,
+            sharedXrefCache).ConfigureAwait(false);
+
+        return new LoadedCadFile(
+            FileId: fileNamespace,
+            FileName: Path.GetFileName(path),
+            Path: path,
+            Role: role,
+            Override: fileOverride,
+            UnitAnalysis: unitAnalysis,
+            WorldMmGraph: xrefResult.Graph,
+            XrefResult: xrefResult);
     }
 
     private async Task<FirmProfileDefaults> LoadProfileDefaultsAsync(string? profilePath, CancellationToken cancellationToken)

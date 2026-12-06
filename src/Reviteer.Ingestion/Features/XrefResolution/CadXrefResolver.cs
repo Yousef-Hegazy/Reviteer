@@ -24,7 +24,8 @@ public static class CadXrefResolver
         Func<string, XrefPathValidationResult> validateTrustedPath,
         IReadOnlyDictionary<string, CadFileCoordinationOverride>? overridesByPath = null,
         bool normalizeArabic = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CadXrefCache? sharedCache = null)
     {
         ArgumentNullException.ThrowIfNull(rootScaledMmGraph);
         ArgumentException.ThrowIfNullOrWhiteSpace(rootFilePath);
@@ -34,7 +35,7 @@ public static class CadXrefResolver
 
         var diagnostics = new List<CadXrefDiagnostic>();
         var blocking = new List<string>();
-        var cache = new Dictionary<string, (RawCadGraph Raw, CadUnitAnalysisResult Units)>(StringComparer.OrdinalIgnoreCase);
+        var cache = sharedCache ?? new CadXrefCache();
         var fileNamespaces = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             [Path.GetFullPath(rootFilePath)] = rootNamespace
@@ -304,21 +305,18 @@ public static class CadXrefResolver
         ResolutionState state,
         CancellationToken cancellationToken)
     {
-        if (state.Cache.TryGetValue(resolvedPath, out var cached))
-            return cached;
-
-        var raw = await state.Ingestion.ImportRawAsync(resolvedPath, state.NormalizeArabic, cancellationToken).ConfigureAwait(false);
-        CadFileCoordinationOverride? over = null;
-        state.OverridesByPath?.TryGetValue(resolvedPath, out over);
-        var unitAnalysis = CadUnitAnalyzer.Analyze(
-            raw,
-            over?.ExplicitMillimetersPerUnit,
-            over?.KnownDistanceCheck,
-            over?.ConfirmContradictoryUnits ?? false);
-
-        var entry = (raw, unitAnalysis);
-        state.Cache[resolvedPath] = entry;
-        return entry;
+        return await state.Cache.GetOrLoadAsync(resolvedPath, async () =>
+        {
+            var raw = await state.Ingestion.ImportRawAsync(resolvedPath, state.NormalizeArabic, cancellationToken).ConfigureAwait(false);
+            CadFileCoordinationOverride? over = null;
+            state.OverridesByPath?.TryGetValue(resolvedPath, out over);
+            var unitAnalysis = CadUnitAnalyzer.Analyze(
+                raw,
+                over?.ExplicitMillimetersPerUnit,
+                over?.KnownDistanceCheck,
+                over?.ConfirmContradictoryUnits ?? false);
+            return (raw, unitAnalysis);
+        }).ConfigureAwait(false);
     }
 
     private static void AddNamespacedBlocks(
@@ -441,7 +439,7 @@ public static class CadXrefResolver
         Func<string, XrefPathValidationResult> validateTrustedPath,
         IReadOnlyDictionary<string, CadFileCoordinationOverride>? overridesByPath,
         bool normalizeArabic,
-        Dictionary<string, (RawCadGraph Raw, CadUnitAnalysisResult Units)> cache,
+        CadXrefCache cache,
         Dictionary<string, string> fileNamespaces,
         List<CadXrefDiagnostic> diagnostics,
         List<string> blockingReasons)
@@ -451,7 +449,7 @@ public static class CadXrefResolver
         public Func<string, XrefPathValidationResult> ValidateTrustedPath { get; } = validateTrustedPath;
         public IReadOnlyDictionary<string, CadFileCoordinationOverride>? OverridesByPath { get; } = overridesByPath;
         public bool NormalizeArabic { get; } = normalizeArabic;
-        public Dictionary<string, (RawCadGraph Raw, CadUnitAnalysisResult Units)> Cache { get; } = cache;
+        public CadXrefCache Cache { get; } = cache;
         public List<CadXrefDiagnostic> Diagnostics { get; } = diagnostics;
         public List<string> BlockingReasons { get; } = blockingReasons;
         public int TotalXrefCount { get; set; }
