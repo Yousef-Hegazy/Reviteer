@@ -86,6 +86,54 @@ function makeDecision(
   };
 }
 
+function knownDistanceReply(
+  method: string,
+  payload: unknown,
+  inspectRequests: InspectCadCoordinationRequest[],
+) {
+  if (method === 'profiles.list') {
+    throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+  }
+  if (method === 'coordination.inspect') {
+    const req = payload as InspectCadCoordinationRequest;
+    inspectRequests.push(req);
+    const ov = req.overrides?.[0];
+    const resolvedScale =
+      ov?.explicitMillimetersPerUnit ??
+      (ov?.knownDistanceCheck?.applyDerivedScale ? ov.knownDistanceCheck.impliedMillimetersPerUnit : null);
+    if (!resolvedScale) {
+      return makeDecision({
+        canBuild: false,
+        alignmentStatus: 'Blocked',
+        blockingReasons: ['Unitless drawing requires explicit scale confirmation.'],
+      });
+    }
+    return makeDecision({
+      canBuild: true,
+      alignmentStatus: 'Resolved',
+      sharedOriginMm: { x: 467500000, y: 2732100000, z: ov?.elevationMm ?? 0 },
+      trueNorthAngleDeg: -(ov?.rotationDeg ?? 0),
+      blockingReasons: [],
+      files: [
+        {
+          ...makeDecision().files[0],
+          unitStatus: 'KnownDistanceVerified',
+          effectiveMillimetersPerUnit: resolvedScale,
+          unitEvidence: `known-distance check (${resolvedScale} mm/unit)`,
+          blockingReasons: [],
+        },
+      ],
+    });
+  }
+  return true;
+}
+
+function dropUnitlessPlan() {
+  const dropzone = screen.getByTestId('cad-dropzone');
+  const file = new File(['dxf'], 'Unitless_Plan.dxf', { type: 'application/octet-stream' });
+  fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+}
+
 describe('CAD coordination pre-build UI', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en');
@@ -109,61 +157,33 @@ describe('CAD coordination pre-build UI', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows blocking unit/alignment decision before Build and unblocks once known-distance scale is applied', async () => {
+  it('shows blocking unit/alignment decision before Build', async () => {
     const inspectRequests: InspectCadCoordinationRequest[] = [];
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
-      if (method === 'profiles.list') {
-        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
-      }
-      if (method === 'coordination.inspect') {
-        const req = payload as InspectCadCoordinationRequest;
-        inspectRequests.push(req);
-        const ov = req.overrides?.[0];
-        const resolvedScale =
-          ov?.explicitMillimetersPerUnit ??
-          (ov?.knownDistanceCheck?.applyDerivedScale ? ov.knownDistanceCheck.impliedMillimetersPerUnit : null);
-        if (!resolvedScale) {
-          return makeDecision({
-            canBuild: false,
-            alignmentStatus: 'Blocked',
-            blockingReasons: ['Unitless drawing requires explicit scale confirmation.'],
-          });
-        }
-        return makeDecision({
-          canBuild: true,
-          alignmentStatus: 'Resolved',
-          sharedOriginMm: { x: 467500000, y: 2732100000, z: ov?.elevationMm ?? 0 },
-          trueNorthAngleDeg: -(ov?.rotationDeg ?? 0),
-          blockingReasons: [],
-          files: [
-            {
-              ...makeDecision().files[0],
-              unitStatus: 'KnownDistanceVerified',
-              effectiveMillimetersPerUnit: resolvedScale,
-              unitEvidence: `known-distance check (${resolvedScale} mm/unit)`,
-              blockingReasons: [],
-            },
-          ],
-        });
-      }
-      return true;
-    });
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      knownDistanceReply(method, payload, inspectRequests),
+    );
 
     renderSidebar();
-
-    const dropzone = screen.getByTestId('cad-dropzone');
-    const file = new File(['dxf'], 'Unitless_Plan.dxf', { type: 'application/octet-stream' });
-    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+    dropUnitlessPlan();
 
     expect(await screen.findByTestId('coordination-decision-card')).toBeInTheDocument();
     await waitFor(() => expect(inspectRequests.at(-1)?.profilePath).toBe('profiles/riyadh-villa-sbc1101.json'));
     expect(await screen.findByText('Alignment Blocked')).toBeInTheDocument();
     expect(screen.getByText(/Unitless drawing requires explicit scale confirmation/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Convert & Build/i })).toBeDisabled();
+  });
 
-    const buildButton = screen.getByRole('button', { name: /Convert & Build/i });
-    expect(buildButton).toBeDisabled();
+  it('unblocks Build once known-distance scale is applied in the coordination sheet', async () => {
+    const inspectRequests: InspectCadCoordinationRequest[] = [];
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      knownDistanceReply(method, payload, inspectRequests),
+    );
 
-    // Open coordination sheet via Resolve button and apply known-distance check (10 units = 10000 mm -> 1000 mm/unit)
+    renderSidebar();
+    dropUnitlessPlan();
+    expect(await screen.findByText('Alignment Blocked')).toBeInTheDocument();
+
+    // Open coordination sheet via Resolve and apply known-distance check (10 units = 10000 mm -> 1000 mm/unit)
     fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
     expect(await screen.findByRole('heading', { name: 'Units & Alignment' })).toBeInTheDocument();
 
@@ -178,7 +198,18 @@ describe('CAD coordination pre-build UI', () => {
     await waitFor(() => expect(screen.getByText('Verified')).toBeInTheDocument());
     expect(screen.getByText(/Shared Origin: E 467500000/i)).toBeInTheDocument();
     expect(screen.getByText(/True North: -15.00°/i)).toBeInTheDocument();
-    expect(buildButton).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /Convert & Build/i })).not.toBeDisabled();
+  });
+
+  it('re-inspects coordination with the new profile when the profile changes', async () => {
+    const inspectRequests: InspectCadCoordinationRequest[] = [];
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      knownDistanceReply(method, payload, inspectRequests),
+    );
+
+    renderSidebar();
+    dropUnitlessPlan();
+    await waitFor(() => expect(inspectRequests.at(-1)?.profilePath).toBe('profiles/riyadh-villa-sbc1101.json'));
 
     act(() => useProjectImportStore.getState().selectProfile('ksa-commercial-metric'));
     await waitFor(() => expect(inspectRequests.at(-1)?.profilePath).toBe('profiles/ksa-commercial-metric.json'));
