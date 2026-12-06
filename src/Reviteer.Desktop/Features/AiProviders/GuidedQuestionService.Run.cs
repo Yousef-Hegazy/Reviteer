@@ -116,7 +116,7 @@ public sealed partial class GuidedQuestionService
         }
         if (!result.Succeeded)
         {
-            var retryable = IsRetryable(result.ErrorCode);
+            var retryable = !result.RequiresAdvancedReview && IsRetryable(result.ErrorCode);
             return PublishState(intent, retryable ? GuidedIntentState.Retryable : GuidedIntentState.Failed,
                 ReasonFor(result.ErrorCode), GuidedNextAction.Retry, progress, result.ErrorCode, retryable);
         }

@@ -69,7 +69,7 @@ export interface AiProviderDescriptor {
   readonly models: ReadonlyArray<AiModelDescriptor>;
 }
 
-export type AiProviderErrorCode = 'None' | 'InvalidApiKey' | 'ToolCallingUnsupported' | 'RateLimited' | 'QuotaExhausted' | 'ManagedProxyUnconfigured' | 'ManagedAuthRequired' | 'InvalidEndpoint' | 'JobProviderPinMismatch' | 'Cancelled' | 'Timeout' | 'NetworkError' | 'MalformedResponse' | 'ProfileNotFound' | 'ValidationError' | 'ToolExecutionFailed' | 'ToolResultMissing' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'ProviderContentFiltered';
+export type AiProviderErrorCode = 'None' | 'InvalidApiKey' | 'ToolCallingUnsupported' | 'RateLimited' | 'QuotaExhausted' | 'ManagedProxyUnconfigured' | 'ManagedAuthRequired' | 'InvalidEndpoint' | 'JobProviderPinMismatch' | 'Cancelled' | 'Timeout' | 'NetworkError' | 'MalformedResponse' | 'ProfileNotFound' | 'ValidationError' | 'ToolExecutionFailed' | 'ToolResultMissing' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'ProviderContentFiltered' | 'AttemptLimitReached';
 
 export type AiProviderKind = 'ManagedDeepSeek' | 'PersonalDeepSeek' | 'PersonalOpenAiCompatible';
 

@@ -86,8 +86,10 @@ public sealed class AiResponseTraceTests : IDisposable
         Assert.False(result.Succeeded);
         Assert.Equal(AiProviderErrorCode.ValidationError, result.ErrorCode);
         var file = Assert.Single(Directory.EnumerateFiles(directory, "responses-*.jsonl"));
-        var line = Assert.Single(await File.ReadAllLinesAsync(file, token));
-        using var document = JsonDocument.Parse(line);
+        // The malformed answer is retried once with a repair prompt, so both turns are traced.
+        var lines = await File.ReadAllLinesAsync(file, token);
+        Assert.Equal(2, lines.Length);
+        using var document = JsonDocument.Parse(lines[0]);
         Assert.Equal(request.JobId, document.RootElement.GetProperty("jobId").GetString());
         Assert.Equal(malformed, document.RootElement.GetProperty("assistantText").GetString());
     }

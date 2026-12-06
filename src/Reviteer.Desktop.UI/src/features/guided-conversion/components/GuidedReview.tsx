@@ -63,6 +63,7 @@ function currentReasonKey(snapshot: GuidedIntentSnapshot | undefined) {
   if (!snapshot) return 'guided.failed';
   if (snapshot.budget?.status === 'Refused') return budgetRefusalKey(snapshot.budget.refusalCode);
   if (snapshot.errorCode === 'QuotaExhausted') return 'guided.budgetExhausted';
+  if (snapshot.errorCode === 'AttemptLimitReached') return 'guided.attemptLimitReached';
   if (snapshot.errorCode === 'NetworkError' || snapshot.errorCode === 'Timeout') return 'guided.budgetUnavailable';
   return recoveryKey(snapshot.reason);
 }
