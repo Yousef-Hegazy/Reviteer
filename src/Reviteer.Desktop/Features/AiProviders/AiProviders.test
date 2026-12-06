@@ -1728,6 +1728,73 @@ public sealed class AiProvidersTests
     }
 
     [Fact]
+    public async Task ManagedDeepSeekGatewayClient_AcceptsBypassedSettlementForAdminAccount()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var handler = new StubHttpMessageHandler((request, _, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/v1/ai/quote", StringComparison.Ordinal) || path.EndsWith("/v1/ai/reserve", StringComparison.Ordinal))
+                return JsonResponse(HttpStatusCode.OK,
+                    """{"estimatedMicroUsd":345,"remainingJobs":4,"rateVersion":"rates-v1","model":"deepseek-chat"}""");
+            if (path.EndsWith("/v1/ai/chat", StringComparison.Ordinal))
+                return JsonResponse(HttpStatusCode.OK,
+                    """{"model":"deepseek-chat","content":"hi","finishReason":"stop","usage":{"promptTokens":1,"completionTokens":1,"cachedPromptTokens":0},"settlement":{"status":"bypassed","microUsd":0}}""");
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions("https://proxy.reviteer.invalid", ManagedInferenceEnabled: true), handler);
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: "session-token", hardwareFingerprintHash: new string('a', 64));
+        Assert.True((await client.QuoteAndReserveManagedJobAsync("job-admin", 1000, 256, 2, context, ct)).Succeeded);
+
+        var result = await client.CompleteAsync(new AiChatCompletionRequest(
+            "job-admin", "deepseek-chat", [new AiChatMessage(AiMessageRole.User, "x")],
+            MaxOutputTokens: 32, AttemptId: "admin-attempt"), context, ct);
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+    }
+
+    [Fact]
+    public void ManagedProvider_ExposesOnlyGatewayModel()
+    {
+        var managed = AiProviderCatalog.GetProviders().Single(p => p.ProviderKind == AiProviderKind.ManagedDeepSeek);
+        Assert.Equal(["deepseek-chat"], managed.Models.Select(m => m.ModelId));
+        Assert.Throws<AiProviderValidationException>(() =>
+            AiProviderCatalog.ValidateModelId(AiProviderKind.ManagedDeepSeek, "deepseek-reasoner"));
+        Assert.Equal("deepseek-reasoner", AiProviderCatalog.ValidateModelId(AiProviderKind.PersonalDeepSeek, "deepseek-reasoner"));
+    }
+
+    [Fact]
+    public void ManagedGatewayUrl_ReleasePinsHostAndIgnoresEnvironmentOverrides()
+    {
+        var release = ManagedDeepSeekGatewayClient.ResolveOptions(
+            "https://evil.example", "1", "https://gw.reviteer.app", allowEnvironmentOverride: false);
+        Assert.Equal("https://gw.reviteer.app", release.ProxyBaseUrl);
+        Assert.True(release.ManagedInferenceEnabled);
+        Assert.False(ManagedDeepSeekGatewayClient.ResolveOptions(null, null, null, false).ManagedInferenceEnabled);
+
+        var pinned = new[] { "gw.reviteer.app" };
+        Assert.True(ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl("https://gw.reviteer.app/", pinned, false));
+        Assert.False(ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl("https://evil.example", pinned, false));
+        Assert.False(ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl("http://127.0.0.1:8787", pinned, false));
+        Assert.True(ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl("http://127.0.0.1:8787", pinned, true));
+
+        var debug = ManagedDeepSeekGatewayClient.ResolveOptions("https://dev.example", "1", "https://gw.reviteer.app", true);
+        Assert.Equal("https://dev.example", debug.ProxyBaseUrl);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "provider_disabled", AiProviderErrorCode.ManagedProxyUnconfigured)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "provider_key_missing", AiProviderErrorCode.ManagedProxyUnconfigured)]
+    [InlineData(HttpStatusCode.BadRequest, "invalid_chat_request", AiProviderErrorCode.ValidationError)]
+    [InlineData(HttpStatusCode.Unauthorized, null, AiProviderErrorCode.ManagedAuthRequired)]
+    [InlineData(HttpStatusCode.TooManyRequests, null, AiProviderErrorCode.RateLimited)]
+    [InlineData(HttpStatusCode.BadGateway, "provider_request_failed", AiProviderErrorCode.NetworkError)]
+    public void ManagedGatewayFailures_MapToDistinctCodes(HttpStatusCode status, string? reason, AiProviderErrorCode expected) =>
+        Assert.Equal(expected, ManagedDeepSeekGatewayClient.MapGatewayFailure(status, reason));
+
+    [Fact]
     public async Task ManagedDeepSeekGatewayClient_QuotesEachAttemptBeforeDispatch_AndReturnsSettledModel()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -34,6 +34,9 @@ public static class AiProviderCatalog
             RecommendedMaxOutputTokens: 8_192)
     ];
 
+    // The managed gateway serves exactly one configured model and refuses any other model id.
+    private static readonly IReadOnlyList<AiModelDescriptor> ManagedModels = [DeepSeekModels[0]];
+
     private static readonly IReadOnlyList<AiModelDescriptor> OpenAiCompatibleDefaultModels =
     [
         new(
@@ -63,7 +66,7 @@ public static class AiProviderCatalog
             DefaultEndpointBaseUrl: string.Empty,
             RequiresApiKey: false,
             AllowsCustomEndpoint: false,
-            Models: DeepSeekModels),
+            Models: ManagedModels),
         new(
             ProviderKind: AiProviderKind.PersonalDeepSeek,
             DisplayName: "Personal DeepSeek Key (BYOK)",
@@ -106,7 +109,8 @@ public static class AiProviderCatalog
 
         if (kind is AiProviderKind.ManagedDeepSeek or AiProviderKind.PersonalDeepSeek)
         {
-            var matched = DeepSeekModels.FirstOrDefault(m =>
+            var catalog = kind == AiProviderKind.ManagedDeepSeek ? ManagedModels : DeepSeekModels;
+            var matched = catalog.FirstOrDefault(m =>
                 string.Equals(m.ModelId, trimmed, StringComparison.Ordinal));
             if (matched is null)
             {
