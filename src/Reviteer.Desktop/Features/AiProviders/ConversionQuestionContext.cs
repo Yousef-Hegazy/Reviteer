@@ -27,15 +27,31 @@ public sealed record ConversionQuestionContext(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    public const int MaxEvidenceItems = 32;
+    public const string EvidenceTruncatedId = "evidence-truncated";
+
+    /// <summary>Caps combined evidence: profile-map first, then the rest in supplied (severity) order, plus a truncation marker.</summary>
+    public static IReadOnlyList<ConversionEvidence> CapEvidence(IReadOnlyList<ConversionEvidence> items)
+    {
+        if (items.Count <= MaxEvidenceItems) return items;
+        var real = items.Where(item => item.Id is not ("preflight-truncated" or EvidenceTruncatedId)).ToList();
+        var kept = real.Where(item => item.Id.StartsWith("profile-map-", StringComparison.Ordinal))
+            .Concat(real.Where(item => !item.Id.StartsWith("profile-map-", StringComparison.Ordinal)))
+            .Take(MaxEvidenceItems - 1).ToList();
+        kept.Add(new ConversionEvidence(EvidenceTruncatedId, items[0].Decision,
+            $"{Math.Max(1, real.Count - kept.Count)} additional evidence items are not included in the guided evidence summary."));
+        return kept;
+    }
+
     public IReadOnlySet<string> EvidenceIds =>
-        Evidence.Select(item => item.Id)
-            .Concat(ApprovedRules.Where(rule => Evidence.Any(item => item.Decision == rule.Decision)).Select(rule => rule.Id))
+        CapEvidence(Evidence).Select(item => item.Id)
+            .Concat(ApprovedRules.Where(rule => CapEvidence(Evidence).Any(item => item.Decision == rule.Decision)).Select(rule => rule.Id))
             .ToHashSet(StringComparer.Ordinal);
 
     public IReadOnlyList<AiChatMessage> BuildMessages(bool incremental = false)
     {
         var decisions = Evidence.Select(item => item.Decision).Distinct().Order().ToArray();
-        var evidence = Evidence.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
+        var evidence = CapEvidence(Evidence).OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
         var rules = ApprovedRules.Where(rule => decisions.Contains(rule.Decision))
             .OrderBy(rule => rule.Id, StringComparer.Ordinal).ToArray();
         if (Locale is not ("en" or "ar") || UserNote is { Length: > 600 } || evidence.Length > 32 || rules.Length > 24 ||
@@ -91,7 +107,7 @@ public sealed record ConversionQuestionContext(
             dependencyIds (earlier decision IDs), prompt (use requested locale), options (2-4 objects with id, label, action, and effect),
             recommendedOptionId (an exact supplied option ID), rationale, evidenceIds (only supplied evidence IDs), and uncertainty
             (string or null). Each option action is resolve, verify, wait, proposePartialExport, or defer. A verify option also has a bounded verificationTask.
-            Use only five unique decisions for the entire intent. Repeated decisionId values revise an existing decision and do not
+            Ask at most 3 questions per turn (the first user-visible batch), keep prompt and rationale short (under 400 characters for Arabic), and use only five unique decisions for the entire intent. Repeated decisionId values revise an existing decision and do not
             consume another slot. Do not request another question after the fifth unique decision; the host will close inference and
             run local checks against current drawing evidence. Action may also be wait or proposePartialExport. Wait preserves the
             user's full-build requirement and asks the host to check local evidence. Verify leaves evidence pending. A partial-export

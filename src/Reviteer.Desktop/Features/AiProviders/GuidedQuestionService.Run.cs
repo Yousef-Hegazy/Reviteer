@@ -80,7 +80,7 @@ public sealed partial class GuidedQuestionService
             : null;
         var context = new ConversionQuestionContext(
             locale,
-            evidence,
+            ConversionQuestionContext.CapEvidence(evidence),
             approvedRules,
             intent.Session,
             Progress: new QuestionProgress(() => PublishQuestionProgress(intent, progress)),
