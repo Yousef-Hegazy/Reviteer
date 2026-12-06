@@ -22,6 +22,8 @@ public static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        var crashLog = new CrashLog(CrashLog.DefaultDirectory);
+        RegisterCrashHandlers(crashLog);
         using var serviceProvider = BuildServiceProvider();
         var dispatcher = serviceProvider.GetRequiredService<IpcDispatcher>();
         var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Reviteer.Desktop");
@@ -58,7 +60,13 @@ public static partial class Program
 
         serviceProvider.GetRequiredService<DiagnosticSavePicker>().Window = window;
         var watchdog = serviceProvider.GetRequiredService<RevitProcessWatchdog>();
-        _ = Task.Run(() => watchdog.RunAsync(cts.Token), cts.Token);
+        watchdog.StateChanged += state =>
+        {
+            if (state is RevitRecoveryState.HeartbeatTimedOut or RevitRecoveryState.ProcessExited)
+                LogRevitRecovery(logger, state);
+        };
+        watchdog.LoopFailed += ex => crashLog.Write("watchdog", ex);
+        var watchdogTask = Task.Run(() => watchdog.RunAsync(cts.Token), cts.Token);
 
         var dispatchTask = Task.Run(async () =>
         {
@@ -93,8 +101,27 @@ public static partial class Program
 
         app.Run(window);
 
+        // Cancel active jobs, give the dispatcher and watchdog a bounded time to unwind, then dispose.
         cts.Cancel();
-        _ = dispatchTask;
+        dispatcher.Complete();
+        // Bounded wait on a wait handle (no sync-over-async): jobs unwind after cancellation or we give up.
+        ((IAsyncResult)Task.WhenAll(dispatchTask, watchdogTask)).AsyncWaitHandle.WaitOne(ShutdownTimeout);
+    }
+
+    private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(10);
+
+    private static void RegisterCrashHandlers(CrashLog crashLog)
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            var path = crashLog.Write("unhandled", e.ExceptionObject as Exception);
+            if (e.IsTerminating) CrashLog.ShowRecoveryDialog(path);
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            crashLog.Write("unobserved-task", e.Exception);
+            e.SetObserved();
+        };
     }
 
     private static void LoadProductionIndex(PhotinoWindow window, string indexPath)
@@ -229,6 +256,9 @@ public static partial class Program
         services.AddAiProviders();
         services.AddSingleton<IpcDispatcher>();
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Revit watchdog reported {State}.")]
+    private static partial void LogRevitRecovery(ILogger logger, RevitRecoveryState state);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Unhandled exception in IPC dispatch loop.")]
     private static partial void LogUnhandledDispatchError(ILogger logger, Exception ex);

@@ -64,21 +64,57 @@ public sealed class RevitProcessWatchdog
 
     public RevitWatchdogSnapshot Snapshot => Volatile.Read(ref _snapshot);
 
+    /// <summary>Raised when the recovery state changes (e.g. to HeartbeatTimedOut or ProcessExited).</summary>
+    public event Action<RevitRecoveryState>? StateChanged;
+
+    /// <summary>Raised when the polling loop hit an unexpected error and is restarting.</summary>
+    public event Action<Exception>? LoopFailed;
+
+    internal TimeSpan RestartBackoffStart { get; init; } = TimeSpan.FromSeconds(1);
+
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(PollInterval, _clock);
-        try
+        var backoff = RestartBackoffStart;
+        while (!cancellationToken.IsCancellationRequested)
         {
-            do
+            try
             {
-                await SampleAsync(cancellationToken).ConfigureAwait(false);
+                using var timer = new PeriodicTimer(PollInterval, _clock);
+                do
+                {
+                    await SampleAsync(cancellationToken).ConfigureAwait(false);
+                    backoff = RestartBackoffStart;
+                }
+                while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
+                return;
             }
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false));
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return; // Desktop shut down.
+            }
+            catch (Exception ex)
+            {
+                // Never let the loop die silently: report, back off, restart.
+                try { LoopFailed?.Invoke(ex); } catch (Exception) { /* subscriber failures must not stop the watchdog */ }
+                try
+                {
+                    await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, TimeSpan.FromSeconds(30).Ticks));
+            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            // Desktop shut down.
-        }
+    }
+
+    private void Publish(RevitWatchdogSnapshot next)
+    {
+        var previous = Interlocked.Exchange(ref _snapshot, next);
+        if (previous.State == next.State) return;
+        try { StateChanged?.Invoke(next.State); } catch (Exception) { /* subscriber failures must not stop the watchdog */ }
     }
 
     // The polling loop owns sampling and state transitions.
@@ -97,10 +133,9 @@ public sealed class RevitProcessWatchdog
         {
             // Probe timed out: treated as a miss below.
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException
-            or RevitIpcException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Probe failed: treated as a miss below.
+            // Any probe failure (I/O, pipe, malformed reply, ...) is treated as a miss below.
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -122,7 +157,7 @@ public sealed class RevitProcessWatchdog
             var stalled = reply.Building && _lastProgressChange is { } changed
                 && _clock.GetElapsedTime(changed, now) >= BuildStallThreshold;
             _firstMiss = null;
-            Volatile.Write(ref _snapshot, new(stalled ? RevitRecoveryState.HeartbeatTimedOut : RevitRecoveryState.Responsive, 0)
+            Publish(new(stalled ? RevitRecoveryState.HeartbeatTimedOut : RevitRecoveryState.Responsive, 0)
             {
                 BuildInProgress = reply.Building
             });
@@ -142,7 +177,7 @@ public sealed class RevitProcessWatchdog
             : _clock.GetElapsedTime(_firstMiss.Value) >= threshold
                 ? RevitRecoveryState.HeartbeatTimedOut
                 : previous.State;
-        Volatile.Write(ref _snapshot, new(state, previous.ConsecutiveMisses + 1) { BuildInProgress = previous.BuildInProgress });
+        Publish(new(state, previous.ConsecutiveMisses + 1) { BuildInProgress = previous.BuildInProgress });
     }
 
     private static HeartbeatReply ParseReply(IpcResponseEnvelope pong)

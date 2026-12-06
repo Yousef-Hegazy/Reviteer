@@ -5,6 +5,14 @@ import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/shared/ui/dialog';
 
 export function EnvironmentHealthAlert() {
   const { t } = useTranslation();
@@ -33,6 +41,7 @@ export function EnvironmentHealthSettings() {
   const { t } = useTranslation();
   const { health, progress, current, running, failed, startInstall } = useEnvironmentHealth();
   const tr = (key: string) => t(`environmentHealth.${key}`);
+  const [confirming, setConfirming] = useState(false);
 
   return (
     <div className="w-full space-y-6 text-start">
@@ -79,9 +88,39 @@ export function EnvironmentHealthSettings() {
             </div>
           )}
           <p className="text-sm text-muted-foreground">{tr('uac')}</p>
-          <Button type="button" disabled={running || current?.oda} onClick={startInstall}>
+          <Button type="button" disabled={running || current?.oda} onClick={() => setConfirming(true)}>
             {tr('install')}
           </Button>
+          <Dialog open={confirming} onOpenChange={setConfirming}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{tr('consentTitle')}</DialogTitle>
+                <DialogDescription>{tr('consentBody')}</DialogDescription>
+              </DialogHeader>
+              <a
+                className="text-sm underline"
+                href="https://www.opendesign.com/guestfiles/oda_file_converter"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {tr('licenseLink')}
+              </a>
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
+                  {tr('consentCancel')}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setConfirming(false);
+                    startInstall();
+                  }}
+                >
+                  {tr('consentAccept')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
           {running && (
             <p role="status" className="text-sm text-muted-foreground">
               {tr(progress.data?.progress.includes('bootstrap') ? 'bootstrap' : 'installing')}

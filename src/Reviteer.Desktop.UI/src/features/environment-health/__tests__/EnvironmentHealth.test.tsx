@@ -37,6 +37,10 @@ it('shows and dismisses the missing converter alert and transitions to ready aft
 
   expect(screen.getByText(/administrator approval/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Install ODA Converter' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept and install' }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith('environment.install', { licenseAccepted: true }),
+  );
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('environment.poll'));
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Install ODA Converter' })).toBeDisabled(),

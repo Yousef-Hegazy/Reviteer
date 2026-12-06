@@ -72,7 +72,19 @@ public sealed partial class IpcDispatcher
         {
             await foreach (var work in mutationQueue.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                await work().ConfigureAwait(false);
+                try
+                {
+                    await work().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // One failed item must never stall later ordered requests.
+                    LogWorkerError(_logger, ex);
+                }
             }
         }, cancellationToken);
 
@@ -92,7 +104,15 @@ public sealed partial class IpcDispatcher
 
                 if (handler is IOrderedIpcRequestHandler ordered)
                 {
-                    ordered.PrepareForDispatch();
+                    try
+                    {
+                        ordered.PrepareForDispatch();
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        LogDispatchError(_logger, ex, request.Method);
+                    }
+
                     await mutationQueue.Writer.WriteAsync(
                         () => ExecuteAndSendAsync(request, handler, item.EnqueuedTimestamp, sendResponse, cancellationToken),
                         cancellationToken).ConfigureAwait(false);
@@ -167,8 +187,15 @@ public sealed partial class IpcDispatcher
             return (null, null, new IpcResponseEnvelope(
                 Id: request?.Id ?? string.Empty,
                 Ok: false,
-                Error: ex.Message));
+                Error: SafeError(ex)));
         }
+    }
+
+    /// <summary>Exception text shown in the UI: never raw; paths, URLs and secrets are redacted.</summary>
+    internal static string SafeError(Exception ex)
+    {
+        var redacted = HostRedactor.Redact(ex.Message);
+        return string.IsNullOrWhiteSpace(redacted) ? "Request failed." : redacted;
     }
 
     private async Task ExecuteAndSendAsync(
@@ -207,11 +234,23 @@ public sealed partial class IpcDispatcher
             response = new IpcResponseEnvelope(
                 Id: request.Id,
                 Ok: false,
-                Error: ex.Message);
+                Error: SafeError(ex));
         }
 
         var handlerDoneTimestamp = Stopwatch.GetTimestamp();
-        var responseJson = JsonSerializer.Serialize(response, ReviteerJsonContext.Default.IpcResponseEnvelope);
+        string responseJson;
+        try
+        {
+            responseJson = JsonSerializer.Serialize(response, ReviteerJsonContext.Default.IpcResponseEnvelope);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogDispatchError(_logger, ex, request.Method);
+            responseJson = JsonSerializer.Serialize(
+                new IpcResponseEnvelope(request.Id, false, Error: "Response could not be serialized."),
+                ReviteerJsonContext.Default.IpcResponseEnvelope);
+        }
+
         var envelopeDoneTimestamp = Stopwatch.GetTimestamp();
 
         if (EmitHostMetrics)
@@ -222,18 +261,33 @@ public sealed partial class IpcDispatcher
                 $"[ipc-metric] id={request.Id} method={request.Method} queueWaitMs={queueWaitMs:F2} handlerMs={handlerMs:F2} envelopeMs={envelopeMs:F2} payloadChars={response.PayloadJson?.Length ?? 0} envelopeChars={responseJson.Length}");
         }
 
-        lock (_sendGate)
-        {
-            sendResponse(responseJson);
-        }
+        SafeSend(responseJson, sendResponse);
     }
 
     private void SendResponseSerialized(IpcResponseEnvelope response, Action<string> sendResponse)
     {
-        var responseJson = JsonSerializer.Serialize(response, ReviteerJsonContext.Default.IpcResponseEnvelope);
-        lock (_sendGate)
+        try
         {
-            sendResponse(responseJson);
+            SafeSend(JsonSerializer.Serialize(response, ReviteerJsonContext.Default.IpcResponseEnvelope), sendResponse);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogSendError(_logger, ex);
+        }
+    }
+
+    private void SafeSend(string responseJson, Action<string> sendResponse)
+    {
+        try
+        {
+            lock (_sendGate)
+            {
+                sendResponse(responseJson);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogSendError(_logger, ex);
         }
     }
 
@@ -261,6 +315,12 @@ public sealed partial class IpcDispatcher
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to enqueue incoming IPC message.")]
     private static partial void LogEnqueueFailed(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to send IPC response.")]
+    private static partial void LogSendError(ILogger logger, Exception ex);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Ordered IPC work item failed.")]
+    private static partial void LogWorkerError(ILogger logger, Exception ex);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Error dispatching IPC request {Method}")]
     private static partial void LogDispatchError(ILogger logger, Exception ex, string method);
