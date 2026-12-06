@@ -828,6 +828,26 @@
     "waitingForRevit": "Waiting for the Reviteer add-in to connect.",
     "launchFailed": "Reviteer couldn't open Revit. Check the installation and try again.",
     "revitMissing": "Install a compatible version of Revit to start AI review.",
-    "chooseAi": "Choose an AI connection and model to send."
+    "chooseAi": "Choose an AI connection and model to send.",
+    "recovery": {
+      "questionLimit": "The AI reached its question limit for this drawing.",
+      "unnamedLayer": "an unnamed layer",
+      "unknownCategory": "a Revit category",
+      "noBuildableGeometry": "Nothing in this drawing can be built yet. Check the layer mapping or the drawing inputs.",
+      "missingMapping": "The CAD layer {{layer}} is not mapped to a Revit category. Confirm a mapping (suggested: {{category}}).",
+      "missingEvidence": "More verified information is needed about {{layer}} before the review can continue.",
+      "verificationPending": "A check on {{layer}} is still pending. Provide the verified information to continue.",
+      "mappingReview": "The mapping for {{layer}} needs your review before it can be built.",
+      "excludedContent": "Some content on {{layer}} is excluded from the build. Review it in Advanced.",
+      "buildPlanUnavailable": "The validated build plan is unavailable. Recheck the drawing to rebuild it.",
+      "previewChanged": "The drawing changed since the review started. Recheck the drawing.",
+      "actionConfirmMapping": "Confirm mapping in Advanced",
+      "actionProvideInfo": "Provide information in Advanced",
+      "actionRecheck": "Recheck drawing",
+      "partialProposal": "A partial export of {{built}} elements is possible; {{excluded}} elements would be excluded."
+    },
+    "errorDetails": "Details",
+    "hideErrorDetails": "Hide details",
+    "prepareRejected": "The review could not start. Check the connection, scope and AI settings, then try again."
   }
 }

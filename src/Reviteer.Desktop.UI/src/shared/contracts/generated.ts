@@ -622,6 +622,7 @@ export interface GuidedIntentSnapshot {
   readonly buildPlan?: GuidedBuildPlanSummary | null;
   readonly budget?: GuidedBudgetSnapshot | null;
   readonly simplifiedRecovery?: GuidedSimplifiedRecovery | null;
+  readonly errorDetail?: string | null;
 }
 
 export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'SimplifiedRecovery' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';

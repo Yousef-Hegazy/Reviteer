@@ -21,7 +21,7 @@ public sealed partial class GuidedQuestionService(
     IFirmProfileLoader? profileLoader = null,
     OverrideStore? overrideStore = null) : IDisposable
 {
-    internal const int OutputLimit = 4096;
+    public const int OutputLimit = 4096;
     internal const int AttemptLimit = 16;
     private const int SnapshotVersion = 4;
     private const int CachedOperationLimit = 64;
@@ -61,6 +61,7 @@ public sealed partial class GuidedQuestionService(
         public GuidedIntentReason Reason { get; set; }
         public GuidedNextAction NextAction { get; set; } = GuidedNextAction.ContinueCheck;
         public AiProviderErrorCode ErrorCode { get; set; }
+        public string? ErrorDetail { get; set; }
         public bool Retryable { get; set; }
         public bool Suspended { get; set; }
         public string? Locale { get; set; }

@@ -37,6 +37,15 @@ public sealed partial class GuidedQuestionService
         progress(Snapshot(intent.Id));
     }
 
+    public const int ErrorDetailLimit = 300;
+
+    public static string? BoundedDetail(string? message)
+    {
+        var redacted = AiCredentialProtector.Redact(message).Trim();
+        if (redacted.Length == 0) return null;
+        return redacted.Length <= ErrorDetailLimit ? redacted : redacted[..ErrorDetailLimit];
+    }
+
     private GuidedIntentSnapshot PublishState(
         Intent intent,
         GuidedIntentState state,
@@ -44,10 +53,12 @@ public sealed partial class GuidedQuestionService
         GuidedNextAction nextAction,
         Action<GuidedIntentSnapshot> progress,
         AiProviderErrorCode errorCode,
-        bool retryable)
+        bool retryable,
+        string? errorDetail = null)
     {
         lock (intent.Sync)
         {
+            intent.ErrorDetail = errorDetail;
             intent.State = state;
             intent.Reason = reason;
             intent.NextAction = nextAction;
@@ -76,6 +87,7 @@ public sealed partial class GuidedQuestionService
         HasNewerState: intent.Sequence > sinceSequence,
         ErrorCode: intent.ErrorCode,
         Retryable: intent.Retryable,
+        ErrorDetail: intent.ErrorDetail,
         BuildPlan: intent.BuildPlan,
         Budget: intent.Budget,
         SimplifiedRecovery: intent.SimplifiedRecovery);
