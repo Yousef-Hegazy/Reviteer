@@ -1,0 +1,150 @@
+using System.Net;
+using System.Text;
+using Reviteer.Contracts;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.AiProviders.Tests;
+
+public sealed class ManagedSessionLifecycleTests : IDisposable
+{
+    private const string ProxyBaseUrl = "https://proxy.reviteer.invalid";
+    private const string SessionToken = "session-lifecycle-test-token";
+
+    private readonly string directory = Path.Combine(Path.GetTempPath(), $"reviteer-session-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(directory))
+            Directory.Delete(directory, recursive: true);
+    }
+
+    [Fact]
+    public async Task SaveSessionReplacesPreviousFileWithoutLeavingTemporaryFiles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+
+        await provider.SaveSessionAsync("first-token", new string('a', 64), DateTimeOffset.UtcNow.AddHours(1), ct, "a@example.test");
+        await provider.SaveSessionAsync("second-token", new string('b', 64), DateTimeOffset.UtcNow.AddHours(1), ct, "b@example.test");
+
+        var credential = await provider.GetSessionCredentialAsync(ct);
+        Assert.Equal("second-token", credential?.SessionToken);
+        Assert.Equal("b@example.test", credential?.Email);
+        var files = Directory.GetFiles(directory);
+        Assert.Equal(["managed-session.bin"], files.Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task SignInWithServerExpiredSessionDoesNotStaySignedIn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+        using var handler = new GatewayStubHandler(expiresAt: DateTimeOffset.UtcNow.AddMinutes(-5));
+        var service = CreateService(provider, handler);
+
+        await service.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct);
+
+        Assert.Null(await provider.GetSessionCredentialAsync(ct));
+    }
+
+    [Fact]
+    public async Task SignInStoresServerReportedSessionExpiry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+        using var handler = new GatewayStubHandler(expiresAt: DateTimeOffset.UtcNow.AddMinutes(30));
+        var service = CreateService(provider, handler);
+
+        await service.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct);
+
+        var credential = await provider.GetSessionCredentialAsync(ct);
+        Assert.Equal(SessionToken, credential?.SessionToken);
+        Assert.Contains(handler.Requests, request => request.Path == "/api/auth/get-session");
+    }
+
+    [Fact]
+    public async Task SignOutRevokesServerSessionBeforeClearingLocalSession()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+        using var handler = new GatewayStubHandler(expiresAt: DateTimeOffset.UtcNow.AddMinutes(30));
+        var service = CreateService(provider, handler);
+        await service.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct);
+
+        var status = await service.SignOutAsync(ct);
+
+        Assert.False(status.SignedIn);
+        Assert.Null(await provider.GetSessionCredentialAsync(ct));
+        var revoke = Assert.Single(handler.Requests, request => request.Path == "/api/auth/sign-out");
+        Assert.Equal("POST", revoke.Method);
+        Assert.Equal($"Bearer {SessionToken}", revoke.Authorization);
+    }
+
+    [Fact]
+    public async Task SignOutClearsLocalSessionWhenGatewayIsUnreachable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+        using var handler = new GatewayStubHandler(expiresAt: DateTimeOffset.UtcNow.AddMinutes(30))
+        {
+            FailSignOut = true,
+        };
+        var service = CreateService(provider, handler);
+        await service.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct);
+
+        var status = await service.SignOutAsync(ct);
+
+        Assert.False(status.SignedIn);
+        Assert.Null(await provider.GetSessionCredentialAsync(ct));
+    }
+
+    private static ManagedAccountService CreateService(DefaultManagedSessionCredentialProvider provider, HttpMessageHandler handler) =>
+        new(new ManagedAiGatewayOptions(ProxyBaseUrl, ManagedInferenceEnabled: true), provider, handler);
+
+    private sealed record RecordedRequest(string Method, string Path, string? Authorization);
+
+    private sealed class GatewayStubHandler(DateTimeOffset expiresAt) : HttpMessageHandler
+    {
+        private readonly List<RecordedRequest> requests = [];
+
+        public IReadOnlyList<RecordedRequest> Requests => requests;
+
+        public bool FailSignOut { get; init; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            requests.Add(new RecordedRequest(request.Method.Method, path, request.Headers.Authorization?.ToString()));
+
+            if (path == "/api/auth/sign-in/email")
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"token\":\"" + SessionToken + "\",\"user\":{\"email\":\"pilot@reviteer.app\"}}", Encoding.UTF8, "application/json"),
+                };
+                return Task.FromResult(response);
+            }
+
+            if (path == "/api/auth/get-session")
+            {
+                var json = "{\"session\":{\"expiresAt\":\"" + expiresAt.ToString("O") + "\"},\"user\":{\"email\":\"pilot@reviteer.app\"}}";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json"),
+                });
+            }
+
+            if (path == "/api/auth/sign-out")
+            {
+                if (FailSignOut)
+                    throw new HttpRequestException("gateway unreachable");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true}", Encoding.UTF8, "application/json"),
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }
+    }
+}

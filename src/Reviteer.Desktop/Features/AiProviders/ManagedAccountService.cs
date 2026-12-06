@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -15,7 +16,10 @@ namespace Reviteer.Desktop.Features.AiProviders;
 public sealed class ManagedAccountService : IDisposable
 {
     private const string DeviceSalt = "reviteer-device-v1:";
-    private static readonly TimeSpan DefaultSessionLifetime = TimeSpan.FromDays(7);
+    // Mirrors the gateway's better-auth session lifetime (1 hour, refresh disabled). Only used when the server
+    // session cannot be inspected right after sign-in; the server-reported expiry always takes precedence.
+    private static readonly TimeSpan FallbackSessionLifetime = TimeSpan.FromHours(1);
+    private static readonly TimeSpan RevocationTimeout = TimeSpan.FromSeconds(5);
 
     private readonly ManagedAiGatewayOptions options;
     private readonly DefaultManagedSessionCredentialProvider sessionProvider;
@@ -106,10 +110,12 @@ public sealed class ManagedAccountService : IDisposable
         }
 
         ExtractUserProfile(body, email);
+        var expiresAtUtc = await FetchServerSessionExpiryAsync(token, cancellationToken).ConfigureAwait(false)
+            ?? DateTimeOffset.UtcNow.Add(FallbackSessionLifetime);
         await sessionProvider.SaveSessionAsync(
             token,
             deviceHash,
-            DateTimeOffset.UtcNow.Add(DefaultSessionLifetime),
+            expiresAtUtc,
             cancellationToken,
             cachedEmail,
             cachedDisplayName).ConfigureAwait(false);
@@ -117,13 +123,72 @@ public sealed class ManagedAccountService : IDisposable
         return await QueryStatusWithTokenAsync(token, deviceHash, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<AccountSessionStatus> SignOutAsync(CancellationToken cancellationToken)
+    public async Task<AccountSessionStatus> SignOutAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var credential = await sessionProvider.GetSessionCredentialAsync(cancellationToken).ConfigureAwait(false);
+        if (credential is not null && ManagedDeepSeekGatewayClient.IsAllowedGatewayUrl(options.ProxyBaseUrl))
+            await RevokeServerSessionAsync(credential.SessionToken, cancellationToken).ConfigureAwait(false);
+
         sessionProvider.ClearSession();
         cachedEmail = null;
         cachedDisplayName = null;
-        return Task.FromResult(SignedOutStatus());
+        return SignedOutStatus();
+    }
+
+    /// <summary>Reads the server-side session expiry so the local session never outlives the server session.</summary>
+    private async Task<DateTimeOffset?> FetchServerSessionExpiryAsync(string token, CancellationToken cancellationToken)
+    {
+        var baseUri = new Uri(options.ProxyBaseUrl!, UriKind.Absolute);
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "/api/auth/get-session"));
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        httpRequest.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
+
+        try
+        {
+            using var response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("session", out var session)
+                && session.ValueKind == JsonValueKind.Object
+                && session.TryGetProperty("expiresAt", out var expiresAt)
+                && expiresAt.ValueKind == JsonValueKind.String
+                && DateTimeOffset.TryParse(expiresAt.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var parsed))
+            {
+                return parsed.ToUniversalTime();
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Best-effort server-side revocation; local sign-out proceeds even if the gateway is unreachable.</summary>
+    private async Task RevokeServerSessionAsync(string token, CancellationToken cancellationToken)
+    {
+        var baseUri = new Uri(options.ProxyBaseUrl!, UriKind.Absolute);
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "/api/auth/sign-out"));
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        httpRequest.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
+        httpRequest.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(RevocationTimeout);
+        try
+        {
+            using var response = await httpClient.SendAsync(httpRequest, bounded.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            // Ignored by design: the local token is cleared regardless.
+        }
     }
 
     private async Task<AccountSessionStatus> QueryStatusWithTokenAsync(
