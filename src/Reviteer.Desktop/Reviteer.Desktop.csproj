@@ -2,8 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <!-- Pinned managed AI gateway. Override per release with -p:ManagedAiGatewayDefaultUrl=https://... -->
-    <ManagedAiGatewayDefaultUrl Condition="'$(ManagedAiGatewayDefaultUrl)' == ''">https://managed-ai.reviteer.app</ManagedAiGatewayDefaultUrl>
+    <!-- Pinned managed AI gateway. Empty by default (Release then reports no gateway configured). Supply the real URL with -p:ManagedAiGatewayDefaultUrl=https://... -->
+    <ManagedAiGatewayDefaultUrl Condition="'$(ManagedAiGatewayDefaultUrl)' == ''"></ManagedAiGatewayDefaultUrl>
   </PropertyGroup>
 
   <ItemGroup>
