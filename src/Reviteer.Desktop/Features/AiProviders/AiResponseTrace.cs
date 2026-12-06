@@ -40,14 +40,29 @@ public sealed class AiResponseTrace : IDisposable
             FinishReason = AiCredentialProtector.Redact(result.FinishReason, context.ApiKey, context.ManagedSessionToken),
             result.Succeeded,
             ErrorCode = result.ErrorCode.ToString(),
+            ErrorMessage = string.IsNullOrEmpty(result.ErrorMessage)
+                ? null
+                : AiCredentialProtector.Redact(result.ErrorMessage, context.ApiKey, context.ManagedSessionToken),
             result.Usage,
             result.LatencyMs,
             ToolCallCount = result.Message?.ToolCalls?.Count ?? 0,
             AssistantText = textTruncated ? assistantText[..MaxTextCharacters] : assistantText,
             TextTruncated = textTruncated
         };
-        var line = JsonSerializer.Serialize(entry, Json) + "\n";
+        await AppendAsync(JsonSerializer.Serialize(entry, Json) + "\n", cancellationToken).ConfigureAwait(false);
+    }
 
+    /// <summary>Records which question content the tolerant parser dropped (invalid items, unknown evidence, overflow).</summary>
+    public async Task RecordNoteAsync(string jobId, string? attemptId, IReadOnlyList<string> notes,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested || !File.Exists(optInPath) || notes.Count == 0) return;
+        var entry = new { TimestampUtc = DateTimeOffset.UtcNow, JobId = jobId, AttemptId = attemptId, ParserNotes = notes };
+        await AppendAsync(JsonSerializer.Serialize(entry, Json) + "\n", cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task AppendAsync(string line, CancellationToken cancellationToken)
+    {
         try
         {
             await writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);

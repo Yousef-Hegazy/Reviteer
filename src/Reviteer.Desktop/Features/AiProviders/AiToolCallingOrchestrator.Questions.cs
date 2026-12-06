@@ -48,13 +48,13 @@ public sealed partial class AiToolCallingOrchestrator
                 AttemptId = session.NextAttempt().ToString(CultureInfo.InvariantCulture)
             }, cancellationToken).ConfigureAwait(false);
 
-            if (!stream && result.Succeeded)
+            if (!stream && result.Succeeded && !string.IsNullOrWhiteSpace(result.Content))
             {
                 try
                 {
-                    PublishQuestions(questions, result.Content ?? "", incremental: false);
+                    PublishQuestions(questions, result.Content, incremental: false);
                 }
-                catch (JsonException ex)
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
                 {
                     var detail = result.Usage.CompletionTokens >= maxOutput
                         ? $"response reached {maxOutput} output tokens: {ex.Message}"
@@ -69,6 +69,8 @@ public sealed partial class AiToolCallingOrchestrator
                 }
             }
 
+            await RecordQuestionDiagnosticsAsync(request.JobId, request.AttemptId, questions, cancellationToken)
+                .ConfigureAwait(false);
             return result with
             {
                 Content = null,
@@ -101,6 +103,15 @@ public sealed partial class AiToolCallingOrchestrator
         }
 
         return client.CompleteAsync(request, context, cancellationToken);
+    }
+
+    private async Task RecordQuestionDiagnosticsAsync(
+        string jobId, string? attemptId, ConversionQuestionContext? questions, CancellationToken cancellationToken)
+    {
+        if (questions is null) return;
+        var notes = questions.Session.DrainDiagnostics();
+        if (notes.Count > 0 && responseTrace is not null)
+            await responseTrace.RecordNoteAsync(jobId, attemptId, notes, cancellationToken).ConfigureAwait(false);
     }
 
     private static void PublishQuestions(ConversionQuestionContext context, string payload, bool incremental)

@@ -54,15 +54,15 @@ public sealed partial class OpenAiCompatibleProviderClient
                 var data = line[5..].Trim();
                 if (data == "[DONE]")
                 {
-                    publishedQuestionCount += PublishPending(pending, onQuestion, context.ApiKey);
+                    publishedQuestionCount += PublishPending(pending, onQuestion, context.ApiKey, final: true);
                     if (finishReason.Equals("length", StringComparison.OrdinalIgnoreCase))
                         return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.IncompleteResponse, "Provider question stream reached its output limit.");
                     if (finishReason.Equals("content_filter", StringComparison.OrdinalIgnoreCase) || finishReason.Equals("safety", StringComparison.OrdinalIgnoreCase))
                         return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.ProviderContentFiltered, "Provider withheld the question stream due to its content policy.");
-                    if (publishedQuestionCount == 0)
-                        return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.IncompleteResponse, "Provider question stream completed without question content.");
+                    // An empty stream is the model's valid "no new questions" answer; the host continues to the local plan.
                     return new AiChatCompletionResult(true,
-                        new AiChatMessage(AiMessageRole.Assistant, "streamed questions"), finishReason, usage);
+                        new AiChatMessage(AiMessageRole.Assistant, publishedQuestionCount == 0 ? "no new questions" : "streamed questions"),
+                        finishReason, usage);
                 }
 
                 using var frame = JsonDocument.Parse(data);
@@ -85,12 +85,11 @@ public sealed partial class OpenAiCompatibleProviderClient
 
                 foreach (var character in content.GetString()!)
                 {
-                    if (character == '\n')
-                        publishedQuestionCount += PublishPending(pending, onQuestion, context.ApiKey);
-                    else if (pending.Length < 32768)
-                        pending.Append(character);
-                    else
+                    if (pending.Length >= 32768)
                         throw new JsonException("Question exceeds the supported size.");
+                    pending.Append(character);
+                    if (character == '\n')
+                        publishedQuestionCount += PublishPending(pending, onQuestion, context.ApiKey, final: false);
                 }
             }
 
@@ -104,21 +103,57 @@ public sealed partial class OpenAiCompatibleProviderClient
         {
             return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.NetworkError, "Question stream disconnected.");
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
         {
-            return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.ValidationError, "Provider returned an invalid question stream.");
+            // Keep the parse detail (our own validation text, never provider content) so the trace explains the failure.
+            return OpenAiChatProtocolCodec.FailureResult(AiProviderErrorCode.ValidationError,
+                $"Provider returned an invalid question stream ({AiCredentialProtector.Redact(ex.Message, context.ApiKey)}).");
         }
     }
 
-    private static int PublishPending(StringBuilder pending, Action<string> onQuestion, string? key)
+    /// <summary>
+    /// Publishes every complete JSON object buffered so far. Pretty-printed objects and Markdown code fences stay
+    /// buffered until the object completes; at the end of the stream any leftover text is published so the tolerant
+    /// extractor reports the real parse error.
+    /// </summary>
+    private static int PublishPending(StringBuilder pending, Action<string> onQuestion, string? key, bool final)
     {
-        var line = pending.ToString().Trim();
+        var published = 0;
+        var buffer = pending.ToString();
         pending.Clear();
-        if (line.Length > 0)
+        while (true)
         {
-            onQuestion(AiCredentialProtector.Redact(line, key));
-            return 1;
+            buffer = StripFenceLines(buffer);
+            if (buffer.Length == 0)
+                return published;
+
+            if (ConversionQuestionSession.TryExtractFirstJsonObject(buffer, out var json, out var consumed))
+            {
+                onQuestion(AiCredentialProtector.Redact(json, key));
+                published++;
+                buffer = buffer[consumed..];
+                continue;
+            }
+
+            if (final)
+            {
+                onQuestion(AiCredentialProtector.Redact(buffer, key));
+                published++;
+            }
+            else if (buffer.IndexOf('{') >= 0)
+            {
+                pending.Append(buffer);
+                if (!buffer.EndsWith('\n'))
+                    pending.Append('\n');
+            }
+            return published;
         }
-        return 0;
+    }
+
+    private static string StripFenceLines(string buffer)
+    {
+        var lines = buffer.Split('\n');
+        var kept = lines.Where(line => !line.TrimStart().StartsWith("```", StringComparison.Ordinal));
+        return string.Join('\n', kept).Trim();
     }
 }
