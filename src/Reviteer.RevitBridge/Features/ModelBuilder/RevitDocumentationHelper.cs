@@ -65,9 +65,10 @@ internal static class RevitDocumentationHelper
         IReadOnlyList<SanitizedPoint3Feet> vertices,
         double minCurveLengthFeet,
         string roomId,
-        ICollection<string> warnings)
+        ICollection<string> warnings,
+        ViewPlan? view = null)
     {
-        var view = GetOrCreateFloorPlan(doc, level, warnings);
+        view ??= GetOrCreateFloorPlan(doc, level, warnings);
         var curves = new CurveArray();
         for (var i = 0; i < vertices.Count; i++)
         {
@@ -108,8 +109,15 @@ internal static class RevitDocumentationHelper
         using var tx = new Transaction(doc, "Reviteer documentation");
         if (tx.Start() != TransactionStatus.Started)
         {
-            throw new InvalidOperationException("Could not start documentation transaction.");
+            warnings.Add("[Documentation] Could not start documentation transaction; views, sheets and schedules were skipped.");
+            return;
         }
+
+        var failureOptions = tx.GetFailureHandlingOptions();
+        failureOptions.SetFailuresPreprocessor(new DocumentationFailuresPreprocessor());
+        failureOptions.SetClearAfterRollback(true);
+        failureOptions.SetDelayedMiniWarnings(false);
+        tx.SetFailureHandlingOptions(failureOptions);
 
         var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
             .OrderBy(x => x.Elevation)
@@ -129,63 +137,83 @@ internal static class RevitDocumentationHelper
         {
             var fallbackKey = level.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
             levelsById[fallbackKey] = level;
-            if (model is not null)
+        }
+
+        if (model is not null)
+        {
+            foreach (var modelLevel in model.Levels)
             {
-                var matched = model.Levels.FirstOrDefault(ml => string.Equals(ml.Name, level.Name, StringComparison.OrdinalIgnoreCase));
-                if (matched is not null)
+                // Prefer the element id recorded when the level was created (survives renames);
+                // fall back to name matching only for levels the build did not create.
+                if (createdElementIds is not null
+                    && createdElementIds.TryGetValue(modelLevel.Id, out var createdId)
+                    && levels.FirstOrDefault(l => l.Id.Value == createdId) is { } createdLevel)
                 {
-                    levelsById[matched.Id] = level;
+                    levelsById[modelLevel.Id] = createdLevel;
+                }
+                else if (levels.FirstOrDefault(l => string.Equals(l.Name, modelLevel.Name, StringComparison.OrdinalIgnoreCase)) is { } byName)
+                {
+                    levelsById[modelLevel.Id] = byName;
                 }
             }
         }
 
         var viewPlan = new ViewGenerationPlanner().Plan(new ViewGenerationRequest(effectiveModel, options));
-        var generatedViews = new RevitViewGenerationAdapter().CreateViews(doc, viewPlan, levelsById, warnings);
+        var generatedViews = GuardSection(doc, "Views", warnings,
+            () => new RevitViewGenerationAdapter().CreateViews(doc, viewPlan, levelsById, warnings),
+            new RevitGeneratedViews([], null, [], []));
 
         var schedulePlan = new ScheduleGenerationPlanner().Plan(new ScheduleGenerationRequest(options));
-        var generatedSchedules = new RevitScheduleGenerationAdapter().CreateSchedules(doc, schedulePlan, warnings);
+        var generatedSchedules = GuardSection(doc, "Schedules", warnings,
+            () => new RevitScheduleGenerationAdapter().CreateSchedules(doc, schedulePlan, warnings),
+            (IReadOnlyList<ViewSchedule>)[]);
 
         if (options.GenerateAnnotations)
         {
-            var protoOptions = new AnnotationPrototypeOptions();
-            var dimTagPlan = new DimensionAndTagPlanner(
-                new ChainedDimensionLineBuilder(protoOptions),
-                new CollisionCheckedTagPlacer(protoOptions)).Plan(effectiveModel, options);
-
-            var plansByLevelId = new Dictionary<string, ViewPlan>(StringComparer.Ordinal);
-            for (var i = 0; i < viewPlan.FloorPlans.Count && i < generatedViews.FloorPlans.Count; i++)
+            GuardSection<bool>(doc, "Annotations", warnings, () =>
             {
-                if (viewPlan.FloorPlans[i].LevelId is { } lvlId)
+                var protoOptions = new AnnotationPrototypeOptions();
+                var dimTagPlan = new DimensionAndTagPlanner(
+                    new ChainedDimensionLineBuilder(protoOptions),
+                    new CollisionCheckedTagPlacer(protoOptions)).Plan(effectiveModel, options);
+
+                var plansByLevelId = new Dictionary<string, ViewPlan>(StringComparer.Ordinal);
+                for (var i = 0; i < viewPlan.FloorPlans.Count && i < generatedViews.FloorPlans.Count; i++)
                 {
-                    plansByLevelId[lvlId] = generatedViews.FloorPlans[i];
+                    if (viewPlan.FloorPlans[i].LevelId is { } lvlId)
+                    {
+                        plansByLevelId[lvlId] = generatedViews.FloorPlans[i];
+                    }
                 }
-            }
 
-            if (createdElementIds is not null)
-            {
-                var annotationAdapter = new RevitAnnotationAdapter(NullLogger<RevitAnnotationAdapter>.Instance);
-                new RevitDimensionAndTagAdapter(annotationAdapter).ApplyAnnotations(
-                    doc, dimTagPlan, plansByLevelId, createdElementIds, warnings);
-            }
-            else
-            {
-                foreach (var wall in createdWalls)
+                if (createdElementIds is not null)
                 {
-                    if (!wall.IsValidObject)
-                    {
-                        continue;
-                    }
-
-                    var plan = generatedViews.FloorPlans.FirstOrDefault(x => x.GenLevel?.Id == wall.LevelId);
-                    var curve = (wall.Location as LocationCurve)?.Curve;
-                    if (plan is null || curve is null)
-                    {
-                        continue;
-                    }
-
-                    IndependentTag.Create(doc, plan.Id, new Reference(wall), false, TagMode.TM_ADDBY_CATEGORY, TagOrientation.Horizontal, curve.Evaluate(0.5, true));
+                    var annotationAdapter = new RevitAnnotationAdapter(NullLogger<RevitAnnotationAdapter>.Instance);
+                    new RevitDimensionAndTagAdapter(annotationAdapter).ApplyAnnotations(
+                        doc, dimTagPlan, plansByLevelId, createdElementIds, warnings);
                 }
-            }
+                else
+                {
+                    foreach (var wall in createdWalls)
+                    {
+                        if (!wall.IsValidObject)
+                        {
+                            continue;
+                        }
+
+                        var plan = generatedViews.FloorPlans.FirstOrDefault(x => x.GenLevel?.Id == wall.LevelId);
+                        var curve = (wall.Location as LocationCurve)?.Curve;
+                        if (plan is null || curve is null)
+                        {
+                            continue;
+                        }
+
+                        IndependentTag.Create(doc, plan.Id, new Reference(wall), false, TagMode.TM_ADDBY_CATEGORY, TagOrientation.Horizontal, curve.Evaluate(0.5, true));
+                    }
+                }
+
+                return true;
+            }, false);
         }
 
         if (options.GenerateSheets)
@@ -216,12 +244,55 @@ internal static class RevitDocumentationHelper
                 viewIdsByPlanId[schedulePlan.Schedules[i].ScheduleId] = generatedSchedules[i].Id;
             }
 
-            new RevitSheetPackingAdapter().CreateSheets(doc, sheetPlan, viewIdsByPlanId, warnings);
+            GuardSection(doc, "Sheets", warnings,
+                () => new RevitSheetPackingAdapter().CreateSheets(doc, sheetPlan, viewIdsByPlanId, warnings),
+                (IReadOnlyList<ViewSheet>)[]);
         }
 
         if (tx.Commit() != TransactionStatus.Committed)
         {
-            throw new InvalidOperationException("Documentation transaction failed.");
+            warnings.Add("[Documentation] Documentation transaction did not commit; generated views, sheets and schedules were discarded.");
+        }
+    }
+
+    /// <summary>
+    /// Runs one documentation section inside a sub-transaction. Any failure rolls back only that
+    /// section and downgrades to a warning so the model itself still saves.
+    /// </summary>
+    private static T GuardSection<T>(Document doc, string section, ICollection<string> warnings, Func<T> action, T fallback)
+    {
+        using var sub = new SubTransaction(doc);
+        if (sub.Start() != TransactionStatus.Started)
+        {
+            warnings.Add($"[{section}] Skipped: could not start sub-transaction.");
+            return fallback;
+        }
+
+        try
+        {
+            var result = action();
+            if (sub.Commit() == TransactionStatus.Committed)
+            {
+                return result;
+            }
+
+            warnings.Add($"[{section}] Skipped: sub-transaction did not commit.");
+            return fallback;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (sub.GetStatus() == TransactionStatus.Started) sub.RollBack();
+            warnings.Add($"[{section}] Skipped: {ex.Message}");
+            return fallback;
+        }
+    }
+
+    private sealed class DocumentationFailuresPreprocessor : IFailuresPreprocessor
+    {
+        public FailureProcessingResult PreprocessFailures(FailuresAccessor failuresAccessor)
+        {
+            failuresAccessor.DeleteAllWarnings();
+            return FailureProcessingResult.Continue;
         }
     }
 

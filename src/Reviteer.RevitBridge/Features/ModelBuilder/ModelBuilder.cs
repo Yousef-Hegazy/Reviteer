@@ -211,6 +211,26 @@ public sealed class ModelBuilder
         }
     }
 
+    /// <summary>
+    /// Beams, ramps and ceilings are detected but have no Revit builder yet. Report them as skipped
+    /// (planned but never created) so they show up in warnings and the QA skipped count instead of vanishing.
+    /// </summary>
+    internal static IReadOnlyList<RevitBuildPassSummary> UnsupportedElementPasses(SemanticBuildingModel model)
+    {
+        var result = new List<RevitBuildPassSummary>();
+        void Add(string name, int count)
+        {
+            if (count > 0)
+            {
+                result.Add(new(name, 0, 0, [$"[{name}] Skipped {count} detected element(s): {name.ToLowerInvariant()} are not built in Revit yet."], [], count, count));
+            }
+        }
+        Add("Beams", model.Beams?.Count ?? 0);
+        Add("Ramps", model.Ramps?.Count ?? 0);
+        Add("Ceilings", model.Ceilings?.Count ?? 0);
+        return result;
+    }
+
     private sealed class SyncProgress(Action<RevitBuildPassProgress> report) : IProgress<RevitBuildPassProgress>
     {
         public void Report(RevitBuildPassProgress value) => report(value);
@@ -247,6 +267,7 @@ public sealed class ModelBuilder
                 }
                 progress?.Report(new(pass.Pass.ToString(), i + 1, plan.Count, "completed"));
             }
+            passes.AddRange(UnsupportedElementPasses(request.Model));
             token.ThrowIfCancellationRequested();
             var meaningfulCreated = passes
                 .Where(p => p.PassName is nameof(ModelBuildPass.Walls) or nameof(ModelBuildPass.Columns) or nameof(ModelBuildPass.Floors) or nameof(ModelBuildPass.Roofs) or nameof(ModelBuildPass.Shafts) or nameof(ModelBuildPass.Stairs) or nameof(ModelBuildPass.Openings))
