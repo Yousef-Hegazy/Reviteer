@@ -42,7 +42,7 @@ export function GuidedConversionPanel() {
   const validate = useValidateConversionMutation();
   const validatedInputKey = useProjectImportStore((s) => s.validatedInputKey);
   const hasValidatedCurrentInputs = Boolean(inputKey && inputKey === validatedInputKey);
-  const revision = useProjectImportStore((s) => s.validationRevision);
+  const revision = useProjectImportStore((s) => s.hostPreviewRevision) ?? -1;
   const status = useProjectImportStore((s) => s.jobStatus);
   const files = useProjectImportStore((s) => s.files);
   const setDrawerOpen = usePreflightStore((s) => s.setDrawerOpen);
@@ -54,14 +54,14 @@ export function GuidedConversionPanel() {
     if (!request || !canValidate) {
       return { ok: false, error: t('guided.selectProfileOrOutput') };
     }
-    if (hasValidatedCurrentInputs) {
+    if (hasValidatedCurrentInputs && revision >= 0) {
       return { ok: true, revision };
     }
     try {
       const result = await validate.mutateAsync(request);
       const state = useProjectImportStore.getState();
-      if (result.valid && state.validatedInputKey === inputKey && state.validationRevision === revision + 1) {
-        return { ok: true, revision: state.validationRevision };
+      if (result.valid && state.validatedInputKey === inputKey && state.hostPreviewRevision !== null) {
+        return { ok: true, revision: state.hostPreviewRevision };
       }
       return { ok: false, error: result.errors.length ? result.errors.join(' ') : t('guided.prepareFailed') };
     } catch (err) {
