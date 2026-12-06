@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import lock from '../../../../pnpm-lock.yaml?raw';
+// The lockfile sits at the UI package root, one level above src.
+import lock from '@/../pnpm-lock.yaml?raw';
 
 // Regression guard for audit TOOL-01 (cross-spawn advisories) and TOOL-02
 // (i18next deepExtend advisory). Every resolved copy in the lockfile must be
