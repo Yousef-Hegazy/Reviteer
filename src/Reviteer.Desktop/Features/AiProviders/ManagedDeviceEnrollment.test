@@ -1,0 +1,167 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Reviteer.Contracts;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.AiProviders.Tests;
+
+public sealed class ManagedDeviceEnrollmentTests : IDisposable
+{
+    private const string Base = "https://proxy.reviteer.invalid";
+    private static readonly string Hash = new('a', 64);
+    private readonly string directory = Path.Combine(Path.GetTempPath(), $"reviteer-device-{Guid.NewGuid():N}");
+    private ManagedDeviceKeyStore Store => new(Path.Combine(directory, "key.bin"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+    }
+
+    [Fact]
+    public void ProofMatchesGatewayContract()
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        var proof = ManagedDeviceKeyStore.SignProof("k-secret", Hash, "chat", now);
+        var expected = Convert.ToHexStringLower(
+            HMACSHA256.HashData(Encoding.UTF8.GetBytes("k-secret"), Encoding.UTF8.GetBytes($"1800000000.{Hash}.chat")));
+        Assert.Equal($"1800000000.{expected}", proof);
+    }
+
+    [Fact]
+    public async Task KeyIsDpapiProtectedAndBoundToDeviceHash()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = Store;
+        await store.SaveAsync(Hash, "a@x.test", "plain-device-key-0123456789", ct);
+
+        var raw = await File.ReadAllBytesAsync(store.ResolvePath(), ct);
+        Assert.DoesNotContain("plain-device-key", Encoding.UTF8.GetString(raw));
+        Assert.Equal("plain-device-key-0123456789", await store.GetKeyAsync(Hash, ct));
+        Assert.Null(await store.GetKeyAsync(new string('b', 64), ct));
+    }
+
+    [Fact]
+    public async Task NoKeyMeansNoProofHeader()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var request = new HttpRequestMessage(HttpMethod.Post, Base + "/v1/ai/chat");
+        await Store.ApplyProofAsync(request, Hash, "chat", ct);
+        Assert.False(request.Headers.Contains(ManagedDeviceKeyStore.ProofHeader));
+    }
+
+    [Fact]
+    public async Task EnrollStoresIssuedKeyOnceAndSignsLaterRequests()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var enrollCalls = 0;
+        using var http = new HttpClient(new Handler(_ =>
+        {
+            enrollCalls++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"deviceKey\":\"issued-key\"}") };
+        }));
+        var store = Store;
+
+        Assert.Null(await store.EnrollAsync(http, new Uri(Base), "tok", Hash, "a@x.test", ct));
+        Assert.Null(await store.EnrollAsync(http, new Uri(Base), "tok", Hash, "A@X.test", ct));
+
+        Assert.Equal(1, enrollCalls);
+        using var request = new HttpRequestMessage(HttpMethod.Post, Base + "/v1/ai/chat");
+        await store.ApplyProofAsync(request, Hash, "chat", ct);
+        var header = Assert.Single(request.Headers.GetValues(ManagedDeviceKeyStore.ProofHeader));
+        Assert.Matches(@"^\d{10}\.[a-f0-9]{64}$", header);
+    }
+
+    [Fact]
+    public async Task AlreadyEnrolledWithoutLocalKeyReportsAdminResetAndKeepsWorking()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient(new Handler(_ => new HttpResponseMessage(HttpStatusCode.Conflict)));
+        var store = Store;
+
+        var issue = await store.EnrollAsync(http, new Uri(Base), "tok", Hash, "a@x.test", ct);
+
+        Assert.Contains("admin", issue);
+        Assert.Null(await store.GetKeyAsync(Hash, ct));
+    }
+
+    [Fact]
+    public async Task OlderGatewayOrOfflineEnrollIsSilentlyIgnored()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var notFound = new HttpClient(new Handler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
+        using var offline = new HttpClient(new Handler(_ => throw new HttpRequestException("down")));
+        var store = Store;
+
+        Assert.Null(await store.EnrollAsync(notFound, new Uri(Base), "tok", Hash, "a@x.test", ct));
+        Assert.Null(await store.EnrollAsync(offline, new Uri(Base), "tok", Hash, "a@x.test", ct));
+        Assert.Null(await store.GetKeyAsync(Hash, ct));
+    }
+
+    [Fact]
+    public async Task SwitchingAccountDropsStaleKeyAndReEnrolls()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient(new Handler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"deviceKey\":\"second-key\"}")
+        }));
+        var store = Store;
+        await store.SaveAsync(Hash, "first@x.test", "first-key", ct);
+
+        await store.EnrollAsync(http, new Uri(Base), "tok", Hash, "second@x.test", ct);
+
+        Assert.Equal("second-key", await store.GetKeyAsync(Hash, ct));
+    }
+
+    [Fact]
+    public async Task GatewayClientSendsProofOnBudgetCallsWhenEnrolled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = Store;
+        await store.SaveAsync(Hash, "a@x.test", "issued-key", ct);
+        string? proof = null;
+        using var handler = new Handler(request =>
+        {
+            proof = request.Headers.TryGetValues(ManagedDeviceKeyStore.ProofHeader, out var values) ? values.Single() : null;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions(Base, ManagedInferenceEnabled: true), handler, deviceKeyStore: store);
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: "session-test", hardwareFingerprintHash: Hash);
+
+        await client.TestConnectionAsync(context, "deepseek-chat", ct);
+
+        Assert.NotNull(proof);
+        var parts = proof.Split('.');
+        var expected = ManagedDeviceKeyStore.SignProof("issued-key", Hash, "status", DateTimeOffset.FromUnixTimeSeconds(long.Parse(parts[0])));
+        Assert.Equal(expected, proof);
+    }
+
+    [Fact]
+    public async Task GatewayClientOmitsProofWhenNotEnrolled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sawProof = true;
+        using var handler = new Handler(request =>
+        {
+            sawProof = request.Headers.Contains(ManagedDeviceKeyStore.ProofHeader);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        using var client = new ManagedDeepSeekGatewayClient(
+            new ManagedAiGatewayOptions(Base, ManagedInferenceEnabled: true), handler, deviceKeyStore: Store);
+        var context = new AiProviderExecutionContext(AiProviderKind.ManagedDeepSeek, CredentialCustodyMode.ServerCustody,
+            string.Empty, managedSessionToken: "session-test", hardwareFingerprintHash: Hash);
+
+        await client.TestConnectionAsync(context, "deepseek-chat", ct);
+
+        Assert.False(sawProof);
+    }
+
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+}

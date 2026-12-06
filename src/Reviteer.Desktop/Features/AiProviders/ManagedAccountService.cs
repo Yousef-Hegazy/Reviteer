@@ -27,14 +27,19 @@ public sealed class ManagedAccountService : IDisposable
     private readonly string deviceHash;
     private readonly string deviceHashPrefix;
 
+    private readonly ManagedDeviceKeyStore deviceKeys;
+    private string? enrollmentIssue;
+    private bool enrollmentAttempted;
     private string? cachedEmail;
     private string? cachedDisplayName;
 
     public ManagedAccountService(
         ManagedAiGatewayOptions options,
         DefaultManagedSessionCredentialProvider sessionProvider,
-        HttpMessageHandler? messageHandler = null)
+        HttpMessageHandler? messageHandler = null,
+        ManagedDeviceKeyStore? deviceKeyStore = null)
     {
+        deviceKeys = deviceKeyStore ?? ManagedDeviceKeyStore.Default;
         this.options = options ?? throw new ArgumentNullException(nameof(options));
         this.sessionProvider = sessionProvider ?? throw new ArgumentNullException(nameof(sessionProvider));
         httpClient = messageHandler is null
@@ -66,6 +71,15 @@ public sealed class ManagedAccountService : IDisposable
 
         cachedEmail ??= credential.Email;
         cachedDisplayName ??= credential.DisplayName;
+
+        // A session that predates enrollment (or was entitled later) enrolls once per app run.
+        if (!enrollmentAttempted)
+        {
+            enrollmentAttempted = true;
+            enrollmentIssue = await deviceKeys.EnrollAsync(
+                httpClient, new Uri(options.ProxyBaseUrl!, UriKind.Absolute), credential.SessionToken,
+                credential.HardwareFingerprintHash, cachedEmail ?? "", cancellationToken).ConfigureAwait(false);
+        }
 
         return await QueryStatusWithTokenAsync(credential.SessionToken, credential.HardwareFingerprintHash, cancellationToken)
             .ConfigureAwait(false);
@@ -119,6 +133,10 @@ public sealed class ManagedAccountService : IDisposable
             cancellationToken,
             cachedEmail,
             cachedDisplayName).ConfigureAwait(false);
+
+        enrollmentAttempted = true;
+        enrollmentIssue = await deviceKeys.EnrollAsync(
+            httpClient, baseUri, token, deviceHash, cachedEmail ?? email, cancellationToken).ConfigureAwait(false);
 
         return await QueryStatusWithTokenAsync(token, deviceHash, cancellationToken).ConfigureAwait(false);
     }
@@ -206,6 +224,7 @@ public sealed class ManagedAccountService : IDisposable
 
         try
         {
+            await deviceKeys.ApplyProofAsync(httpRequest, activeDeviceHash, "status", cancellationToken).ConfigureAwait(false);
             using var response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
@@ -244,7 +263,7 @@ public sealed class ManagedAccountService : IDisposable
                 DeviceHashPrefix: deviceHashPrefix,
                 StatusReason: entitled
                     ? null
-                    : "No active Managed AI plan for this PC. Ask an admin to enable your account or upgrade your plan.");
+                    : enrollmentIssue ?? "No active Managed AI plan for this PC. Ask an admin to enable your account or upgrade your plan.");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {

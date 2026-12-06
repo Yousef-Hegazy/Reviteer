@@ -25,6 +25,7 @@
     <Compile Include="..\AiProviders\AiResponseTrace.test" />
     <Compile Include="..\AiProviders\AiOrchestratorRecovery.test" />
     <Compile Include="..\AiProviders\ManagedSessionLifecycle.test" />
+    <Compile Include="..\AiProviders\ManagedDeviceEnrollment.test" />
     <ProjectReference Include="../../Reviteer.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

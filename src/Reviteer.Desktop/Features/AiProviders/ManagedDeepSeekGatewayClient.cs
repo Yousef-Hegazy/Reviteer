@@ -24,6 +24,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
     private readonly HttpClient httpClient;
     private readonly bool ownsHttpClient;
     private readonly TimeSpan requestTimeout;
+    private readonly ManagedDeviceKeyStore deviceKeys;
 
     [ActivatorUtilitiesConstructor]
     public ManagedDeepSeekGatewayClient(ManagedAiGatewayOptions options)
@@ -34,8 +35,10 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
     public ManagedDeepSeekGatewayClient(
         ManagedAiGatewayOptions? options = null,
         HttpMessageHandler? messageHandler = null,
-        TimeSpan? requestTimeout = null)
+        TimeSpan? requestTimeout = null,
+        ManagedDeviceKeyStore? deviceKeyStore = null)
     {
+        deviceKeys = deviceKeyStore ?? ManagedDeviceKeyStore.Default;
         this.options = options ?? ReadOptionsFromEnvironment();
         this.requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(60);
         if (messageHandler is null)
@@ -172,6 +175,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
             };
             httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", context.ManagedSessionToken);
             httpRequest.Headers.Add("X-Reviteer-Device-Hash", context.HardwareFingerprintHash);
+            await deviceKeys.ApplyProofAsync(httpRequest, context.HardwareFingerprintHash!, "chat", timeoutCts.Token).ConfigureAwait(false);
 
             using var response = await httpClient
                 .SendAsync(httpRequest, HttpCompletionOption.ResponseContentRead, timeoutCts.Token)
@@ -322,6 +326,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.SessionToken);
         request.Headers.Add("X-Reviteer-Device-Hash", session.HardwareFingerprintHash);
+        await deviceKeys.ApplyProofAsync(request, session.HardwareFingerprintHash, "ocr", timeout.Token).ConfigureAwait(false);
         try
         {
             using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
