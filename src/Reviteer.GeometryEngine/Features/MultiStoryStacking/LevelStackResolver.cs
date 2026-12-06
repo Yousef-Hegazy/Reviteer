@@ -84,7 +84,7 @@ internal static class LevelStackResolver
             groundPos = 0;
 
         var groundIdx = ordered[groundPos];
-        var cursor = floors[groundIdx].ElevationMm ?? defaults.GroundFloorElevationAboveStreetMm;
+        var cursor = floors[groundIdx].ElevationMm ?? 0d;
         result[groundIdx] = cursor;
 
         for (var pos = groundPos - 1; pos >= 0; pos--)

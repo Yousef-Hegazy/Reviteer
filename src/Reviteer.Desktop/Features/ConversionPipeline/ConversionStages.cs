@@ -173,7 +173,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         {
             var slice = planResolution.PlanSlices[sliceIndex];
             var sliceEntities = slice.Graph.Entities;
-            var levelElev = slice.ElevationMm ?? profile.Defaults.GroundFloorElevationAboveStreetMm;
+            var levelElev = slice.ElevationMm ?? 0d;
             var nextSliceElev = sliceIndex + 1 < planResolution.PlanSlices.Count ? planResolution.PlanSlices[sliceIndex + 1].ElevationMm : null;
             var groundBaseElev = planResolution.PlanSlices.FirstOrDefault(s => s.FloorRole == FloorRole.Ground)?.ElevationMm ?? levelElev;
             var nextDatumElev = nextSliceElev is null
@@ -478,7 +478,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         }
         else
         {
-            var fallbackLevel = new BuildingLevel("level-1", "Level 1", profile.Defaults.GroundFloorElevationAboveStreetMm);
+            var fallbackLevel = new BuildingLevel("level-1", "Level 1", 0d);
             model = new SemanticBuildingModel { Levels = [fallbackLevel] };
         }
 

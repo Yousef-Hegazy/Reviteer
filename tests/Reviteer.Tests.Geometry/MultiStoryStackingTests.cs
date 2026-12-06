@@ -61,7 +61,7 @@ public sealed class MultiStoryStackingTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(["lvl-b1", "lvl-gf", "lvl-1f"], result.Model.Levels.Select(l => l.Id));
-        Assert.Equal([-2950.0, 450.0, 4050.0], result.Model.Levels.Select(l => l.ElevationMm));
+        Assert.Equal([-3400.0, 0.0, 3600.0], result.Model.Levels.Select(l => l.ElevationMm));
 
         // All three walls align onto (0,0) -> (10000,0) after basepoint/rotation normalization.
         Assert.Equal(3, result.Model.Walls.Count);
