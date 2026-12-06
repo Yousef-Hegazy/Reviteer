@@ -45,7 +45,7 @@ public sealed partial class GuidedQuestionService
         PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
             GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
 
-        if (intent.Session.RequiresLocalRecoveryCheck || intent.Session.HasUnresolvedDecisions)
+        if (intent.Session.RequiresLocalRecoveryCheck || intent.Session.QuestionLimitReached)
             return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
 
         if (!(await readiness.CheckAsync(token).ConfigureAwait(false)).Ready)
@@ -56,38 +56,8 @@ public sealed partial class GuidedQuestionService
             return PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.BudgetExhausted,
                 GuidedNextAction.Retry, progress, AiProviderErrorCode.QuotaExhausted, retryable: true);
 
-        var entityLayers = current.RawCadGraph.Entities
-            .GroupBy(entity => entity.Id, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First().Layer, StringComparer.Ordinal);
-        var groups = current.Diagnostics
-            .Where(item => item.Severity == PreflightSeverity.Amber &&
-                item.ReasonCode != PreflightReasonCodes.FallbackFamily &&
-                !string.Equals(item.SuggestedRemappings.FirstOrDefault()?.Category, "Ignore", StringComparison.OrdinalIgnoreCase))
-            .GroupBy(item => (
-                item.ReasonCode,
-                CadLayer: entityLayers.GetValueOrDefault(item.ElementId),
-                SourceElementId: entityLayers.ContainsKey(item.ElementId) ? null : item.ElementId,
-                SuggestedCategory: item.SuggestedRemappings.Count > 0 ? item.SuggestedRemappings[0].Category : null,
-                Decision: Classify(item)))
-            .OrderBy(group => group.Key.Decision)
-            .ThenBy(group => group.Key.ReasonCode, StringComparer.Ordinal)
-            .ThenBy(group => group.Key.CadLayer, StringComparer.Ordinal)
-            .ToArray();
-
-        var evidence = groups.Take(31).Select((group, index) =>
-        {
-            var count = group.Count();
-            var layerPart = !string.IsNullOrWhiteSpace(group.Key.CadLayer)
-                ? $"CAD layer '{group.Key.CadLayer}'"
-                : $"Source element ID '{group.Key.SourceElementId}'";
-            var suggestedPart = string.IsNullOrWhiteSpace(group.Key.SuggestedCategory) ? "" : $", suggested: {group.Key.SuggestedCategory}";
-            var fact = $"{layerPart} ({count} element{(count == 1 ? "" : "s")}{suggestedPart}) — {group.Key.ReasonCode}";
-            if (fact.Length > 300) fact = fact[..300];
-            return new ConversionEvidence($"preflight-{index + 1}", group.Key.Decision, fact);
-        }).ToList();
-        if (groups.Length > 31)
-            evidence.Add(new ConversionEvidence("preflight-truncated", ConversionDecision.WallsAndFamilies,
-                $"{groups.Length - 31} additional diagnostic groups are not included in the guided evidence summary."));
+        var preflightEvidence = BuildGuidedPreflightEvidence(current);
+        var evidence = preflightEvidence.Select(item => item.Evidence).ToList();
 
         if (evidence.Count == 0 && string.IsNullOrWhiteSpace(payload.Note) &&
             !intent.Session.HasVerificationPending && !intent.Session.HasQueuedQuestions &&
@@ -152,7 +122,6 @@ public sealed partial class GuidedQuestionService
         }
 
         var available = intent.Session.GetAvailableQuestions();
-        var unresolved = intent.Session.GetUnresolvedDecisions();
         if (intent.Session.RequiresAdvancedReview)
         {
             await CloseBudgetAsync(intent, token).ConfigureAwait(false);
@@ -162,9 +131,6 @@ public sealed partial class GuidedQuestionService
         if (available.Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
-
-        if (intent.Session.RequiresLocalRecoveryCheck || unresolved.Count > 0)
-            return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
 
         return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
     }

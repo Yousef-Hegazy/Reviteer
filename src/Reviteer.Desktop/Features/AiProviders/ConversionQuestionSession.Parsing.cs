@@ -180,7 +180,9 @@ public sealed partial class ConversionQuestionSession
 
         var order = ReadPositiveInteger(element, "order");
         var id = ReadSlug(element, "id");
-        var decisionId = ReadSlug(element, "decisionId");
+        var decisionId = ReadOptionalString(element, "decisionId") is { Length: > 0 } suppliedDecisionId
+            ? ReadSlugValue(suppliedDecisionId, "decisionId")
+            : id;
         var prompt = NormalizeText(ReadRequiredString(element, "prompt"), 600);
         if (prompt.Length == 0)
             throw new JsonException("Question prompt is empty.");
@@ -207,10 +209,11 @@ public sealed partial class ConversionQuestionSession
                 throw new JsonException("Mapping effects require a resolve action.");
             label = effect == GuidedQuestionOptionEffect.Unverified ? label : CanonicalEffectLabel(effect, locale);
             var verificationTask = ReadOptionalString(optionElement, "verificationTask");
+            if (action == GuidedQuestionAction.Verify && string.IsNullOrWhiteSpace(verificationTask))
+                verificationTask = $"Provide verified information for: {prompt}";
             if (verificationTask is { Length: > 240 })
                 verificationTask = verificationTask[..240];
-            if (action == GuidedQuestionAction.Verify && string.IsNullOrWhiteSpace(verificationTask))
-                throw new JsonException("Verification options require a bounded verification task.");
+            label = CanonicalActionLabel(action, label, locale);
             options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask, effect));
         }
 
@@ -254,16 +257,10 @@ public sealed partial class ConversionQuestionSession
 
     private static GuidedQuestionAction ParseAction(JsonElement option, string optionId)
     {
+        var reservedAction = ReservedActionFor(optionId);
         if (!option.TryGetProperty("action", out var actionElement))
         {
-            return optionId switch
-            {
-                "verify" => GuidedQuestionAction.Verify,
-                "wait" or "opt-wait" => GuidedQuestionAction.Wait,
-                "partial" or "partial-export" or "allow-partial-export" => GuidedQuestionAction.ProposePartialExport,
-                "defer" => GuidedQuestionAction.Defer,
-                _ => GuidedQuestionAction.Resolve
-            };
+            return reservedAction ?? GuidedQuestionAction.Resolve;
         }
 
         if (actionElement.ValueKind != JsonValueKind.String ||
@@ -272,8 +269,34 @@ public sealed partial class ConversionQuestionSession
         {
             throw new JsonException("Question option action is unsupported.");
         }
+        if (reservedAction is { } requiredAction && action != requiredAction)
+            throw new JsonException("Question option ID conflicts with its reserved guided action.");
         return action;
     }
+
+    private static GuidedQuestionAction? ReservedActionFor(string optionId)
+    {
+        var normalized = optionId.StartsWith("opt-", StringComparison.OrdinalIgnoreCase)
+            ? optionId[4..]
+            : optionId;
+        return normalized.ToLowerInvariant() switch
+        {
+            "verify" => GuidedQuestionAction.Verify,
+            "wait" => GuidedQuestionAction.Wait,
+            "partial" or "partial-export" or "allow-partial-export" => GuidedQuestionAction.ProposePartialExport,
+            "defer" or "handoff" => GuidedQuestionAction.Defer,
+            _ => null
+        };
+    }
+
+    private static string CanonicalActionLabel(GuidedQuestionAction action, string label, string locale) => action switch
+    {
+        GuidedQuestionAction.Verify => locale == "ar" ? "تحقق من المعلومات" : "Verify the information",
+        GuidedQuestionAction.Wait => locale == "ar" ? "انتظر — حل كل الطبقات قبل البناء" : "Wait — resolve all layers before building",
+        GuidedQuestionAction.ProposePartialExport => locale == "ar" ? "اقتراح تصدير جزئي للمراجعة" : "Propose partial export for review",
+        GuidedQuestionAction.Defer => locale == "ar" ? "متابعة في الوضع المتقدم" : "Continue in Advanced",
+        _ => label
+    };
 
     private static GuidedQuestionOptionEffect ParseEffect(JsonElement option)
     {
@@ -310,6 +333,12 @@ public sealed partial class ConversionQuestionSession
     private static string ReadSlug(JsonElement element, string name)
     {
         var raw = ReadRequiredString(element, name).Trim();
+        return ReadSlugValue(raw, name);
+    }
+
+    private static string ReadSlugValue(string raw, string name)
+    {
+        raw = raw.Trim();
         if (raw.Length is 0 or > 80 || !char.IsAsciiLetterOrDigit(raw[0]) ||
             raw.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_' or ':' or '.')))
             throw new JsonException($"Question {name} must be a stable ASCII identifier.");

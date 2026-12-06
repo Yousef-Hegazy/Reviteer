@@ -20,6 +20,13 @@ public sealed class AiProvidersTests
     private const string TestKeyBeta = "deepseek-personal-test-beta-5678";
     private const string InvalidKeyToken = "deepseek-personal-invalid-9999";
 
+    private static string ProfileMappingEvidenceId(string category, string layer)
+    {
+        var value = string.Join('\u001f', category.ToUpperInvariant(), layer.Trim().ToUpperInvariant());
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return $"profile-map-{Convert.ToHexString(hash.AsSpan(0, 10)).ToLowerInvariant()}";
+    }
+
     [Fact]
     public async Task ManagedConnectionProbeChecksSessionWithoutDispatchingChat()
     {
@@ -1553,7 +1560,8 @@ public sealed class AiProvidersTests
             Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
     }
 
-    private sealed class ExistingProfileMappedStubStages(bool includeIgnoredContent = true) : IConversionStages
+    private sealed class ExistingProfileMappedStubStages(bool includeIgnoredContent = true, bool includeUntrackedExcluded = false,
+        bool includeUnmappedContent = false) : IConversionStages
     {
         public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token)
         {
@@ -1563,6 +1571,10 @@ public sealed class AiProvidersTests
             };
             if (includeIgnoredContent)
                 entities.Add(new("ignored-entity", "A-IGNORE", "Line", [new Point3(0, 500, 0), new Point3(1000, 500, 0)]));
+            if (includeUntrackedExcluded)
+                entities.Add(new("untracked-entity", "A-UNTRACKED", "Line", [new Point3(0, 1000, 0), new Point3(1000, 1000, 0)]));
+            if (includeUnmappedContent)
+                entities.Add(new("unmapped-entity", "A-UNMAPPED", "Line", [new Point3(0, 1500, 0), new Point3(1000, 1500, 0)]));
             return Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph { Entities = entities }]);
         }
 
@@ -1575,6 +1587,8 @@ public sealed class AiProvidersTests
                 preflight.Add(new("wall-entity", PreflightSeverity.Amber, PreflightReasonCodes.FallbackFamily, [], HeightSourceTier.ProfileDefault));
                 preflight.Add(new("ignored-entity", PreflightSeverity.Amber, PreflightReasonCodes.UnmappedLayer, [new("Ignore", "Ignore")]));
             }
+            if (includeUnmappedContent)
+                preflight.Add(new("unmapped-entity", PreflightSeverity.Amber, PreflightReasonCodes.UnmappedLayer, [new("Walls", "Generic - 200mm")]));
             else
             {
                 preflight.Add(new("wall-entity", PreflightSeverity.Green, PreflightReasonCodes.Ready, [], HeightSourceTier.ProfileDefault));
@@ -1585,6 +1599,38 @@ public sealed class AiProvidersTests
                     Levels = [new BuildingLevel("level-1", "Level 1", 0)],
                     Walls = [new WallElement("wall-1", "level-1", new Point2(0, 0), new Point2(1000, 0), 200, 3000) { SourceLayer = "A-WALL" }]
                 }, [], preflight));
+        }
+
+        public Task<BuildRevitModelResponse> BuildRevitAsync(
+            SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, CancellationToken token) =>
+            Task.FromResult(new BuildRevitModelResponse(true, output, [], [], [], 0, default));
+    }
+
+    private sealed class MutableVerificationRecoveryStages : IConversionStages
+    {
+        public bool IsBuildable { get; set; }
+
+        public Task<IReadOnlyList<RawCadGraph>> IngestAsync(IReadOnlyList<string> paths, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<RawCadGraph>>([new RawCadGraph
+            {
+                Entities = [new CadEntity("verified-wall", "A-WALL", "Line", [new Point3(0, 0, 0), new Point3(1000, 0, 0)])]
+            }]);
+
+        public Task<(SemanticBuildingModel Model, IReadOnlyList<string> Warnings, IReadOnlyList<PreflightDiagnostic> Preflight)> BuildModelAsync(
+            IReadOnlyList<RawCadGraph> graphs, string profilePath, ConversionOverrides settings, CancellationToken token)
+        {
+            var model = IsBuildable
+                ? new SemanticBuildingModel
+                {
+                    Levels = [new BuildingLevel("level-1", "Level 1", 0)],
+                    Walls = [new WallElement("wall-1", "level-1", new Point2(0, 0), new Point2(1000, 0), 200, 3000)
+                        { SourceLayer = "A-WALL", SourceEntityId = "verified-wall" }]
+                }
+                : new SemanticBuildingModel();
+            IReadOnlyList<PreflightDiagnostic> preflight = IsBuildable
+                ? [new("verified-wall", PreflightSeverity.Green, PreflightReasonCodes.Ready, [], HeightSourceTier.ProfileDefault)]
+                : [new("verified-wall", PreflightSeverity.Amber, PreflightReasonCodes.UnmappedLayer, [new("Walls", "Generic - 200mm")])];
+            return Task.FromResult<(SemanticBuildingModel, IReadOnlyList<string>, IReadOnlyList<PreflightDiagnostic>)>((model, [], preflight));
         }
 
         public Task<BuildRevitModelResponse> BuildRevitAsync(
@@ -1965,7 +2011,8 @@ public sealed class AiProvidersTests
             using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
             var providerProfile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
-            const string question = """{"version":1,"questions":[{"version":1,"id":"mapping-choice","decisionId":"wall-mapping","order":1,"dependencyIds":[],"prompt":"Keep the current wall mapping?","options":[{"id":"keep","label":"Exclude this wall","action":"resolve","effect":"keepExistingMapping"},{"id":"change","label":"Keep the current mapping","action":"resolve","effect":"changeMapping"},{"id":"verify","label":"Verify","action":"verify","effect":"unverified","verificationTask":"Check the current mapping"}],"recommendedOptionId":"keep","rationale":"The profile contains an existing mapping","evidenceIds":["profile-map-1"],"uncertainty":null}]}""";
+            var profileMapEvidenceId = ProfileMappingEvidenceId("Walls", "A-WALL");
+            var question = $$"""{"version":1,"questions":[{"version":1,"id":"mapping-choice","decisionId":"wall-mapping","order":1,"dependencyIds":[],"prompt":"Keep the current wall mapping?","options":[{"id":"keep","label":"Exclude this wall","action":"resolve","effect":"keepExistingMapping"},{"id":"change","label":"Keep the current mapping","action":"resolve","effect":"changeMapping"},{"id":"verify","label":"Verify","action":"verify","effect":"unverified","verificationTask":"Check the current mapping"}],"recommendedOptionId":"keep","rationale":"The profile contains an existing mapping","evidenceIds":["{{profileMapEvidenceId}}"],"uncertainty":null}]}""";
             const string empty = """{"version":1,"questions":[]}""";
             var providerCalls = 0;
             using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
@@ -2070,7 +2117,8 @@ public sealed class AiProvidersTests
             var closeCalls = 0;
             var answerDispatchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseAnswerDispatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            const string question = """{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Use the current mapping?","options":[{"id":"resolve","label":"Use the current mapping","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","effect":"unverified","verificationTask":"Confirm the mapping"}],"recommendedOptionId":"resolve","rationale":"Use the profile mapping","evidenceIds":["profile-map-1"],"uncertainty":null}]}""";
+            var profileMapEvidenceId = ProfileMappingEvidenceId("Walls", "A-WALL");
+            var question = $$"""{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Use the current mapping?","options":[{"id":"resolve","label":"Use the current mapping","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","effect":"unverified","verificationTask":"Confirm the mapping"}],"recommendedOptionId":"resolve","rationale":"Use the profile mapping","evidenceIds":["{{profileMapEvidenceId}}"],"uncertainty":null}]}""";
             const string empty = """{"version":1,"questions":[]}""";
             using var httpHandler = new StubHttpMessageHandler(async (request, _, token) =>
             {
@@ -2479,7 +2527,7 @@ public sealed class AiProvidersTests
             Assert.True(accepted.Snapshot.State == GuidedIntentState.SimplifiedRecovery,
                 $"Expected SimplifiedRecovery after continuation; got {accepted.Snapshot.State}, reason={accepted.Snapshot.Reason}, error={accepted.Snapshot.ErrorCode}, retryable={accepted.Snapshot.Retryable}, providerCalls={providerCalls}.");
             Assert.Equal(GuidedNextAction.ResolveLocalBlocker, accepted.Snapshot.NextAction);
-            Assert.Equal(1, providerCalls);
+            Assert.Equal(2, providerCalls);
             Assert.Equal(GuidedDecisionStatus.Blocked,
                 Assert.Single(accepted.Snapshot.Questions, item => item.DecisionId == "decision-2").Status);
 
@@ -2489,7 +2537,7 @@ public sealed class AiProvidersTests
             Assert.True(duplicate.Accepted);
             Assert.True(duplicate.Duplicate);
             Assert.Equal(accepted.Snapshot.Sequence, duplicate.Snapshot.Sequence);
-            Assert.Equal(1, providerCalls);
+            Assert.Equal(2, providerCalls);
         }
         finally
         {
@@ -2527,17 +2575,16 @@ public sealed class AiProvidersTests
             {
                 version = 1,
                 id,
-                decisionId = id,
                 order,
                 dependencyIds = Array.Empty<string>(),
                 prompt = $"Confirm mapping {order}?",
                 options = new[]
                 {
-                    new { id = "resolve", label = "Use current profile mapping", action = "resolve", effect = "keepExistingMapping", verificationTask = (string?)null },
-                    new { id = "verify", label = "Verify", action = "verify", effect = "unverified", verificationTask = (string?)"Confirm the profile mapping" },
-                    new { id = "defer", label = "Defer", action = "defer", effect = "unverified", verificationTask = (string?)null }
+                    new { id = "opt-use-profile", label = "Use current profile mapping" },
+                    new { id = "opt-verify", label = "Verify" },
+                    new { id = "defer", label = "Continue in Advanced" }
                 },
-                recommendedOptionId = "resolve",
+                recommendedOptionId = "opt-use-profile",
                 rationale = "The current profile has a concrete mapping",
                 evidenceIds = Array.Empty<string>(),
                 uncertainty = (string?)null
@@ -2559,16 +2606,15 @@ public sealed class AiProvidersTests
                     {
                         version = 1,
                         id = "build-scope-partial-export",
-                        decisionId = "build-scope-partial-export",
                         order = 5,
                         dependencyIds = Array.Empty<string>(),
                         prompt = "How should the unresolved wall layer be handled?",
                         options = new object[]
                         {
-                            new { id = "opt-wait", label = "Wait — resolve all layers before building", effect = "unverified", verificationTask = (string?)null },
-                            new { id = "verify", label = "Verify", action = "verify", effect = "unverified", verificationTask = (string?)"Confirm the wall mapping" },
-                            new { id = "partial", label = "Allow partial export", action = "proposePartialExport", effect = "unverified", verificationTask = (string?)null },
-                            new { id = "handoff", label = "Continue in Advanced", action = "defer", effect = "unverified", verificationTask = (string?)null }
+                            new { id = "opt-wait", label = "Wait — resolve all layers before building" },
+                            new { id = "opt-verify", label = "Verify the wall mapping" },
+                            new { id = "opt-partial", label = "Allow partial export" },
+                            new { id = "defer", label = "Continue in Advanced" }
                         },
                         recommendedOptionId = "opt-wait",
                         rationale = "The full build still needs verified layer evidence.",
@@ -2628,7 +2674,7 @@ public sealed class AiProvidersTests
                     intentId,
                     questionId = question.Question.Id,
                     cardRevision = question.CardRevision,
-                    optionId = "resolve"
+                    optionId = "opt-use-profile"
                 });
                 var answerEnvelope = new IpcRequestEnvelope($"answer-four-{index + 1}", "ai.guidedQuestions", finalAnswerPayload);
                 var answer = await handler.HandleAsync(answerEnvelope, ct);
@@ -2636,7 +2682,7 @@ public sealed class AiProvidersTests
                     new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
                 Assert.True(finalAnswer.Accepted);
                 Assert.False(finalAnswer.Duplicate);
-                Assert.Equal(index + 1, finalAnswer.Snapshot.Questions.Count(item => item.Status == GuidedDecisionStatus.Resolved));
+                Assert.Equal(index + 1, finalAnswer.Snapshot.Questions.Count(item => item.Status == GuidedDecisionStatus.LocalReviewRequired));
                 Assert.Equal(index < 3 ? 1 : 2, providerCalls);
                 if (index < 3)
                 {
@@ -2682,7 +2728,7 @@ public sealed class AiProvidersTests
             Assert.Contains("f0:wall", firstBlocker.GetProperty("sourceElementIds").EnumerateArray()
                 .Select(value => value.GetString()).Where(value => value is not null));
             Assert.Equal("ConfirmMapping", firstBlocker.GetProperty("nextAction").GetString());
-            Assert.All(waitAnswer.Snapshot.Questions.Take(4), question => Assert.Equal("resolve", question.ChosenOptionId));
+            Assert.All(waitAnswer.Snapshot.Questions.Take(4), question => Assert.Equal("opt-use-profile", question.ChosenOptionId));
             Assert.False(waitAnswer.Snapshot.BuildPlan?.Validated ?? true);
             Assert.False(File.Exists(outputPath));
             Assert.Equal(2, providerCalls);
@@ -2690,6 +2736,29 @@ public sealed class AiProvidersTests
             var priorRevision = waitAnswer.Snapshot.PreviewRevision;
             await preview.ValidateAsync(conversionRequest, ct);
             Assert.True(preview.CurrentRevision > priorRevision);
+            var staleAnswerResponse = await handler.HandleAsync(new IpcRequestEnvelope("answer-after-preview-change", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "answer", operationId = "answer-after-preview-change-1", intentId,
+                    questionId = waitQuestion.Question.Id, cardRevision = waitQuestion.CardRevision, optionId = "opt-wait"
+                })), ct);
+            var staleAnswer = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(staleAnswerResponse.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.False(staleAnswer.Accepted);
+            Assert.Equal(GuidedIntentReason.PreviewChanged, staleAnswer.RejectionReason);
+            Assert.Equal(GuidedIntentState.SimplifiedRecovery, staleAnswer.Snapshot.State);
+            Assert.Equal(5, staleAnswer.Snapshot.Questions.Count);
+            Assert.Equal("opt-wait", staleAnswer.Snapshot.Questions.Single(item => item.Question.Id == waitQuestion.Question.Id).ChosenOptionId);
+            var stalePoll = await handler.HandleAsync(new IpcRequestEnvelope("snapshot-preview-change-1", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "snapshot", intentId, sinceSequence = staleAnswer.Snapshot.Sequence })), ct);
+            var stalePollSnapshot = JsonSerializer.Deserialize<GuidedIntentSnapshot>(stalePoll.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            var stalePollAgain = await handler.HandleAsync(new IpcRequestEnvelope("snapshot-preview-change-2", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "snapshot", intentId, sinceSequence = stalePollSnapshot.Sequence })), ct);
+            var stalePollAgainSnapshot = JsonSerializer.Deserialize<GuidedIntentSnapshot>(stalePollAgain.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.Equal(stalePollSnapshot.Sequence, stalePollAgainSnapshot.Sequence);
+
             var revalidatedResponse = await handler.HandleAsync(new IpcRequestEnvelope("revalidate-after-wait", "ai.guidedQuestions",
                 JsonSerializer.Serialize(new { operation = "revalidate", operationId = "revalidate-after-wait", intentId })), ct);
             var revalidated = JsonSerializer.Deserialize<GuidedIntentSnapshot>(revalidatedResponse.PayloadJson!,
@@ -2699,7 +2768,7 @@ public sealed class AiProvidersTests
             Assert.Equal(preview.CurrentRevision, revalidated.PreviewRevision);
             Assert.Equal(5, revalidated.Questions.Count);
             Assert.Equal("opt-wait", revalidated.Questions.Single(item => item.Question.Id == waitQuestion.Question.Id).ChosenOptionId);
-            Assert.All(revalidated.Questions.Take(4), question => Assert.Equal("resolve", question.ChosenOptionId));
+            Assert.All(revalidated.Questions.Take(4), question => Assert.Equal("opt-use-profile", question.ChosenOptionId));
             Assert.True(revalidated.SimplifiedRecovery?.QuestionLimitReached);
             Assert.Equal(2, providerCalls);
 
@@ -2815,6 +2884,21 @@ public sealed class AiProvidersTests
             Assert.Equal(1, providerCalls);
             Assert.Null(snapshot.GetProperty("acceptedBuildJobId").GetString());
             Assert.False(File.Exists(outputPath));
+
+            var verificationEvidence = await handler.HandleAsync(new IpcRequestEnvelope("answer-verify-evidence", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "answer", operationId = "answer-verify-evidence-1", intentId,
+                    questionId = questionRecord.Question.Id, cardRevision = questionRecord.CardRevision,
+                    optionId = "verify", note = "Confirmed the wall mapping against the current signed plan."
+                })), ct);
+            var verified = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(verificationEvidence.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.True(verified.Accepted);
+            Assert.Equal(GuidedIntentState.SimplifiedRecovery, verified.Snapshot.State);
+            Assert.Equal(GuidedDecisionStatus.Resolved, Assert.Single(verified.Snapshot.Questions).Status);
+            Assert.Equal("verify", verified.Snapshot.Questions[0].ChosenOptionId);
+            Assert.Equal(1, providerCalls);
         }
         finally
         {
@@ -2841,7 +2925,8 @@ public sealed class AiProvidersTests
             {
                 [PipelineFileRole.Cad] = [tempRoot], [PipelineFileRole.Profile] = [tempRoot], [PipelineFileRole.Output] = [tempRoot]
             });
-            var preview = new PreviewSession(new ConversionPipelineFacade(guard, new ExistingProfileMappedStubStages()));
+            var preview = new PreviewSession(new ConversionPipelineFacade(guard,
+                new ExistingProfileMappedStubStages(includeIgnoredContent: true, includeUntrackedExcluded: true, includeUnmappedContent: true)));
             using var overrides = new OverrideStore(guard, Path.Combine(tempRoot, "state"));
             var scopeRegistry = new McpScopeRegistry(guard);
             var localAuthority = new LocalBuildAuthorityService(scopeRegistry, preview, overrides, []);
@@ -2850,7 +2935,7 @@ public sealed class AiProvidersTests
             using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
             var profile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
-            const string question = """{"version":1,"questions":[{"version":1,"id":"partial-scope","decisionId":"partial-scope","order":1,"dependencyIds":[],"prompt":"How should excluded content be handled?","options":[{"id":"partial","label":"Allow partial export","action":"proposePartialExport","effect":"unverified"},{"id":"wait","label":"Wait — resolve all layers before building","action":"wait","effect":"unverified"},{"id":"handoff","label":"Continue in Advanced","action":"defer","effect":"unverified"}],"recommendedOptionId":"partial","rationale":"One wall can be built while one ignored layer remains excluded","evidenceIds":[],"uncertainty":null}]}""";
+            const string question = """{"version":1,"questions":[{"version":1,"id":"partial-scope","order":1,"dependencyIds":[],"prompt":"How should excluded content be handled?","options":[{"id":"opt-partial","label":"Allow partial export"},{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-partial","rationale":"One wall can be built while one ignored layer remains excluded","evidenceIds":[],"uncertainty":null}]}""";
             var providerCalls = 0;
             using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
             {
@@ -2885,18 +2970,22 @@ public sealed class AiProvidersTests
             var answer = await handler.HandleAsync(new IpcRequestEnvelope("answer-partial-proposal", "ai.guidedQuestions", JsonSerializer.Serialize(new
             {
                 operation = "answer", operationId = "answer-partial-proposal", intentId,
-                questionId = questionRecord.Question.Id, cardRevision = questionRecord.CardRevision, optionId = "partial"
+                questionId = questionRecord.Question.Id, cardRevision = questionRecord.CardRevision, optionId = "opt-partial"
             })), ct);
             using var answerDocument = JsonDocument.Parse(answer.PayloadJson!);
             var snapshot = answerDocument.RootElement.GetProperty("snapshot");
             Assert.True(answerDocument.RootElement.GetProperty("accepted").GetBoolean());
             Assert.Equal("SimplifiedRecovery", snapshot.GetProperty("state").GetString());
-            Assert.Equal("PartialExportApprovalRequired", snapshot.GetProperty("reason").GetString());
+            Assert.Equal("MappingReviewRequired", snapshot.GetProperty("reason").GetString());
             var proposal = snapshot.GetProperty("simplifiedRecovery").GetProperty("partialExportProposal");
             Assert.Equal(preview.CurrentRevision, proposal.GetProperty("previewRevision").GetInt64());
             Assert.Equal(1, proposal.GetProperty("buildableGeometryCount").GetInt32());
-            Assert.Equal(1, proposal.GetProperty("excludedElementCount").GetInt32());
+            Assert.Equal(3, proposal.GetProperty("excludedElementCount").GetInt32());
             Assert.Contains("A-IGNORE", proposal.GetProperty("excludedCadLayerNames").EnumerateArray()
+                .Select(value => value.GetString()).Where(value => value is not null));
+            Assert.Contains("A-UNTRACKED", proposal.GetProperty("excludedCadLayerNames").EnumerateArray()
+                .Select(value => value.GetString()).Where(value => value is not null));
+            Assert.Contains("A-UNMAPPED", proposal.GetProperty("excludedCadLayerNames").EnumerateArray()
                 .Select(value => value.GetString()).Where(value => value is not null));
             Assert.Contains("Walls", proposal.GetProperty("builtCategories").EnumerateArray()
                 .Select(value => value.GetString()).Where(value => value is not null));
@@ -2905,6 +2994,8 @@ public sealed class AiProvidersTests
             Assert.False(proposal.GetProperty("approved").GetBoolean());
             Assert.Equal("PartialExportProposed", snapshot.GetProperty("simplifiedRecovery").GetProperty("buildScope").GetString());
             Assert.False(snapshot.GetProperty("simplifiedRecovery").GetProperty("fullBuildRequired").GetBoolean());
+            Assert.Equal("MissingMapping", snapshot.GetProperty("simplifiedRecovery").GetProperty("firstBlocker").GetProperty("kind").GetString());
+            Assert.Equal("ResolveLocalBlocker", snapshot.GetProperty("nextAction").GetString());
             Assert.Null(snapshot.GetProperty("acceptedBuildJobId").GetString());
             Assert.Equal(1, providerCalls);
             Assert.False(File.Exists(outputPath));
@@ -2912,6 +3003,104 @@ public sealed class AiProvidersTests
             var localReview = await localAuthority.GetReviewAsync(intentId, ct);
             Assert.False(localReview.HasBuildApproval);
             Assert.False(localReview.PartialExportApproved);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task VerifiedLocalEvidenceRevalidatesSameIntentToCurrentBuildablePlan()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempRoot = Path.Combine(Path.GetTempPath(), "reviteer-guided-verified-local-fix-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var cadPath = Path.Combine(tempRoot, "plan.dxf");
+            var profilePath = Path.Combine(tempRoot, "firm.json");
+            var outputPath = Path.Combine(tempRoot, "out.rvt");
+            await File.WriteAllTextAsync(cadPath, "0\nEOF\n", ct);
+            await File.WriteAllTextAsync(profilePath,
+                """{"name":"Mapped test profile","layerMappings":{"wallsInterior":["A-WALL"]},"familyBindings":{},"fallbackFamily":"Default"}""", ct);
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>
+            {
+                [PipelineFileRole.Cad] = [tempRoot], [PipelineFileRole.Profile] = [tempRoot], [PipelineFileRole.Output] = [tempRoot]
+            });
+            var stages = new MutableVerificationRecoveryStages();
+            var preview = new PreviewSession(new ConversionPipelineFacade(guard, stages));
+            using var overrides = new OverrideStore(guard, Path.Combine(tempRoot, "state"));
+            var scopeRegistry = new McpScopeRegistry(guard);
+            var localAuthority = new LocalBuildAuthorityService(scopeRegistry, preview, overrides, []);
+            var request = new ConversionRequest([cadPath], profilePath, null, outputPath);
+            await preview.ValidateAsync(request, ct);
+            using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
+            var providerCalls = 0;
+            var preflightEvidenceHash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                string.Join('\u001f', "WallsAndFamilies", PreflightReasonCodes.UnmappedLayer,
+                    "A-WALL", "", "Walls", "verified-wall")));
+            var preflightEvidenceId = $"preflight-{Convert.ToHexString(preflightEvidenceHash.AsSpan(0, 10)).ToLowerInvariant()}";
+            var questionPayload = $$"""{"version":1,"id":"verify-wall","order":1,"dependencyIds":[],"prompt":"Verify the mapped wall evidence","options":[{"id":"opt-verify","label":"Verify"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-verify","rationale":"Local drawing evidence is missing","evidenceIds":["{{preflightEvidenceId}}"],"uncertainty":"The source layer is unmapped"}""";
+            using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                providerCalls++;
+                var delta = JsonSerializer.Serialize(new
+                {
+                    choices = new[] { new { delta = new { content = questionPayload + "\n" } } }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $"data: {delta}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":10,\"completion_tokens\":8,\"total_tokens\":18}}}}\n\ndata: [DONE]\n\n",
+                        Encoding.UTF8, "text/event-stream")
+                };
+            });
+            using var client = new OpenAiCompatibleProviderClient(httpHandler);
+            var readiness = new ToggleReadinessService { Ready = true };
+            var orchestrator = new AiToolCallingOrchestrator(store, new AiJobPinRegistry(store), [client],
+                new FakeManagedSessionProvider("session-token", new string('a', 64)), readinessService: readiness);
+            using var service = new GuidedQuestionService(preview, readiness, orchestrator, scopeRegistry, localAuthority,
+                new FirmProfileLoader(), overrides);
+            var handler = new GuidedQuestionHandler(service);
+            var intentId = Guid.NewGuid().ToString("D");
+            await handler.HandleAsync(new IpcRequestEnvelope("prepare-verified-local-fix", "ai.guidedQuestions", JsonSerializer.Serialize(new
+            {
+                operation = "prepare", intentId, sharingApproved = true,
+                provider = new { providerKind = AiProviderKind.PersonalDeepSeek, profileId = profile.ProfileId, modelId = "deepseek-chat" }
+            })), ct);
+            var run = await handler.HandleAsync(new IpcRequestEnvelope("run-verified-local-fix", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "run", operationId = "run-verified-local-fix-1", intentId, locale = "en" })), ct);
+            var awaiting = JsonSerializer.Deserialize<GuidedIntentSnapshot>(run.PayloadJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.True(awaiting.State == GuidedIntentState.AwaitingAnswer, JsonSerializer.Serialize(awaiting));
+            var question = Assert.Single(awaiting.Questions);
+            var answer = await handler.HandleAsync(new IpcRequestEnvelope("answer-verified-local-fix", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new
+                {
+                    operation = "answer", operationId = "answer-verified-local-fix-1", intentId,
+                    questionId = question.Question.Id, cardRevision = question.CardRevision, optionId = "opt-verify"
+                })), ct);
+            var pending = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(answer.PayloadJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.Equal(GuidedDecisionStatus.VerificationPending, Assert.Single(pending.Snapshot.Questions).Status);
+            Assert.Equal(1, providerCalls);
+
+            stages.IsBuildable = true;
+            await preview.ValidateAsync(request, ct);
+            var revalidatedResponse = await handler.HandleAsync(new IpcRequestEnvelope("revalidate-verified-local-fix", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "revalidate", operationId = "revalidate-verified-local-fix-1", intentId })), ct);
+            var revalidated = JsonSerializer.Deserialize<GuidedIntentSnapshot>(revalidatedResponse.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.Equal(GuidedIntentState.ReadyForApproval, revalidated.State);
+            Assert.True(revalidated.BuildPlan?.Validated);
+            Assert.Equal(revalidated.PreviewRevision, revalidated.BuildPlan?.PreviewRevision);
+            Assert.Equal(GuidedDecisionStatus.Resolved, Assert.Single(revalidated.Questions).Status);
+            Assert.Equal("opt-verify", revalidated.Questions[0].ChosenOptionId);
+            Assert.Equal(1, providerCalls);
+            Assert.Null(revalidated.AcceptedBuildJobId);
+            Assert.False(File.Exists(outputPath));
         }
         finally
         {

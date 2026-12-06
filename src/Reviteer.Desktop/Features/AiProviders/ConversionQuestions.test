@@ -108,6 +108,35 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(5, session.GetQuestionRecords().Select(question => question.DecisionId).Distinct(StringComparer.Ordinal).Count());
     }
 
+    [Fact]
+    public void RecordedLegacyQuestionsInferStableIdsAndReservedActionsFromOptionIds()
+    {
+        const string question = """{"version":1,"id":"build-scope","order":1,"dependencyIds":[],"prompt":"How should the current scope proceed?","options":[{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"opt-verify","label":"Verify the wall evidence"},{"id":"opt-partial","label":"Allow partial export"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-wait","rationale":"The host needs a local decision","evidenceIds":[],"uncertainty":null}""";
+        var waitSession = new ConversionQuestionSession();
+
+        var accepted = Assert.Single(waitSession.Accept(question, incremental: true, EvidenceIds));
+
+        Assert.Equal("build-scope", accepted.DecisionId);
+        Assert.Equal(GuidedQuestionAction.Wait, Assert.Single(accepted.Options.Where(option => option.Id == "opt-wait")).Action);
+        Assert.Equal(GuidedQuestionAction.Verify, Assert.Single(accepted.Options.Where(option => option.Id == "opt-verify")).Action);
+        Assert.False(string.IsNullOrWhiteSpace(accepted.Options.Single(option => option.Id == "opt-verify").VerificationTask));
+        Assert.Equal(GuidedQuestionAction.ProposePartialExport, Assert.Single(accepted.Options.Where(option => option.Id == "opt-partial")).Action);
+        Assert.Equal(GuidedQuestionAction.Defer, Assert.Single(accepted.Options.Where(option => option.Id == "defer")).Action);
+
+        Assert.True(waitSession.Answer("build-scope", "opt-wait", cardRevision: 1));
+        Assert.False(waitSession.RequiresAdvancedReview);
+    }
+
+    [Fact]
+    public void RecordedReservedActionCannotBeReboundToProviderHandoff()
+    {
+        const string conflicting = """{"version":1,"id":"build-scope","decisionId":"build-scope","order":1,"dependencyIds":[],"prompt":"How should the current scope proceed?","options":[{"id":"opt-wait","label":"Wait — resolve all layers before building","action":"defer"},{"id":"opt-partial","label":"Allow partial export"}],"recommendedOptionId":"opt-wait","rationale":"The host needs a local decision","evidenceIds":[],"uncertainty":null}""";
+        var session = new ConversionQuestionSession();
+
+        Assert.Throws<System.Text.Json.JsonException>(() => session.Accept(conflicting, incremental: true, EvidenceIds));
+        Assert.Empty(session.GetHistory());
+    }
+
     private static readonly IReadOnlySet<string> EvidenceIds = new HashSet<string>(["A-WALL"], StringComparer.Ordinal);
 
     private static string Question(int order, string? dependencyId = null)

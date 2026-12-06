@@ -41,6 +41,16 @@ public sealed partial class GuidedQuestionService
             return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
         }
 
+        var preflightEvidence = BuildGuidedPreflightEvidence(current!);
+        var mappingEvidence = await BuildGuidedMappingEvidenceAsync(current!, request, token).ConfigureAwait(false);
+        if (preview.CurrentRevision != revision ||
+            !string.Equals(preview.Current?.Fingerprint, current!.Fingerprint, StringComparison.Ordinal))
+            return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
+        intent.Session.ReconcileLocalEvidence(
+            preflightEvidence.Select(item => item.Evidence.Id).Concat(mappingEvidence.Evidence.Select(item => item.Id))
+                .ToHashSet(StringComparer.Ordinal),
+            mappingEvidence.VerifiedProfileEvidenceIds);
+
         PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
             GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
         if (intent.Session.RequiresAdvancedReview)
@@ -80,6 +90,8 @@ public sealed partial class GuidedQuestionService
     private static GuidedRecoveryBlocker CreateFirstRecoveryBlocker(
         Intent intent,
         ConversionPreview current,
+        IReadOnlyList<GuidedPreflightEvidence> preflightEvidence,
+        GuidedMappingEvidence mappingEvidence,
         int buildableGeometryCount,
         bool fullBuildBlocked,
         GuidedIntentReason reason)
@@ -91,15 +103,29 @@ public sealed partial class GuidedQuestionService
         var unresolved = intent.Session.GetUnresolvedDecisions();
         var verification = unresolved.FirstOrDefault(item => item.Status == GuidedDecisionStatus.VerificationPending);
         var mappingReview = unresolved.FirstOrDefault(item => item.Status == GuidedDecisionStatus.LocalReviewRequired);
-        var selectedQuestion = verification is null
+        var selectedQuestionId = verification?.QuestionId ?? mappingReview?.QuestionId;
+        var selectedQuestion = selectedQuestionId is null
             ? null
-            : intent.Session.GetQuestionRecords().FirstOrDefault(item => item.Question.Id == verification.QuestionId);
+            : intent.Session.GetQuestionRecords().FirstOrDefault(item => item.Question.Id == selectedQuestionId);
         var verificationTask = selectedQuestion?.Question.Options
             .FirstOrDefault(option => option.Id == selectedQuestion.ChosenOptionId)?.VerificationTask;
+        var focusedEvidenceIds = selectedQuestion?.Question.EvidenceIds.ToHashSet(StringComparer.Ordinal)
+            ?? new HashSet<string>(StringComparer.Ordinal);
+        var hasFocusedEvidence = focusedEvidenceIds.Count > 0;
+        var focusedSourceIds = preflightEvidence
+            .Where(item => focusedEvidenceIds.Contains(item.Evidence.Id))
+            .SelectMany(item => item.SourceElementIds)
+            .Concat(focusedEvidenceIds.Where(mappingEvidence.SourceElementIdsByEvidenceId.ContainsKey)
+                .SelectMany(id => mappingEvidence.SourceElementIdsByEvidenceId[id]))
+            .ToHashSet(StringComparer.Ordinal);
+        var focusedProfileLayer = focusedEvidenceIds
+            .Select(id => mappingEvidence.ProfileLayerByEvidenceId.GetValueOrDefault(id))
+            .FirstOrDefault(layer => !string.IsNullOrWhiteSpace(layer));
 
         var diagnostics = current.Diagnostics
             .Where(item => item.Severity == PreflightSeverity.Amber &&
                 item.ReasonCode != PreflightReasonCodes.FallbackFamily)
+            .Where(item => selectedQuestion is null || !hasFocusedEvidence || focusedSourceIds.Contains(item.ElementId))
             .Where(item => fullBuildBlocked || !IsIgnoredDiagnostic(item) || buildableGeometryCount == 0)
             .OrderBy(item => item.ReasonCode, StringComparer.Ordinal)
             .ThenBy(item => layerByElementId.GetValueOrDefault(item.ElementId), StringComparer.Ordinal)
@@ -108,10 +134,12 @@ public sealed partial class GuidedQuestionService
         var diagnostic = diagnostics.FirstOrDefault();
         var layerName = diagnostic is not null && layerByElementId.TryGetValue(diagnostic.ElementId, out var actualLayer)
             ? actualLayer
-            : null;
-        var sourceElementIds = diagnostic is null || string.IsNullOrWhiteSpace(diagnostic.ElementId)
-            ? Array.Empty<string>()
-            : [diagnostic.ElementId];
+            : focusedProfileLayer;
+        var sourceElementIds = hasFocusedEvidence
+            ? focusedSourceIds.Order(StringComparer.Ordinal).ToArray()
+            : diagnostic is null || string.IsNullOrWhiteSpace(diagnostic.ElementId)
+                ? Array.Empty<string>()
+                : [diagnostic.ElementId];
         var suggestedCategory = diagnostic?.SuggestedRemappings.FirstOrDefault()?.Category;
 
         if (verification is not null)
@@ -155,17 +183,17 @@ public sealed partial class GuidedQuestionService
             .Where(entity => !string.IsNullOrWhiteSpace(entity.Id) && !string.IsNullOrWhiteSpace(entity.Layer))
             .GroupBy(entity => entity.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First().Layer, StringComparer.Ordinal);
-        var ignoredDiagnostics = current.Diagnostics.Where(IsIgnoredDiagnostic).ToArray();
-        var excludedElementCount = Math.Max(
-            preflight.ExcludedSummary.ElementCount,
-            ignoredDiagnostics.Select(item => item.ElementId)
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Distinct(StringComparer.Ordinal)
-                .Count());
+        var includedElementIds = GetBuildElementSources(current)
+            .SelectMany(item => item.SourceElementIds)
+            .ToHashSet(StringComparer.Ordinal);
+        var excludedEntities = current.RawCadGraph.Entities
+            .Where(entity => !includedElementIds.Contains(entity.Id))
+            .GroupBy(entity => entity.Id, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToArray();
+        var excludedElementCount = excludedEntities.Length;
         var excludedLayers = preflight.ExcludedSummary.Layers
-            .Concat(ignoredDiagnostics
-            .Select(item => layerByElementId.GetValueOrDefault(item.ElementId))
-            .OfType<string>())
+            .Concat(excludedEntities.Select(item => layerByElementId.GetValueOrDefault(item.Id)).OfType<string>())
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();

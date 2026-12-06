@@ -88,14 +88,23 @@ public sealed partial class GuidedQuestionService(
             if (!IsPreviewCurrent(intent) && intent.AcceptedBuildJobId is null &&
                 intent.State is not (GuidedIntentState.Failed or GuidedIntentState.Cancelled))
             {
-                intent.State = GuidedIntentState.SimplifiedRecovery;
-                intent.Reason = GuidedIntentReason.PreviewChanged;
-                intent.NextAction = GuidedNextAction.ContinueCheck;
-                intent.ErrorCode = AiProviderErrorCode.None;
-                intent.Retryable = false;
-                intent.BuildPlan = null;
-                intent.SimplifiedRecovery = CreatePreviewChangedRecovery(intent);
-                intent.Sequence++;
+                var alreadyPublished = intent.State == GuidedIntentState.SimplifiedRecovery &&
+                    intent.Reason == GuidedIntentReason.PreviewChanged &&
+                    intent.NextAction == GuidedNextAction.ContinueCheck &&
+                    intent.ErrorCode == AiProviderErrorCode.None && !intent.Retryable &&
+                    intent.BuildPlan is null &&
+                    intent.SimplifiedRecovery?.FirstBlocker?.Kind == GuidedRecoveryBlockerKind.PreviewChanged;
+                if (!alreadyPublished)
+                {
+                    intent.State = GuidedIntentState.SimplifiedRecovery;
+                    intent.Reason = GuidedIntentReason.PreviewChanged;
+                    intent.NextAction = GuidedNextAction.ContinueCheck;
+                    intent.ErrorCode = AiProviderErrorCode.None;
+                    intent.Retryable = false;
+                    intent.BuildPlan = null;
+                    intent.SimplifiedRecovery = CreatePreviewChangedRecovery(intent);
+                    intent.Sequence++;
+                }
             }
             return CreateSnapshot(intent, sinceSequence, IsPreviewCurrent(intent));
         }
@@ -118,9 +127,16 @@ public sealed partial class GuidedQuestionService(
                 return await PrepareAsync(payload, progress, token).ConfigureAwait(false);
 
             var intent = Volatile.Read(ref active);
-            if (intent is null || intent.Id != payload.IntentId ||
-                (payload.Operation != "revalidate" && !IsPreviewCurrent(intent)))
+            if (intent is null || intent.Id != payload.IntentId)
                 return EmptySnapshot(payload.IntentId, payload.SinceSequence ?? 0, GuidedIntentReason.PreviewChanged, AiProviderErrorCode.ValidationError);
+            if (payload.Operation != "revalidate" && !IsPreviewCurrent(intent))
+            {
+                var staleSnapshot = Snapshot(intent.Id, payload.SinceSequence ?? 0);
+                return payload.Operation == "answer"
+                    ? new GuidedQuestionAnswerResponse(false, false, payload.OperationId?.Trim() ?? "", staleSnapshot,
+                        GuidedIntentReason.PreviewChanged)
+                    : staleSnapshot;
+            }
             if (payload.Operation == "reset")
             {
                 await CloseAsync(intent!, token).ConfigureAwait(false);
@@ -164,8 +180,21 @@ public sealed partial class GuidedQuestionService(
             object response;
             if (payload.Operation == "answer")
             {
-                if (payload.CardRevision is not { } cardRevision || string.IsNullOrWhiteSpace(payload.QuestionId) || string.IsNullOrWhiteSpace(payload.OptionId) ||
-                    !intent.Session.TryAnswer(payload.QuestionId, payload.OptionId, cardRevision, out var changed))
+                var changed = false;
+                var invalidNote = payload.Note is { Length: > 600 };
+                var accepted = !invalidNote && payload.CardRevision is { } cardRevision && !string.IsNullOrWhiteSpace(payload.QuestionId) &&
+                    !string.IsNullOrWhiteSpace(payload.OptionId) &&
+                    intent.Session.TryCompleteLocalEvidence(payload.QuestionId, payload.OptionId, cardRevision, payload.Note);
+                if (accepted) changed = true;
+                if (!accepted && payload.CardRevision is { } answerRevision && !string.IsNullOrWhiteSpace(payload.QuestionId) &&
+                    !string.IsNullOrWhiteSpace(payload.OptionId) && !invalidNote)
+                {
+                    accepted = intent.Session.TryAnswer(payload.QuestionId, payload.OptionId, answerRevision, out changed);
+                    if (accepted && changed && !string.IsNullOrWhiteSpace(payload.Note))
+                        intent.Session.TryCompleteLocalEvidence(payload.QuestionId, payload.OptionId, answerRevision, payload.Note);
+                }
+
+                if (invalidNote || !accepted)
                 {
                     response = new GuidedQuestionAnswerResponse(false, false, operationId, Snapshot(intent.Id), GuidedIntentReason.EvidenceRequired);
                 }

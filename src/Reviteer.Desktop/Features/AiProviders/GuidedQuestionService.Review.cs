@@ -52,6 +52,7 @@ public sealed partial class GuidedQuestionService
         }
 
         var request = preview.ActiveRequest;
+        var preflightEvidence = BuildGuidedPreflightEvidence(current);
         var mappingEvidence = await BuildGuidedMappingEvidenceAsync(current, request, token).ConfigureAwait(false);
         if (preview.CurrentRevision != revision ||
             !string.Equals(preview.Current?.Fingerprint, current.Fingerprint, StringComparison.Ordinal))
@@ -98,7 +99,7 @@ public sealed partial class GuidedQuestionService
         var partialRequested = intent.Session.PartialExportProposed;
         var partialConsentSatisfied = hasPartialContent && partialRequested && localReview?.PartialExportApproved == true;
         var fullBuildBlocked = hasPartialContent && intent.Session.FullBuildRequired;
-        var partialProposal = hasPartialContent && partialRequested && !partialConsentSatisfied && unresolvedCount == 0 &&
+        var partialProposal = hasPartialContent && partialRequested && !partialConsentSatisfied &&
             localReview is not null
                 ? CreatePartialExportProposal(current, preflight, mappingEvidence, localReview)
                 : null;
@@ -132,25 +133,27 @@ public sealed partial class GuidedQuestionService
         await CloseBudgetAsync(intent, token).ConfigureAwait(false);
         if (!hasBuildableGeometry)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.NoBuildableOutput,
-                CreateFirstRecoveryBlocker(intent, current, 0, fullBuildBlocked: false, GuidedIntentReason.NoBuildableOutput),
+                CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence, 0,
+                    fullBuildBlocked: false, GuidedIntentReason.NoBuildableOutput),
                 null, progress);
         if (unresolvedCount > 0)
         {
-            var reason = unsupportedMappingAnswers > 0
+            var reason = unsupportedMappingAnswers > 0 || unresolvedMappingCount > 0
                 ? GuidedIntentReason.MappingReviewRequired
                 : intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.EvidenceRequired;
             return PublishSimplifiedRecovery(intent, reason,
-                CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, false, reason),
-                null, progress);
+                CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
+                    preflight.BuildSummary.BuildableGeometryCount, false, reason),
+                partialProposal, progress);
         }
         if (localReview is null)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.BuildPlanUnavailable,
-                CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, false,
-                    GuidedIntentReason.BuildPlanUnavailable), null, progress);
+                CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
+                    preflight.BuildSummary.BuildableGeometryCount, false, GuidedIntentReason.BuildPlanUnavailable), null, progress);
         if (fullBuildBlocked)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.EvidenceRequired,
-                CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, true,
-                    GuidedIntentReason.EvidenceRequired), null, progress);
+                CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
+                    preflight.BuildSummary.BuildableGeometryCount, true, GuidedIntentReason.EvidenceRequired), null, progress);
         if (partialProposal is not null)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.PartialExportApprovalRequired,
                 null, partialProposal, progress);
@@ -188,8 +191,8 @@ public sealed partial class GuidedQuestionService
         }
         await CloseBudgetAsync(intent, token).ConfigureAwait(false);
         return PublishSimplifiedRecovery(intent, GuidedIntentReason.BuildPlanUnavailable,
-            CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, false,
-                GuidedIntentReason.BuildPlanUnavailable), null, progress);
+            CreateFirstRecoveryBlocker(intent, current, BuildGuidedPreflightEvidence(current), mappingEvidence,
+                preflight.BuildSummary.BuildableGeometryCount, false, GuidedIntentReason.BuildPlanUnavailable), null, progress);
     }
 
     private GuidedIntentSnapshot PublishSimplifiedRecovery(
@@ -206,7 +209,7 @@ public sealed partial class GuidedQuestionService
             firstBlocker,
             partialExportProposal);
         lock (intent.Sync) intent.SimplifiedRecovery = recovery;
-        var action = partialExportProposal is { Approved: false }
+        var action = partialExportProposal is { Approved: false } && firstBlocker is null
             ? GuidedNextAction.ReviewPartialExport
             : GuidedNextAction.ResolveLocalBlocker;
         return PublishState(intent, GuidedIntentState.SimplifiedRecovery, reason, action,

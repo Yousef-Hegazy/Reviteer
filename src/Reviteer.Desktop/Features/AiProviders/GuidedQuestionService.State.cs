@@ -138,6 +138,13 @@ public sealed partial class GuidedQuestionService
     private static string OperationSignature(GuidedQuestionCommand payload) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload, Json)));
 
+    private static string StableEvidenceId(string prefix, params string[] parts)
+    {
+        var value = string.Join('\u001f', parts);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return $"{prefix}-{Convert.ToHexString(hash.AsSpan(0, 10)).ToLowerInvariant()}";
+    }
+
     private static bool TryReadOperation(Intent intent, string operationId, string signature, out CachedOperation? receipt, out bool conflict)
     {
         lock (intent.Sync)

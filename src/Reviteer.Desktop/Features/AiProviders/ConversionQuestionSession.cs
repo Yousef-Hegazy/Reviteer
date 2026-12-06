@@ -13,6 +13,7 @@ public sealed partial class ConversionQuestionSession
     private bool fullBuildRequired = true;
     private bool hasWaitedForFullBuild;
     private bool partialExportProposed;
+    private bool hasLocallyVerifiedInformation;
     private GuidedIntentReason advancedReviewReason = GuidedIntentReason.DecisionDeferred;
 
     private readonly object sync = new();
@@ -30,7 +31,7 @@ public sealed partial class ConversionQuestionSession
 
     public bool HasVerificationPending
     {
-        get { lock (sync) return statuses.Values.Contains(GuidedDecisionStatus.VerificationPending); }
+        get { lock (sync) return statuses.ContainsValue(GuidedDecisionStatus.VerificationPending); }
     }
 
     internal bool FullBuildRequired
@@ -48,8 +49,20 @@ public sealed partial class ConversionQuestionSession
         get { lock (sync) return partialExportProposed; }
     }
 
-    internal bool RequiresLocalRecoveryCheck =>
-        QuestionLimitReached || HasWaitedForFullBuild || HasVerificationPending || PartialExportProposed;
+    internal bool RequiresLocalRecoveryCheck
+    {
+        get
+        {
+            lock (sync)
+                return questionByDecisionId.Count >= QuestionLimit || hasWaitedForFullBuild ||
+                    statuses.ContainsValue(GuidedDecisionStatus.VerificationPending) ||
+                    questions.Values.Any(question => statuses[question.Id] == GuidedDecisionStatus.LocalReviewRequired &&
+                        selectedOptions.TryGetValue(question.Id, out var selectedOptionId) &&
+                        question.Options.FirstOrDefault(option => option.Id == selectedOptionId)?.Effect is
+                            GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude) ||
+                    partialExportProposed || hasLocallyVerifiedInformation;
+        }
+    }
 
     public bool HasUnresolvedDecisions
     {
@@ -212,6 +225,8 @@ public sealed partial class ConversionQuestionSession
                     requiresRevalidation.Add(dependent.Id);
                     if (statuses[dependent.Id] == GuidedDecisionStatus.Open)
                         statuses[dependent.Id] = GuidedDecisionStatus.Blocked;
+                    else if (selectedOptions.ContainsKey(dependent.Id) && statuses[dependent.Id] == GuidedDecisionStatus.Resolved)
+                        statuses[dependent.Id] = GuidedDecisionStatus.LocalReviewRequired;
                 }
             }
 
