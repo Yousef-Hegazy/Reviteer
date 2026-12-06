@@ -118,6 +118,246 @@ function localBuildReply(
   return undefined;
 }
 
+const MAPPED_DIAGNOSTICS = {
+  readyCount: 2,
+  amberCount: 0,
+  redCount: 0,
+  items: [
+    {
+      id: 'w-1-0',
+      elementId: 'w-1',
+      cadLayer: 'A-WALL-TEMP',
+      severity: 'green',
+      reasonCode: 'READY',
+      suggestedCategory: 'Walls',
+      suggestedFamily: 'Basic Wall: Exterior 200mm',
+      levelName: 'Level 01 Ground',
+      defaultHeightMm: 3200,
+      defaultSillMm: 0,
+    },
+    {
+      id: 'c-1-1',
+      elementId: 'c-1',
+      cadLayer: 'S-COLM',
+      severity: 'green',
+      reasonCode: 'READY',
+      suggestedCategory: 'Columns',
+      suggestedFamily: 'Concrete-Rectangular-Column 400x400',
+      levelName: 'Level 01 Ground',
+      defaultHeightMm: 3200,
+      defaultSillMm: 0,
+    },
+  ],
+};
+
+const UNMAPPED_DIAGNOSTICS = {
+  readyCount: 0,
+  amberCount: 2,
+  redCount: 0,
+  items: [
+    {
+      id: 'w-1-0',
+      elementId: 'w-1',
+      cadLayer: 'A-WALL-TEMP',
+      severity: 'amber',
+      reasonCode: 'UNMAPPED_LAYER',
+      suggestedCategory: 'Walls',
+      suggestedFamily: '',
+      levelName: 'Level 01 Ground',
+      defaultHeightMm: 3200,
+      defaultSillMm: 0,
+    },
+    {
+      id: 'c-1-1',
+      elementId: 'c-1',
+      cadLayer: 'S-COLM',
+      severity: 'amber',
+      reasonCode: 'UNMAPPED_LAYER',
+      suggestedCategory: 'Columns',
+      suggestedFamily: '',
+      levelName: 'Level 01 Ground',
+      defaultHeightMm: 3200,
+      defaultSillMm: 0,
+    },
+  ],
+};
+
+/** Shared IPC fake for the unmapped-layer flow; `state.mapped` flips once overrides are applied. */
+function layerMapperReply(
+  method: string,
+  payload: unknown,
+  state: { mapped: boolean },
+  onStart: (payload: unknown) => void,
+) {
+  if (method === 'profiles.list') {
+    throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+  }
+  if (method === 'conversion.validate') {
+    return {
+      valid: true,
+      warnings: state.mapped ? [] : ['Unmapped layer: A-WALL-TEMP', 'Unmapped layer: S-COLM'],
+      errors: [],
+      revision: 11,
+      fingerprint: 'sidebar-fingerprint-11',
+    };
+  }
+  if (method === 'conversion.getPreview') return previewFixture;
+  if (method === 'preflight.getDiagnostics') return state.mapped ? MAPPED_DIAGNOSTICS : UNMAPPED_DIAGNOSTICS;
+  if (method === 'preflight.applyOverrides') {
+    state.mapped = true;
+    return true;
+  }
+  if (method === 'conversion.build.startApproved') onStart(payload);
+  const buildReply = localBuildReply(method, payload, 'job-unlocked');
+  if (buildReply !== undefined) return buildReply;
+  return true;
+}
+
+async function dropMultiLayerPlanAndValidate() {
+  fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+    dataTransfer: {
+      files: [new File(['dwg'], 'MultiLayer.dwg', { type: 'application/octet-stream' })],
+    },
+  });
+  expect(await screen.findByText('MultiLayer.dwg')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: /Validate/i }));
+  expect(await screen.findByText(/No layers are mapped to Revit elements yet/i)).toBeInTheDocument();
+}
+
+/** IPC fake for the clean DWG/XREF conversion flow. */
+function dwgConversionReply(method: string, payload: unknown) {
+  if (method === 'profiles.list') {
+    throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+  }
+  if (method === 'conversion.validate') {
+    return { valid: true, warnings: [], errors: [], revision: 11, fingerprint: 'sidebar-fingerprint-11' };
+  }
+  if (method === 'preflight.getDiagnostics') {
+    return { readyCount: 2, amberCount: 0, redCount: 0, items: [] };
+  }
+  const buildReply = localBuildReply(method, payload, 'job-ui-1', ['2 CAD hatch layers defaulted']);
+  if (buildReply !== undefined) return buildReply;
+  return true;
+}
+
+function dropDwgAndXref() {
+  fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+    dataTransfer: {
+      files: [
+        new File(['dwg-bytes'], 'Ground_Floor_Plan.dwg', { type: 'application/octet-stream' }),
+        new File(['xref'], 'XREF_Structural_Grid.dxf', { type: 'application/octet-stream' }),
+      ],
+    },
+  });
+}
+
+interface InvalidationCounters {
+  validationCalls: number;
+  previewCalls: number;
+  diagnosticsCalls: number;
+  clearPreviewCalls: number;
+  resetOverridesCalls: number;
+  mapped: boolean;
+}
+
+function newInvalidationCounters(): InvalidationCounters {
+  return {
+    validationCalls: 0,
+    previewCalls: 0,
+    diagnosticsCalls: 0,
+    clearPreviewCalls: 0,
+    resetOverridesCalls: 0,
+    mapped: false,
+  };
+}
+
+/** IPC fake that tracks validation, preview, and diagnostics calls for remove and re-add flows. */
+function invalidationReply(method: string, ctx: InvalidationCounters) {
+  if (method === 'profiles.list') {
+    throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+  }
+  if (method === 'conversion.clearPreview') {
+    ctx.clearPreviewCalls += 1;
+    ctx.mapped = false;
+    return true;
+  }
+  if (method === 'preflight.resetOverrides') {
+    ctx.resetOverridesCalls += 1;
+    return true;
+  }
+  if (method === 'conversion.validate') {
+    ctx.validationCalls += 1;
+    return {
+      valid: true,
+      warnings: ctx.mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
+      errors: [],
+    };
+  }
+  if (method === 'conversion.getPreview') {
+    ctx.previewCalls += 1;
+    return previewFixture;
+  }
+  if (method === 'preflight.getDiagnostics') {
+    ctx.diagnosticsCalls += 1;
+    if (useProjectImportStore.getState().files.length === 0) {
+      return { readyCount: 0, amberCount: 0, redCount: 0, items: [] };
+    }
+    return ctx.mapped
+      ? {
+          readyCount: 1,
+          amberCount: 0,
+          redCount: 0,
+          items: [
+            {
+              id: 'w-1-0',
+              elementId: 'w-1',
+              cadLayer: 'A-WALL-TEMP',
+              severity: 'green',
+              reasonCode: 'READY',
+              suggestedCategory: 'Walls',
+              suggestedFamily: 'Basic Wall: Exterior 200mm',
+              levelName: 'Level 1',
+              defaultHeightMm: 3000,
+              defaultSillMm: 0,
+            },
+          ],
+        }
+      : {
+          readyCount: 0,
+          amberCount: 1,
+          redCount: 0,
+          items: [
+            {
+              id: 'w-1-0',
+              elementId: 'w-1',
+              cadLayer: 'A-WALL-TEMP',
+              severity: 'amber',
+              reasonCode: 'UNMAPPED_LAYER',
+              suggestedCategory: 'Walls',
+              suggestedFamily: '',
+              levelName: 'Level 1',
+              defaultHeightMm: 3000,
+              defaultSillMm: 0,
+            },
+          ],
+        };
+  }
+  if (method === 'preflight.applyOverrides') {
+    ctx.mapped = true;
+    return true;
+  }
+  return true;
+}
+
+function dropDrawingFile() {
+  fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+    dataTransfer: {
+      files: [new File(['dwg'], 'Drawing-.dwg', { type: 'application/octet-stream' })],
+    },
+  });
+}
+
 describe('ProjectImportSidebar', () => {
   beforeEach(() => {
     usePreflightStore.getState().resetAll();
@@ -249,33 +489,13 @@ describe('ProjectImportSidebar', () => {
     expect(screen.getByRole('button', { name: /Review & Map/i })).toBeEnabled();
   });
 
-  it('accepts dropped DWG/DXF files, shows status badges, and starts conversion', async () => {
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
-      if (method === 'profiles.list') {
-        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
-      }
-      if (method === 'conversion.validate') {
-        return { valid: true, warnings: [], errors: [], revision: 11, fingerprint: 'sidebar-fingerprint-11' };
-      }
-      if (method === 'preflight.getDiagnostics') {
-        return { readyCount: 2, amberCount: 0, redCount: 0, items: [] };
-      }
-      const buildReply = localBuildReply(method, payload, 'job-ui-1', ['2 CAD hatch layers defaulted']);
-      if (buildReply !== undefined) return buildReply;
-      return true;
-    });
+  it('accepts dropped DWG/DXF files and shows status badges with profile metadata', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      dwgConversionReply(method, payload),
+    );
 
     renderSidebar();
-
-    const dropzone = screen.getByTestId('cad-dropzone');
-    const dwgFile = new File(['dwg-bytes'], 'Ground_Floor_Plan.dwg', { type: 'application/octet-stream' });
-    const xrefFile = new File(['xref'], 'XREF_Structural_Grid.dxf', { type: 'application/octet-stream' });
-
-    fireEvent.drop(dropzone, {
-      dataTransfer: {
-        files: [dwgFile, xrefFile],
-      },
-    });
+    dropDwgAndXref();
 
     expect(await screen.findByText('Ground_Floor_Plan.dwg')).toBeInTheDocument();
     expect(screen.getByText('XREF_Structural_Grid.dxf')).toBeInTheDocument();
@@ -285,6 +505,17 @@ describe('ProjectImportSidebar', () => {
     // Profile metadata appears once without duplicated values
     await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
     expect(screen.getByText('Starter_Metric.rte')).toBeInTheDocument();
+  });
+
+  it('runs Convert & Build for dropped DWG/DXF files through approval and surfaces warnings', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      dwgConversionReply(method, payload),
+    );
+
+    renderSidebar();
+    dropDwgAndXref();
+    expect(await screen.findByText('Ground_Floor_Plan.dwg')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
     await waitFor(() => expect(useProjectImportStore.getState().jobStatus).toBe('validated'));
@@ -316,103 +547,11 @@ describe('ProjectImportSidebar', () => {
     expect(screen.queryByText(/pipe/i)).not.toBeInTheDocument();
   });
 
-  it('keeps sidebar 340px wide with wrapping inline banner and opens right-hand drawer from all triggers', async () => {
-    let mapped = false;
-    const validateSpy = vi.fn(() => ({
-      valid: true,
-      warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP', 'Unmapped layer: S-COLM'],
-      errors: [],
-      revision: 11,
-      fingerprint: 'sidebar-fingerprint-11',
-    }));
-    const startSpy = vi.fn();
-
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
-      if (method === 'profiles.list') {
-        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
-      }
-      if (method === 'conversion.validate') {
-        return validateSpy();
-      }
-      if (method === 'conversion.getPreview') {
-        return previewFixture;
-      }
-      if (method === 'preflight.getDiagnostics') {
-        return mapped
-          ? {
-              readyCount: 2,
-              amberCount: 0,
-              redCount: 0,
-              items: [
-                {
-                  id: 'w-1-0',
-                  elementId: 'w-1',
-                  cadLayer: 'A-WALL-TEMP',
-                  severity: 'green',
-                  reasonCode: 'READY',
-                  suggestedCategory: 'Walls',
-                  suggestedFamily: 'Basic Wall: Exterior 200mm',
-                  levelName: 'Level 01 Ground',
-                  defaultHeightMm: 3200,
-                  defaultSillMm: 0,
-                },
-                {
-                  id: 'c-1-1',
-                  elementId: 'c-1',
-                  cadLayer: 'S-COLM',
-                  severity: 'green',
-                  reasonCode: 'READY',
-                  suggestedCategory: 'Columns',
-                  suggestedFamily: 'Concrete-Rectangular-Column 400x400',
-                  levelName: 'Level 01 Ground',
-                  defaultHeightMm: 3200,
-                  defaultSillMm: 0,
-                },
-              ],
-            }
-          : {
-              readyCount: 0,
-              amberCount: 2,
-              redCount: 0,
-              items: [
-                {
-                  id: 'w-1-0',
-                  elementId: 'w-1',
-                  cadLayer: 'A-WALL-TEMP',
-                  severity: 'amber',
-                  reasonCode: 'UNMAPPED_LAYER',
-                  suggestedCategory: 'Walls',
-                  suggestedFamily: '',
-                  levelName: 'Level 01 Ground',
-                  defaultHeightMm: 3200,
-                  defaultSillMm: 0,
-                },
-                {
-                  id: 'c-1-1',
-                  elementId: 'c-1',
-                  cadLayer: 'S-COLM',
-                  severity: 'amber',
-                  reasonCode: 'UNMAPPED_LAYER',
-                  suggestedCategory: 'Columns',
-                  suggestedFamily: '',
-                  levelName: 'Level 01 Ground',
-                  defaultHeightMm: 3200,
-                  defaultSillMm: 0,
-                },
-              ],
-            };
-      }
-      if (method === 'preflight.applyOverrides') {
-        mapped = true;
-        return true;
-      }
-      if (method === 'conversion.build.startApproved') {
-        startSpy(payload);
-      }
-      const buildReply = localBuildReply(method, payload, 'job-unlocked');
-      if (buildReply !== undefined) return buildReply;
-      return true;
-    });
+  it('keeps sidebar 340px wide with wrapping inline banner and opens the Layer Mapper drawer from Review & Map', async () => {
+    const state = { mapped: false };
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      layerMapperReply(method, payload, state, () => {}),
+    );
 
     renderSidebar(true);
 
@@ -421,44 +560,49 @@ describe('ProjectImportSidebar', () => {
     expect(sidebar.className).toContain('shrink-0');
     expect(sidebar.className).toContain('overflow-x-hidden');
 
-    fireEvent.drop(screen.getByTestId('cad-dropzone'), {
-      dataTransfer: {
-        files: [new File(['dwg'], 'MultiLayer.dwg', { type: 'application/octet-stream' })],
-      },
-    });
-    expect(await screen.findByText('MultiLayer.dwg')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: /Validate/i }));
-
-    const noMappedText = await screen.findByText(/No layers are mapped to Revit elements yet/i);
+    await dropMultiLayerPlanAndValidate();
+    const noMappedText = screen.getByText(/No layers are mapped to Revit elements yet/i);
     expect(noMappedText.className).toContain('whitespace-normal');
     expect(noMappedText.className).toContain('break-words');
 
     fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
-    const reviewBtn = screen.getByRole('button', { name: /2 unmapped layers — Review & Map/i });
-    const openMapperBtn = screen.getByRole('button', { name: 'Open Layer Mapper' });
-    expect(openMapperBtn).toBeInTheDocument();
-
-    // 1. Clicking Review & Map opens right-hand drawer
-    fireEvent.click(reviewBtn);
+    fireEvent.click(screen.getByRole('button', { name: /2 unmapped layers — Review & Map/i }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog.className).toContain('right-0');
+  });
 
-    // Close drawer and verify Convert & Build (when Ready === 0) also opens drawer instead of starting job
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  it('opens the review drawer instead of starting a build when nothing is ready, and the Exceptions badge opens it too', async () => {
+    const state = { mapped: false };
+    const startSpy = vi.fn();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      layerMapperReply(method, payload, state, startSpy),
+    );
+
+    renderSidebar(true);
+    await dropMultiLayerPlanAndValidate();
+
     fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(startSpy).not.toHaveBeenCalled();
 
-    // Close drawer and verify top-right Exceptions badge opens drawer
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /2 Exceptions/i }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
 
-    // Bulk-apply suggested mappings -> Ready > 0 and Convert & Build proceeds
+  it('accepts suggested mappings, then builds once after the approved review', async () => {
+    const state = { mapped: false };
+    const startSpy = vi.fn();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      layerMapperReply(method, payload, state, startSpy),
+    );
+
+    renderSidebar(true);
+    await dropMultiLayerPlanAndValidate();
+
+    fireEvent.click(screen.getByRole('button', { name: /2 Exceptions/i }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Accept Suggested Mappings' }));
     await waitFor(() => expect(screen.getByText('2 Ready')).toBeInTheDocument());
 
@@ -473,8 +617,7 @@ describe('ProjectImportSidebar', () => {
     if (!useBuildAuthorityStore.getState().review) {
       fireEvent.click(screen.getByRole('button', { name: /Convert & Build/i }));
     }
-    const acceptBuild = await screen.findByRole('button', { name: 'Accept & Build in Revit' });
-    fireEvent.click(acceptBuild);
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept & Build in Revit' }));
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(useProjectImportStore.getState().jobStatus).toBe('completed'));
   });
@@ -848,102 +991,12 @@ describe('ProjectImportSidebar', () => {
     expect(await screen.findByText('Revit build succeeded')).toBeInTheDocument();
   });
 
-  it('invalidates preview, diagnostics, selection, and temporary mappings on remove -> re-add same path without calling resetOverrides', async () => {
-    let validationCalls = 0;
-    let previewCalls = 0;
-    let diagnosticsCalls = 0;
-    let clearPreviewCalls = 0;
-    let resetOverridesCalls = 0;
-    let mapped = false;
-
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
-      if (method === 'profiles.list') {
-        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
-      }
-      if (method === 'conversion.clearPreview') {
-        clearPreviewCalls += 1;
-        mapped = false;
-        return true;
-      }
-      if (method === 'preflight.resetOverrides') {
-        resetOverridesCalls += 1;
-        return true;
-      }
-      if (method === 'conversion.validate') {
-        validationCalls += 1;
-        return {
-          valid: true,
-          warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
-          errors: [],
-        };
-      }
-      if (method === 'conversion.getPreview') {
-        previewCalls += 1;
-        return previewFixture;
-      }
-      if (method === 'preflight.getDiagnostics') {
-        diagnosticsCalls += 1;
-        if (useProjectImportStore.getState().files.length === 0) {
-          return { readyCount: 0, amberCount: 0, redCount: 0, items: [] };
-        }
-        return mapped
-          ? {
-              readyCount: 1,
-              amberCount: 0,
-              redCount: 0,
-              items: [
-                {
-                  id: 'w-1-0',
-                  elementId: 'w-1',
-                  cadLayer: 'A-WALL-TEMP',
-                  severity: 'green',
-                  reasonCode: 'READY',
-                  suggestedCategory: 'Walls',
-                  suggestedFamily: 'Basic Wall: Exterior 200mm',
-                  levelName: 'Level 1',
-                  defaultHeightMm: 3000,
-                  defaultSillMm: 0,
-                },
-              ],
-            }
-          : {
-              readyCount: 0,
-              amberCount: 1,
-              redCount: 0,
-              items: [
-                {
-                  id: 'w-1-0',
-                  elementId: 'w-1',
-                  cadLayer: 'A-WALL-TEMP',
-                  severity: 'amber',
-                  reasonCode: 'UNMAPPED_LAYER',
-                  suggestedCategory: 'Walls',
-                  suggestedFamily: '',
-                  levelName: 'Level 1',
-                  defaultHeightMm: 3000,
-                  defaultSillMm: 0,
-                },
-              ],
-            };
-      }
-      if (method === 'preflight.applyOverrides') {
-        mapped = true;
-        return true;
-      }
-      return true;
-    });
+  it('clears temporary mappings, selection, and preview on remove without calling resetOverrides', async () => {
+    const ctx = newInvalidationCounters();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => invalidationReply(method, ctx));
 
     renderSidebar(true);
-
-    const dropFile = () => {
-      fireEvent.drop(screen.getByTestId('cad-dropzone'), {
-        dataTransfer: {
-          files: [new File(['dwg'], 'Drawing-.dwg', { type: 'application/octet-stream' })],
-        },
-      });
-    };
-
-    dropFile();
+    dropDrawingFile();
     expect(await screen.findByText('Drawing-.dwg')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
 
@@ -975,8 +1028,8 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Drawing-.dwg' }));
     await waitFor(() => expect(screen.queryByText('Drawing-.dwg')).not.toBeInTheDocument());
 
-    expect(clearPreviewCalls).toBe(1);
-    expect(resetOverridesCalls).toBe(0);
+    expect(ctx.clearPreviewCalls).toBe(1);
+    expect(ctx.resetOverridesCalls).toBe(0);
     expect(screen.queryByText('Validation Status')).not.toBeInTheDocument();
     expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
     expect(useViewportStore.getState().selected).toBeNull();
@@ -984,13 +1037,28 @@ describe('ProjectImportSidebar', () => {
     expect(usePreflightStore.getState().overridesByElementId).toEqual({});
     expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(40);
     expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
+  });
 
-    const prevValidationCalls = validationCalls;
-    const prevPreviewCalls = previewCalls;
-    const prevDiagnosticsCalls = diagnosticsCalls;
+  it('revalidates the same path from scratch when re-added after remove', async () => {
+    const ctx = newInvalidationCounters();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => invalidationReply(method, ctx));
+
+    renderSidebar(true);
+    dropDrawingFile();
+    expect(await screen.findByText('Drawing-.dwg')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
+    expect(await screen.findByRole('button', { name: /1 Exceptions/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Drawing-.dwg' }));
+    await waitFor(() => expect(screen.queryByText('Drawing-.dwg')).not.toBeInTheDocument());
+
+    const prevValidationCalls = ctx.validationCalls;
+    const prevPreviewCalls = ctx.previewCalls;
+    const prevDiagnosticsCalls = ctx.diagnosticsCalls;
 
     // Re-add the exact same path and validate fresh
-    dropFile();
+    dropDrawingFile();
     expect(await screen.findByText('Drawing-.dwg')).toBeInTheDocument();
     expect(screen.getByText('Pending check')).toBeInTheDocument();
     expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
@@ -999,9 +1067,10 @@ describe('ProjectImportSidebar', () => {
     expect(await screen.findByRole('button', { name: /1 Exceptions/i })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('viewport-probe')).toHaveTextContent('w1'));
 
-    expect(validationCalls).toBeGreaterThan(prevValidationCalls);
-    expect(previewCalls).toBeGreaterThan(prevPreviewCalls);
-    expect(diagnosticsCalls).toBeGreaterThan(prevDiagnosticsCalls);
+    expect(ctx.resetOverridesCalls).toBe(0);
+    expect(ctx.validationCalls).toBeGreaterThan(prevValidationCalls);
+    expect(ctx.previewCalls).toBeGreaterThan(prevPreviewCalls);
+    expect(ctx.diagnosticsCalls).toBeGreaterThan(prevDiagnosticsCalls);
   });
 
   it('invalidates prior state on replacement at the same path and ignores late Validate and override responses after removal', async () => {

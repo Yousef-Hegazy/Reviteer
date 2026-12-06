@@ -19,3 +19,7 @@ end_of_line = lf
 csharp_style_namespace_declarations = file_scoped:suggestion
 csharp_prefer_braces = true:suggestion
 dotnet_sort_system_directives_first = true
+
+[tests/**.cs]
+# Test method names are descriptive sentences; CA1707 underscore rule is noise here.
+dotnet_diagnostic.CA1707.severity = none

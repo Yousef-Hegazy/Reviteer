@@ -37,7 +37,7 @@ public sealed class PreflightDiagnosticsEngine : IPreflightDiagnosticsEngine
         return Task.Run<IReadOnlyList<PreflightDiagnostic>>(() => Diagnose(elements, cancellationToken), cancellationToken);
     }
 
-    private static IReadOnlyList<PreflightDiagnostic> Diagnose(
+    private static List<PreflightDiagnostic> Diagnose(
         IEnumerable<PreflightElement> elements, CancellationToken cancellationToken)
     {
         var results = new List<PreflightDiagnostic>();

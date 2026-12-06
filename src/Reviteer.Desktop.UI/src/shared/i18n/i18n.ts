@@ -14,7 +14,6 @@ void i18n.use(initReactI18next).init({
   },
   lng: initialLocale,
   fallbackLng: 'en',
-  initImmediate: false,
   interpolation: {
     escapeValue: false,
   },

@@ -23,6 +23,8 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
     private Task? _acceptLoopTask;
     private bool _disposed;
 
+    private static readonly TimeSpan MaxAcceptRetryDelay = TimeSpan.FromSeconds(5);
+
     public RevitNamedPipeServer(
         NamedPipeServerOptions options,
         IEnumerable<IRevitPipeCommandHandler> handlers,
@@ -159,55 +161,39 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
     private async Task AcceptLoopAsync(NamedPipeServerStream initialStream, CancellationToken serverToken)
     {
         NamedPipeServerStream? pendingStream = initialStream;
+        var retryDelay = _options.AcceptRetryDelay;
 
         try
         {
             while (!serverToken.IsCancellationRequested)
             {
-                if (pendingStream is null)
-                {
-                    await _connectionSlots.WaitAsync(serverToken).ConfigureAwait(false);
-                    try
-                    {
-                        pendingStream = CreateServerStream();
-                    }
-                    catch
-                    {
-                        _connectionSlots.Release();
-                        throw;
-                    }
-                }
-
-                var currentStream = pendingStream;
-                pendingStream = null;
-
                 try
                 {
-                    await currentStream.WaitForConnectionAsync(serverToken).ConfigureAwait(false);
+                    await AcceptOnceAsync(pendingStream, serverToken).ConfigureAwait(false);
+                    pendingStream = null;
+                    retryDelay = _options.AcceptRetryDelay;
                 }
-                catch
+                catch (OperationCanceledException) when (serverToken.IsCancellationRequested)
                 {
-                    await currentStream.DisposeAsync().ConfigureAwait(false);
-                    _connectionSlots.Release();
-                    throw;
+                    pendingStream = null;
+                    break;
                 }
+                catch (Exception ex)
+                {
+                    pendingStream = null;
+                    LogAcceptLoopError(_logger, ex, _options.PipeName);
+                    try
+                    {
+                        await Task.Delay(retryDelay, serverToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
 
-                var connectionTask = HandleConnectionWithSlotReleaseAsync(currentStream, serverToken);
-                _activeConnections[connectionTask] = 0;
-                _ = connectionTask.ContinueWith(
-                    t => _activeConnections.TryRemove(t, out _),
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+                    retryDelay = TimeSpan.FromTicks(Math.Min(retryDelay.Ticks * 2, MaxAcceptRetryDelay.Ticks));
+                }
             }
-        }
-        catch (OperationCanceledException) when (serverToken.IsCancellationRequested)
-        {
-            // Expected on shutdown.
-        }
-        catch (Exception ex)
-        {
-            LogAcceptLoopError(_logger, ex, _options.PipeName);
         }
         finally
         {
@@ -217,6 +203,45 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
                 _connectionSlots.Release();
             }
         }
+    }
+
+    /// <summary>
+    /// Accepts one connection. Owns the slot and <paramref name="pendingStream"/>; both are released on failure.
+    /// </summary>
+    private async Task AcceptOnceAsync(NamedPipeServerStream? pendingStream, CancellationToken serverToken)
+    {
+        if (pendingStream is null)
+        {
+            await _connectionSlots.WaitAsync(serverToken).ConfigureAwait(false);
+            try
+            {
+                pendingStream = CreateServerStream();
+            }
+            catch
+            {
+                _connectionSlots.Release();
+                throw;
+            }
+        }
+
+        try
+        {
+            await pendingStream.WaitForConnectionAsync(serverToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await pendingStream.DisposeAsync().ConfigureAwait(false);
+            _connectionSlots.Release();
+            throw;
+        }
+
+        var connectionTask = HandleConnectionWithSlotReleaseAsync(pendingStream, serverToken);
+        _activeConnections[connectionTask] = 0;
+        _ = connectionTask.ContinueWith(
+            t => _activeConnections.TryRemove(t, out _),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task HandleConnectionWithSlotReleaseAsync(NamedPipeServerStream stream, CancellationToken serverToken)
@@ -242,13 +267,14 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
                 request = await PipeFrameCodec.ReadRequestAsync(
                     stream,
                     _options.MaxPayloadBytes,
+                    _options.IdleReadTimeout,
                     serverToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (serverToken.IsCancellationRequested)
             {
                 break;
             }
-            catch (Exception ex) when (ex is InvalidDataException or JsonException or EndOfStreamException or IOException)
+            catch (Exception ex) when (ex is InvalidDataException or JsonException or EndOfStreamException or IOException or TimeoutException)
             {
                 LogProtocolViolation(_logger, ex, _options.PipeName);
                 break;
@@ -290,7 +316,7 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
             return new IpcResponseEnvelope(
                 Id: request.Id,
                 Ok: false,
-                Error: $"Unknown IPC method '{request.Method}'.");
+                Error: "Unknown IPC method.");
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
@@ -309,7 +335,7 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
             return new IpcResponseEnvelope(
                 Id: request.Id,
                 Ok: false,
-                Error: $"IPC method '{request.Method}' timed out after {_options.RequestTimeout.TotalSeconds:F1}s.");
+                Error: $"{ErrorCodes.Timeout}: IPC method '{request.Method}' timed out after {_options.RequestTimeout.TotalSeconds:F1}s.");
         }
         catch (Exception ex)
         {
@@ -317,12 +343,29 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
             return new IpcResponseEnvelope(
                 Id: request.Id,
                 Ok: false,
-                Error: ex.Message);
+                Error: ex is ArgumentException or JsonException
+                    ? $"{ErrorCodes.InvalidRequest}: The request was rejected. See the RevitBridge log for details."
+                    : $"{ErrorCodes.HandlerFailed}: The command failed. See the RevitBridge log for details.");
         }
     }
 
+    private static class ErrorCodes
+    {
+        public const string Timeout = "IPC_TIMEOUT";
+        public const string InvalidRequest = "IPC_INVALID_REQUEST";
+        public const string HandlerFailed = "IPC_HANDLER_FAILED";
+    }
+
+    /// <summary>Test seam: replaces stream creation.</summary>
+    internal Func<NamedPipeServerStream>? StreamFactoryOverride { get; set; }
+
     private NamedPipeServerStream CreateServerStream()
     {
+        if (StreamFactoryOverride is { } factory)
+        {
+            return factory();
+        }
+
         var currentUserSid = WindowsIdentity.GetCurrent().User
             ?? throw new InvalidOperationException("Unable to resolve the current Windows user SID.");
 

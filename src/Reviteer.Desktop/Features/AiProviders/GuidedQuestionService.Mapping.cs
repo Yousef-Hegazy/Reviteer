@@ -119,7 +119,7 @@ public sealed partial class GuidedQuestionService
         }
     }
 
-    private static IReadOnlyList<BuildElementSource> GetBuildElementSources(ConversionPreview preview)
+    private static List<BuildElementSource> GetBuildElementSources(ConversionPreview preview)
     {
         var entities = preview.RawCadGraph.Entities.GroupBy(entity => entity.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);

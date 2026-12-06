@@ -34,10 +34,10 @@ public sealed class WallCenterlineSolver
             options.ParallelToleranceDeg < 0 || options.ParallelToleranceDeg >= 90 || options.MinOverlapMm <= 0)
             throw new ArgumentOutOfRangeException(nameof(options));
 
-        return Task.Run(() => Solve(faces, options, cancellationToken), cancellationToken);
+        return Task.Run<IReadOnlyList<WallCenterline>>(() => Solve(faces, options, cancellationToken), cancellationToken);
     }
 
-    private static IReadOnlyList<WallCenterline> Solve(IReadOnlyList<WallFace> faces, WallCenterlineOptions options, CancellationToken token)
+    private static WallCenterline[] Solve(IReadOnlyList<WallFace> faces, WallCenterlineOptions options, CancellationToken token)
     {
         var segments = new List<Segment>(faces.Count);
         foreach (var face in faces)
@@ -77,7 +77,7 @@ public sealed class WallCenterlineSolver
         return CoalesceCollinearOverlaps(ordered, coalesceSineTolerance, token);
     }
 
-    private static IReadOnlyList<WallCenterline> CoalesceCollinearOverlaps(
+    private static WallCenterline[] CoalesceCollinearOverlaps(
         WallCenterline[] ordered, double sineTolerance, CancellationToken token)
     {
         if (ordered.Length <= 1) return ordered;
