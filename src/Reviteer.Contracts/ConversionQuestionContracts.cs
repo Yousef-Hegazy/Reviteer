@@ -130,7 +130,8 @@ public sealed record GuidedIntentSnapshot(
     bool Retryable = false,
     GuidedBuildPlanSummary? BuildPlan = null,
     GuidedBudgetSnapshot? Budget = null,
-    GuidedSimplifiedRecovery? SimplifiedRecovery = null);
+    GuidedSimplifiedRecovery? SimplifiedRecovery = null,
+    string? ErrorDetail = null);
 
 public sealed record GuidedQuestionAnswerRequest(
     string IntentId,

@@ -118,7 +118,8 @@ public sealed partial class GuidedQuestionService
         {
             var retryable = !result.RequiresAdvancedReview && IsRetryable(result.ErrorCode);
             return PublishState(intent, retryable ? GuidedIntentState.Retryable : GuidedIntentState.Failed,
-                ReasonFor(result.ErrorCode), GuidedNextAction.Retry, progress, result.ErrorCode, retryable);
+                ReasonFor(result.ErrorCode), GuidedNextAction.Retry, progress, result.ErrorCode, retryable,
+                BoundedDetail(result.ErrorMessage));
         }
 
         var available = intent.Session.GetAvailableQuestions();

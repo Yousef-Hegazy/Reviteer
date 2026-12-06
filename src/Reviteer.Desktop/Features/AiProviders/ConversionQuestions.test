@@ -405,6 +405,35 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(5, session.GetHistory().Count);
     }
 
+    [Theory]
+    [InlineData("en", 600)]
+    [InlineData("ar", ConversionQuestionSession.ArabicTextLimit)]
+    public void FiveMaximumLengthQuestionsFitTheGuidedOutputCapInBothLocales(string locale, int textLimit)
+    {
+        var letter = locale == "ar" ? "ع" : "A";
+        var text = string.Concat(Enumerable.Repeat(letter, textLimit));
+        var questions = Enumerable.Range(1, 5).Select(order => SimpleQuestion(order)
+            .Replace($"\"Q{order}?\"", $"\"{text}\"").Replace("No additional source needed", text));
+        var payload = $$"""{"version":1,"questions":[{{string.Join(",", questions)}}]}""";
+
+        Assert.Equal(GuidedQuestionService.OutputLimit, ManagedDeepSeekGatewayClient.MaximumManagedOutputTokens);
+        // Conservative token estimate: one token per three UTF-8 bytes still fits the output cap.
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(payload) / 3 <= GuidedQuestionService.OutputLimit);
+        var accepted = new ConversionQuestionSession().Accept(payload, incremental: false, EvidenceIds, locale: locale);
+        Assert.Equal(5, accepted.Count);
+    }
+
+    [Fact]
+    public void GuidedErrorDetailIsRedactedAndBoundedBeforeReachingTheSnapshot()
+    {
+        Assert.Null(GuidedQuestionService.BoundedDetail("   "));
+        var detail = GuidedQuestionService.BoundedDetail(
+            "Provider returned invalid conversion questions (Authorization: Bearer abcdef123456 " + new string('x', 900) + ")");
+        Assert.NotNull(detail);
+        Assert.DoesNotContain("abcdef123456", detail, StringComparison.Ordinal);
+        Assert.True(detail!.Length <= GuidedQuestionService.ErrorDetailLimit);
+    }
+
     private static string SimpleQuestion(int order) =>
         $$"""{"version":1,"id":"q{{order}}","decisionId":"q{{order}}","order":{{order}},"dependencyIds":[],"prompt":"Q{{order}}?","options":[{"id":"accept","label":"Accept","action":"resolve"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"accept","rationale":"No additional source needed","evidenceIds":[],"uncertainty":null}""";
 }
