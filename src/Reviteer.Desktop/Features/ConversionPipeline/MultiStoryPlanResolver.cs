@@ -286,9 +286,9 @@ internal static class MultiStoryPlanResolver
                 usedDatumIndices.Add(relMatch.Index);
             }
 
-            elevations[idx] = Math.Round(defaults.GroundFloorElevationAboveStreetMm, 3);
+            elevations[idx] = 0d;
             datumSources[idx] = HeightSourceTier.ProfileDefault;
-            datumReasons[idx] = $"Profile default (GroundFloorElevationAboveStreetMm = {defaults.GroundFloorElevationAboveStreetMm:0.##} mm)";
+            datumReasons[idx] = $"Project datum default (Level 1 = 0 mm; no datum evidence)";
             usesDefaults[idx] = true;
         }
 
