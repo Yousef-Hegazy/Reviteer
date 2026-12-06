@@ -42,3 +42,7 @@ Apply the Drizzle and Better Auth migrations to the production PostgreSQL servic
 The desktop sends eligible PNGs from explicitly selected scanned pages to the existing authenticated gateway at `/v1/ai/ocr`. One review reserves one managed slot and a ceiling for its selected pages. Each page has its own attempt ID. A live rate table must budget at least 225 micro-US dollars per page for DeepSeek OCR. The upstream key stays in the gateway.
 
 For a provisioned Windows pilot account, `REVITEER_MANAGED_AI_SESSION_FILE` points to a current-user DPAPI-protected JSON blob containing `sessionToken`, `hardwareFingerprintHash`, and `expiresAtUtc`. The hash must match the account entitlement. The desktop rejects expired sessions and sends no request without a valid session and Revit readiness. Provision the blob through the approved sign-in flow.
+
+### Desktop gateway URL
+
+Release desktop builds pin the gateway host at build time: pass `-p:ManagedAiGatewayDefaultUrl=https://<gateway-host>` (empty by default, so an unset Release build reports "no gateway URL configured" and contacts nothing). Environment overrides apply to Debug builds only.

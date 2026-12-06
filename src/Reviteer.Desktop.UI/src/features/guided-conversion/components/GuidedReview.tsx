@@ -55,6 +55,11 @@ function budgetRefusalKey(code?: string | null) {
     case 'session_required': return 'guided.budgetSession';
     case 'managed_ai_unavailable':
     case 'gateway_unconfigured': return 'guided.budgetUnavailable';
+    case 'provider_disabled':
+    case 'provider_key_missing':
+    case 'rate_policy_unavailable': return 'guided.budgetGatewayNotReady';
+    case 'invalid_chat_request':
+    case 'invalid_budget_request': return 'guided.budgetRequestRejected';
     default: return 'guided.budgetError';
   }
 }
@@ -64,6 +69,9 @@ function currentReasonKey(snapshot: GuidedIntentSnapshot | undefined) {
   if (snapshot.budget?.status === 'Refused') return budgetRefusalKey(snapshot.budget.refusalCode);
   if (snapshot.errorCode === 'QuotaExhausted') return 'guided.budgetExhausted';
   if (snapshot.errorCode === 'AttemptLimitReached') return 'guided.attemptLimitReached';
+  if (snapshot.errorCode === 'ManagedProxyUnconfigured') return 'guided.budgetGatewayNotReady';
+  if (snapshot.errorCode === 'ManagedAuthRequired') return 'guided.budgetSession';
+  if (snapshot.errorCode === 'RateLimited') return 'guided.rateLimited';
   if (snapshot.errorCode === 'NetworkError' || snapshot.errorCode === 'Timeout') return 'guided.budgetUnavailable';
   return recoveryKey(snapshot.reason);
 }

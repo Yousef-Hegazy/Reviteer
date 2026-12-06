@@ -59,7 +59,14 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
         options.ManagedInferenceEnabled
         && IsAllowedGatewayUrl(options.ProxyBaseUrl);
 
-    internal static bool IsAllowedGatewayUrl(string? proxyBaseUrl)
+    internal static bool IsAllowedGatewayUrl(string? proxyBaseUrl) =>
+        IsAllowedGatewayUrl(proxyBaseUrl, ReleasePinnedHosts, DebugOverridesAllowed);
+
+    /// <summary>
+    /// Release builds only talk to the pinned gateway host baked in at build time (HS-13); Debug builds also allow
+    /// any https host and loopback http so developers can point at a local worker.
+    /// </summary>
+    public static bool IsAllowedGatewayUrl(string? proxyBaseUrl, IReadOnlyCollection<string>? pinnedHosts, bool allowDevelopmentHosts)
     {
         if (string.IsNullOrWhiteSpace(proxyBaseUrl)
             || !Uri.TryCreate(proxyBaseUrl, UriKind.Absolute, out var uri))
@@ -68,17 +75,15 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
         }
 
         if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            return true;
-
-#if DEBUG
-        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-            && (string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
         {
-            return true;
+            return allowDevelopmentHosts
+                || (pinnedHosts?.Contains(uri.Host, StringComparer.OrdinalIgnoreCase) ?? false);
         }
-#endif
-        return false;
+
+        return allowDevelopmentHosts
+            && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
     }
 
     public bool CanHandle(AiProviderKind providerKind) =>
@@ -101,7 +106,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
         {
             return Fail(
                 AiProviderErrorCode.ManagedProxyUnconfigured,
-                "Managed DeepSeek inference proxy is not enabled or configured.");
+                "Managed AI is not set up in this build: no gateway URL is configured.");
         }
 
         if (string.IsNullOrWhiteSpace(context.ManagedSessionToken)
@@ -176,13 +181,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
 
             if (!response.IsSuccessStatusCode)
             {
-                var code = response.StatusCode switch
-                {
-                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => AiProviderErrorCode.ManagedAuthRequired,
-                    HttpStatusCode.PaymentRequired => AiProviderErrorCode.QuotaExhausted,
-                    HttpStatusCode.TooManyRequests => AiProviderErrorCode.RateLimited,
-                    _ => AiProviderErrorCode.NetworkError
-                };
+                var code = MapGatewayFailure(response.StatusCode, ReadReasonCode(body));
                 return Fail(
                     code,
                     ReadDenialReason(body) ?? $"Managed proxy returned HTTP {(int)response.StatusCode}.",
@@ -206,7 +205,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
             var settlementStatus = root.TryGetProperty("settlement", out var settlement)
                 ? ReadNullableString(settlement, "status")
                 : null;
-            if (string.IsNullOrWhiteSpace(actualModel) || settlementStatus != "settled")
+            if (string.IsNullOrWhiteSpace(actualModel) || settlementStatus is not ("settled" or "bypassed"))
             {
                 return Fail(AiProviderErrorCode.MalformedResponse,
                     "The managed gateway did not confirm the provider model and settlement.", stopwatch.ElapsedMilliseconds);
@@ -267,7 +266,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
                 VerifiedStructuredJson: false,
                 LatencyMs: stopwatch.ElapsedMilliseconds,
                 ErrorCode: AiProviderErrorCode.ManagedProxyUnconfigured,
-                Message: "Managed DeepSeek inference proxy is not enabled or configured.",
+                Message: "Managed AI is not set up in this build: no gateway URL is configured.",
                 TestedAtUtc: DateTimeOffset.UtcNow.UtcDateTime.ToString("O"));
         }
 
@@ -357,18 +356,72 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
         }
     }
 
-    public static ManagedAiGatewayOptions ReadOptionsFromEnvironment()
+    public static ManagedAiGatewayOptions ReadOptionsFromEnvironment() =>
+        ResolveOptions(
+            Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL"),
+            Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED"),
+            BakedGatewayUrl,
+            DebugOverridesAllowed);
+
+    /// <summary>Environment overrides are honoured only when <paramref name="allowEnvironmentOverride"/> is set (DEBUG).</summary>
+    public static ManagedAiGatewayOptions ResolveOptions(
+        string? environmentUrl, string? environmentEnabled, string? bakedUrl, bool allowEnvironmentOverride)
     {
-        var url = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_PROXY_URL");
-        var enabledRaw = Environment.GetEnvironmentVariable("REVITEER_MANAGED_AI_ENABLED");
-#if DEBUG
-        if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(enabledRaw))
+        if (allowEnvironmentOverride)
         {
-            return new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true);
+            if (string.IsNullOrWhiteSpace(environmentUrl) && string.IsNullOrWhiteSpace(environmentEnabled))
+            {
+                return new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true);
+            }
+
+            var enabled = string.Equals(environmentEnabled, "1", StringComparison.Ordinal);
+            return new ManagedAiGatewayOptions(string.IsNullOrWhiteSpace(environmentUrl) ? bakedUrl : environmentUrl, enabled);
         }
+
+        return new ManagedAiGatewayOptions(bakedUrl, !string.IsNullOrWhiteSpace(bakedUrl));
+    }
+
+#if DEBUG
+    private const bool DebugOverridesAllowed = true;
+#else
+    private const bool DebugOverridesAllowed = false;
 #endif
-        var enabled = string.Equals(enabledRaw, "1", StringComparison.Ordinal);
-        return new ManagedAiGatewayOptions(url, enabled);
+
+    /// <summary>Gateway URL stamped into the assembly by the ManagedAiGatewayDefaultUrl MSBuild property.</summary>
+    internal static string? BakedGatewayUrl { get; } = System.Reflection.CustomAttributeExtensions
+        .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(typeof(ManagedDeepSeekGatewayClient).Assembly)
+        .FirstOrDefault(a => a.Key == "Reviteer.ManagedAiGatewayUrl")?.Value is { Length: > 0 } baked ? baked : null;
+
+    private static IReadOnlyCollection<string>? ReleasePinnedHosts { get; } =
+        BakedGatewayUrl is { } url && Uri.TryCreate(url, UriKind.Absolute, out var uri) ? [uri.Host] : null;
+
+    public static AiProviderErrorCode MapGatewayFailure(HttpStatusCode status, string? reason) => reason switch
+    {
+        "provider_disabled" or "provider_key_missing" or "ocr_rate_unavailable" or "managed_ai_unavailable"
+            or "rate_policy_unavailable" => AiProviderErrorCode.ManagedProxyUnconfigured,
+        "invalid_chat_request" or "invalid_budget_request" or "invalid_identifier" => AiProviderErrorCode.ValidationError,
+        "session_required" or "entitlement_required" => AiProviderErrorCode.ManagedAuthRequired,
+        _ => status switch
+        {
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => AiProviderErrorCode.ManagedAuthRequired,
+            HttpStatusCode.PaymentRequired => AiProviderErrorCode.QuotaExhausted,
+            HttpStatusCode.TooManyRequests => AiProviderErrorCode.RateLimited,
+            HttpStatusCode.BadRequest => AiProviderErrorCode.ValidationError,
+            _ => AiProviderErrorCode.NetworkError
+        }
+    };
+
+    private static string? ReadReasonCode(string body)
+    {
+        try
+        {
+            using var response = JsonDocument.Parse(body);
+            return ReadNullableString(response.RootElement, "reason");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static AiChatCompletionResult Fail(AiProviderErrorCode code, string message, long latencyMs = 0) =>

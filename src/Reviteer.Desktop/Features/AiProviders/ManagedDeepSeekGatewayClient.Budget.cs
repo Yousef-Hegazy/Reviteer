@@ -13,6 +13,8 @@ public sealed partial class ManagedDeepSeekGatewayClient
     private sealed record BudgetResponse(bool Succeeded, ManagedBudgetSummary Summary, string? RateVersion);
 
     private const int ManagedJobCeilingMicroUsd = 50_000;
+    // Cold serverless databases can take ~10 s to wake; 8 s made the first request of the day look like an outage.
+    private static readonly TimeSpan BudgetTimeout = TimeSpan.FromSeconds(15);
     private readonly ConcurrentDictionary<string, string> rateVersions = new(StringComparer.Ordinal);
 
     internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> SendBudgetAsync(
@@ -32,7 +34,7 @@ public sealed partial class ManagedDeepSeekGatewayClient
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        timeout.CancelAfter(BudgetTimeout);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.ProxyBaseUrl!.TrimEnd('/')}/v1/ai/{operation}")
@@ -122,6 +124,9 @@ public sealed partial class ManagedDeepSeekGatewayClient
             or "attempt_budget_exceeded" => AiProviderErrorCode.QuotaExhausted,
         "session_required" or "entitlement_required" => AiProviderErrorCode.ManagedAuthRequired,
         "gateway_unavailable" or "gateway_error" => AiProviderErrorCode.NetworkError,
+        "provider_disabled" or "provider_key_missing" or "managed_ai_unavailable" or "rate_policy_unavailable"
+            => AiProviderErrorCode.ManagedProxyUnconfigured,
+        "gateway_rejected" => AiProviderErrorCode.NetworkError,
         _ => AiProviderErrorCode.ValidationError
     };
 
@@ -142,6 +147,9 @@ public sealed partial class ManagedDeepSeekGatewayClient
         "provider_usage_unconfirmed" => "The provider did not confirm usage. The attempt remains budgeted.",
         "provider_key_missing" => "Gateway DEEPSEEK_API_KEY is not configured.",
         "provider_disabled" => "Managed inference is disabled on the gateway.",
+        "managed_ai_unavailable" or "rate_policy_unavailable" => "Managed AI pricing is not configured on the gateway.",
+        "invalid_chat_request" => "The AI request payload was rejected by the gateway.",
+        "invalid_budget_request" => "The managed AI budget request was invalid.",
         "provider_request_failed" or "provider_unavailable" => "The upstream AI provider request failed.",
         "gateway_error" => "The managed AI gateway encountered an unexpected error.",
         "session_required" => "Sign in to Reviteer before using Managed AI.",
