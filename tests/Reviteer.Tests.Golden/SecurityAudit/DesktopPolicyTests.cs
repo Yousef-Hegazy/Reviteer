@@ -23,6 +23,8 @@ public sealed class DesktopPolicyTests
             Assert.Equal(name + (name == "object-src" ? " 'none'" : " 'self'"), directive);
         }
 
+        Assert.Contains("base-uri 'none'", directives);
+        Assert.Contains("form-action 'none'", directives);
         Assert.DoesNotContain(directives, item => item.StartsWith("script-src-", StringComparison.Ordinal));
     }
 
@@ -31,6 +33,9 @@ public sealed class DesktopPolicyTests
     {
         var host = await ReadSourceAsync("src/Reviteer.Desktop/Program.cs");
         Assert.Contains("window.SetDevToolsEnabled(false)", host, StringComparison.Ordinal);
+        Assert.Contains("SetGrantBrowserPermissions(false)", host, StringComparison.Ordinal);
+        Assert.Contains("SetContextMenuEnabled(false)", host, StringComparison.Ordinal);
+        Assert.Contains("devPolicy.IsDevOrigin(message.Uri)", host, StringComparison.Ordinal);
         Assert.Contains("navigation.Cancel = !policy.CanNavigate(navigation.Uri)", host, StringComparison.Ordinal);
         Assert.Matches(@"if \(policy\.IsApplicationPage\(message\.Uri\)\)\s*dispatcher\.EnqueueRawMessage\(message\.Message\);", host);
         Assert.Matches(@"var dispatchTask = Task\.Run\(async \(\) =>\s*\{\s*try\s*\{\s*await dispatcher\.RunAsync", host);
@@ -54,6 +59,20 @@ public sealed class DesktopPolicyTests
         Assert.False(policy.CanNavigate(new Uri("https://example.invalid")));
         Assert.False(policy.CanNavigate(new Uri("file://remote/share/index.html")));
         Assert.False(policy.CanNavigate(null));
+    }
+
+    [Fact]
+    public void DebugMessagesAreLimitedToTheConfiguredDevOrigin()
+    {
+        var page = new Uri(Path.Combine(Path.GetTempPath(), "Reviteer app", "index.html"));
+        var policy = new DesktopNavigationPolicy(page, new Uri("http://localhost:5173"));
+
+        Assert.True(policy.IsDevOrigin(new Uri("http://localhost:5173/app?x=1")));
+        Assert.False(policy.IsDevOrigin(new Uri("http://localhost:5174/")));
+        Assert.False(policy.IsDevOrigin(new Uri("https://localhost:5173/")));
+        Assert.False(policy.IsDevOrigin(new Uri("http://evil.example:5173/")));
+        Assert.False(policy.IsDevOrigin(null));
+        Assert.False(new DesktopNavigationPolicy(page).IsDevOrigin(new Uri("http://localhost:5173/")));
     }
 
     private static Task<string> ReadSourceAsync(string path)
