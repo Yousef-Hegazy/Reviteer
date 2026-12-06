@@ -170,7 +170,7 @@ public sealed partial class BrowseCadHandler(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var directory = Path.GetDirectoryName(path) ?? throw new InvalidDataException("Invalid selection.");
-                guard.RegisterRoot(PipelineFileRole.Cad, directory);
+                guard.RegisterFile(PipelineFileRole.Cad, path);
                 guard.RegisterRoot(PipelineFileRole.Output, directory);
                 var validated = guard.Validate(path, PipelineFileRole.Cad);
                 var file = new FileInfo(validated);
@@ -300,7 +300,7 @@ public sealed class ProfileCatalog(
         var result = new List<object>();
         foreach (var root in roots)
         {
-            foreach (var path in Directory.EnumerateFiles(root, "*.json").Order(StringComparer.OrdinalIgnoreCase))
+            foreach (var path in Directory.EnumerateFiles(root, "*.reviteer-profile.json").Order(StringComparer.OrdinalIgnoreCase))
             {
                 token.ThrowIfCancellationRequested();
                 var validated = guard.Validate(path, PipelineFileRole.Profile);

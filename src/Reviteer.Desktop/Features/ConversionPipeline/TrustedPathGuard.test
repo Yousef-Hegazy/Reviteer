@@ -72,4 +72,42 @@ public sealed class TrustedPathGuardTests
             Directory.Delete(parent, true);
         }
     }
+
+    [Fact]
+    public void ProfileReadsRequireTheReviteerProfileSuffix()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var good = Path.Combine(root, "firm.reviteer-profile.json");
+            var other = Path.Combine(root, "secrets.json");
+            File.WriteAllText(good, "{}");
+            File.WriteAllText(other, "{}");
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>> { [PipelineFileRole.Profile] = [root] });
+            Assert.Equal(good, guard.Validate(good, PipelineFileRole.Profile));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(other, PipelineFileRole.Profile));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void RegisteringOneFileDoesNotTrustItsSiblings()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var picked = Path.Combine(root, "picked.dxf");
+            var sibling = Path.Combine(root, "sibling.dxf");
+            File.WriteAllText(picked, "cad");
+            File.WriteAllText(sibling, "cad");
+            var guard = new TrustedPathGuard(new Dictionary<PipelineFileRole, IEnumerable<string>>());
+            guard.RegisterFile(PipelineFileRole.Cad, picked);
+            Assert.Equal(picked, guard.Validate(picked, PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(sibling, PipelineFileRole.Cad));
+            Assert.Throws<UnauthorizedAccessException>(() => guard.Validate(picked, PipelineFileRole.Profile));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

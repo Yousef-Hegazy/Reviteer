@@ -5,7 +5,11 @@ public enum PipelineFileRole { Cad, Profile, Template, Output, State, Pdf, Profi
 /// <summary>Validates untrusted paths against roots registered by the native host.</summary>
 public sealed class TrustedPathGuard
 {
+    /// <summary>Required suffix for profile reads and writes so arbitrary .json files stay unreachable.</summary>
+    public const string ProfileExtension = ".reviteer-profile.json";
+
     private readonly Dictionary<PipelineFileRole, string[]> roots;
+    private readonly Dictionary<PipelineFileRole, HashSet<string>> files = [];
     private readonly object gate = new();
 
     public TrustedPathGuard(IReadOnlyDictionary<PipelineFileRole, IEnumerable<string>> trustedRoots)
@@ -25,6 +29,20 @@ public sealed class TrustedPathGuard
         }
     }
 
+    /// <summary>Trusts exactly one file the user picked, without trusting its siblings. Only native host selection may call this.</summary>
+    public void RegisterFile(PipelineFileRole role, string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        RejectUnsafeSyntax(path);
+        var full = Path.GetFullPath(path);
+        RejectReparsePoints(full, false);
+        lock (gate)
+        {
+            if (!files.TryGetValue(role, out var set)) files[role] = set = new(StringComparer.OrdinalIgnoreCase);
+            set.Add(full);
+        }
+    }
+
     public string Validate(string path, PipelineFileRole role)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -35,15 +53,20 @@ public sealed class TrustedPathGuard
         {
             PipelineFileRole.Cad => extension.Equals(".dwg", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dxf", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Pdf => extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase),
-            PipelineFileRole.Profile or PipelineFileRole.State => extension.Equals(".json", StringComparison.OrdinalIgnoreCase),
-            PipelineFileRole.ProfileWrite => full.EndsWith(".reviteer-profile.json", StringComparison.OrdinalIgnoreCase),
+            PipelineFileRole.State => extension.Equals(".json", StringComparison.OrdinalIgnoreCase),
+            PipelineFileRole.Profile or PipelineFileRole.ProfileWrite => full.EndsWith(ProfileExtension, StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Template => extension.Equals(".rte", StringComparison.OrdinalIgnoreCase),
             PipelineFileRole.Output => extension.Equals(".rvt", StringComparison.OrdinalIgnoreCase),
             _ => false
         };
         string[] candidates;
-        lock (gate) candidates = roots.GetValueOrDefault(role) ?? [];
-        if (!allowed || !candidates.Any(root => IsWithin(full, root)))
+        bool exact;
+        lock (gate)
+        {
+            candidates = roots.GetValueOrDefault(role) ?? [];
+            exact = files.TryGetValue(role, out var set) && set.Contains(full);
+        }
+        if (!allowed || !(exact || candidates.Any(root => IsWithin(full, root))))
             throw new UnauthorizedAccessException("Path is outside trusted roots or has an invalid extension.");
         RejectReparsePoints(full, role is PipelineFileRole.Output or PipelineFileRole.State or PipelineFileRole.ProfileWrite);
         return full;
@@ -81,8 +104,23 @@ public sealed class TrustedPathGuard
                 if (allowMissingLeaf && index == parts.Length - 1) return;
                 throw new FileNotFoundException("Path component does not exist.", current);
             }
-            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0 && !IsCloudPlaceholder(current))
                 throw new UnauthorizedAccessException("Reparse points are not permitted in trusted paths.");
+        }
+    }
+
+    // Cloud sync placeholders (OneDrive etc.) are reparse points that are not links. Symlinks and junctions expose a
+    // LinkTarget, so they stay rejected while cloud-file reparse tags are allowed.
+    internal static bool IsCloudPlaceholder(string path)
+    {
+        try
+        {
+            FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+            return info.LinkTarget is null;
+        }
+        catch (IOException)
+        {
+            return false;
         }
     }
 }
