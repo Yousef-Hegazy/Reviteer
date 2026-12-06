@@ -115,7 +115,8 @@ public sealed partial class GuidedQuestionService
 
     private static bool IsRetryable(AiProviderErrorCode code) => code is
         AiProviderErrorCode.RateLimited or AiProviderErrorCode.QuotaExhausted or AiProviderErrorCode.ManagedAuthRequired or
-        AiProviderErrorCode.ManagedProxyUnconfigured or AiProviderErrorCode.Timeout or AiProviderErrorCode.NetworkError;
+        AiProviderErrorCode.ManagedProxyUnconfigured or AiProviderErrorCode.Timeout or AiProviderErrorCode.NetworkError or
+        AiProviderErrorCode.ValidationError or AiProviderErrorCode.MalformedResponse or AiProviderErrorCode.IncompleteResponse;
 
     private static GuidedIntentReason ReasonFor(AiProviderErrorCode code) => code switch
     {
@@ -123,7 +124,7 @@ public sealed partial class GuidedQuestionService
         AiProviderErrorCode.ToolBlocked => GuidedIntentReason.ToolBlocked,
         AiProviderErrorCode.ToolLoopDetected => GuidedIntentReason.ToolLoopDetected,
         AiProviderErrorCode.ToolExecutionFailed or AiProviderErrorCode.ToolResultMissing => GuidedIntentReason.ToolFailure,
-        AiProviderErrorCode.IncompleteResponse => GuidedIntentReason.IncompleteResponse,
+        AiProviderErrorCode.IncompleteResponse or AiProviderErrorCode.AttemptLimitReached => GuidedIntentReason.IncompleteResponse,
         AiProviderErrorCode.ValidationError or AiProviderErrorCode.MalformedResponse => GuidedIntentReason.InvalidProviderResponse,
         _ => GuidedIntentReason.ProviderFailure
     };

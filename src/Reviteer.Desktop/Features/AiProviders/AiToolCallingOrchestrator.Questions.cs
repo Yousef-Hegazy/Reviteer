@@ -38,35 +38,29 @@ public sealed partial class AiToolCallingOrchestrator
             var maxOutput = Math.Clamp(request.MaxOutputTokens, 16, 16384);
 
             var before = session.GetAvailableQuestions().ToDictionary(question => question.Id);
-            var result = await ExecuteCoreAsync(request with
+            var guidedRequest = request with
             {
+                // deepseek-reasoner needs reasoning_content echoed through tool turns, which this loop does not carry.
+                ModelId = GuidedModelId(request.ModelId),
                 Messages = messages,
                 Tools = tools.Count > 0 ? tools : null,
-                ResponseFormat = stream ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
+                ResponseFormat = stream || tools.Count > 0 ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
                 MaxToolRounds = tools.Count > 0 ? 12 : 1,
-                MaxOutputTokens = maxOutput,
-                AttemptId = session.NextAttempt().ToString(CultureInfo.InvariantCulture)
-            }, cancellationToken).ConfigureAwait(false);
-
-            if (!stream && result.Succeeded && !string.IsNullOrWhiteSpace(result.Content))
+                MaxOutputTokens = maxOutput
+            };
+            var result = await RunGuidedTurnAsync(guidedRequest, questions, stream, maxOutput, cancellationToken)
+                .ConfigureAwait(false);
+            if (!result.Succeeded && IsRepairable(result) && !cancellationToken.IsCancellationRequested)
             {
-                try
+                // One automatic repair attempt, still inside the shared dispatch cap (a refused dispatch just
+                // surfaces the original failure).
+                var repair = await RunGuidedTurnAsync(guidedRequest with
                 {
-                    PublishQuestions(questions, result.Content, incremental: false);
-                }
-                catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
-                {
-                    var detail = result.Usage.CompletionTokens >= maxOutput
-                        ? $"response reached {maxOutput} output tokens: {ex.Message}"
-                        : ex.Message;
-                    result = result with
-                    {
-                        Succeeded = false,
-                        ErrorCode = AiProviderErrorCode.ValidationError,
-                        ErrorMessage = $"Provider returned invalid conversion questions ({detail}).",
-                        Telemetry = result.Telemetry with { Succeeded = false, ErrorCode = AiProviderErrorCode.ValidationError }
-                    };
-                }
+                    Messages = [.. messages, .. RepairMessages(result)]
+                }, questions, stream, maxOutput, cancellationToken).ConfigureAwait(false);
+                result = repair.Succeeded || !IsLimitFailure(repair.ErrorCode)
+                    ? repair with { Usage = AddUsage(result.Usage, repair.Usage) }
+                    : result;
             }
 
             await RecordQuestionDiagnosticsAsync(request.JobId, request.AttemptId, questions, cancellationToken)
@@ -88,6 +82,68 @@ public sealed partial class AiToolCallingOrchestrator
             session.ExecutionGate.Release();
         }
     }
+
+    private async Task<AiOrchestrationResult> RunGuidedTurnAsync(
+        AiOrchestrationRequest request,
+        ConversionQuestionContext questions,
+        bool stream,
+        int maxOutput,
+        CancellationToken cancellationToken)
+    {
+        var result = await ExecuteCoreAsync(request with
+        {
+            AttemptId = questions.Session.NextAttempt().ToString(CultureInfo.InvariantCulture)
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (stream || !result.Succeeded || string.IsNullOrWhiteSpace(result.Content))
+            return result;
+        try
+        {
+            PublishQuestions(questions, result.Content, incremental: false);
+            return result;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            var detail = result.Usage.CompletionTokens >= maxOutput
+                ? $"response reached {maxOutput} output tokens: {ex.Message}"
+                : ex.Message;
+            return result with
+            {
+                Succeeded = false,
+                ErrorCode = AiProviderErrorCode.ValidationError,
+                ErrorMessage = $"Provider returned invalid conversion questions ({detail}).",
+                Telemetry = result.Telemetry with { Succeeded = false, ErrorCode = AiProviderErrorCode.ValidationError }
+            };
+        }
+    }
+
+    internal static string GuidedModelId(string? modelId) =>
+        string.Equals(modelId, AiProviderCatalog.DeepSeekReasonerModelId, StringComparison.OrdinalIgnoreCase)
+            ? AiProviderCatalog.DefaultDeepSeekChatModelId
+            : modelId ?? AiProviderCatalog.DefaultDeepSeekChatModelId;
+
+    private static bool IsRepairable(AiOrchestrationResult result) =>
+        result.ErrorCode is AiProviderErrorCode.MalformedResponse or AiProviderErrorCode.IncompleteResponse ||
+        (result.ErrorCode == AiProviderErrorCode.ValidationError &&
+            result.ErrorMessage?.StartsWith("Provider returned invalid conversion questions", StringComparison.Ordinal) == true);
+
+    private static IEnumerable<AiChatMessage> RepairMessages(AiOrchestrationResult failed)
+    {
+        if (!string.IsNullOrWhiteSpace(failed.Content))
+            yield return new AiChatMessage(AiMessageRole.Assistant, AiPayloadBudget.TruncateUtf8(failed.Content, 4096));
+        yield return new AiChatMessage(AiMessageRole.User, RepairPrompt(failed.ErrorCode));
+    }
+
+    private static bool IsLimitFailure(AiProviderErrorCode code) => code is
+        AiProviderErrorCode.AttemptLimitReached or AiProviderErrorCode.QuotaExhausted;
+
+    private static string RepairPrompt(AiProviderErrorCode code) => code == AiProviderErrorCode.IncompleteResponse
+        ? "Your previous reply was cut off. Reply again with a shorter, complete JSON object only, with no prose or code fences."
+        : "Your previous reply was not valid. Reply again with ONLY the corrected JSON object in the requested schema, with no prose or code fences.";
+
+    private static AiTokenUsageSummary AddUsage(AiTokenUsageSummary a, AiTokenUsageSummary b) => new(
+        a.PromptTokens + b.PromptTokens, a.CompletionTokens + b.CompletionTokens,
+        a.TotalTokens + b.TotalTokens, a.CachedPromptTokens + b.CachedPromptTokens);
 
     private static Task<AiChatCompletionResult> CompleteTurnAsync(
         IAiProviderClient client,

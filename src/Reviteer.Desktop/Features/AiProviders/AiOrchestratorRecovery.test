@@ -1,0 +1,198 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.AiProviders.Tests;
+
+public sealed class AiOrchestratorRecoveryTests
+{
+    private const string Key = "deepseek-personal-test-alpha-1234";
+    private const string EmptyQuestions = """{"version":1,"questions":[]}""";
+
+    private static AiChatCompletionResult Text(string content) => new(
+        true, new AiChatMessage(AiMessageRole.Assistant, content), "stop", new AiTokenUsageSummary(10, 5, 15, 0));
+
+    private static AiChatCompletionResult ToolCall(string id) => new(
+        true, new AiChatMessage(AiMessageRole.Assistant, null, ToolCalls: [new AiToolCall(id, "lookup", "{}")]),
+        "tool_calls", new AiTokenUsageSummary(10, 5, 15, 0));
+
+    private sealed class Client(Func<AiChatCompletionRequest, AiChatCompletionResult> handler) : IAiProviderClient
+    {
+        public List<AiChatCompletionRequest> Seen { get; } = [];
+        public bool CanHandle(AiProviderKind kind) => kind == AiProviderKind.PersonalDeepSeek;
+
+        public Task<AiChatCompletionResult> CompleteAsync(
+            AiChatCompletionRequest request, AiProviderExecutionContext context, CancellationToken cancellationToken)
+        {
+            Seen.Add(request with { Messages = request.Messages.ToArray() });
+            return Task.FromResult(handler(request));
+        }
+
+        public Task<ProviderConnectionTestResult> TestConnectionAsync(
+            AiProviderExecutionContext context, string modelId, CancellationToken cancellationToken) =>
+            Task.FromResult(new ProviderConnectionTestResult(
+                true, AiProviderKind.PersonalDeepSeek, AiProviderCatalog.GetCustodyMode(AiProviderKind.PersonalDeepSeek),
+                modelId, true, true, 1, AiProviderErrorCode.None));
+    }
+
+    private sealed class Executor(Func<int, string> handler) : IAiToolExecutor
+    {
+        private int calls;
+        public Task<string> ExecuteToolAsync(string jobId, AiToolCall toolCall, CancellationToken cancellationToken) =>
+            Task.FromResult(handler(++calls));
+    }
+
+    private static async Task<(AiToolCallingOrchestrator Orchestrator, string ProfileId, DirectoryInfo Dir, ProviderProfileStore Store)>
+        SetupAsync(Client client, string modelId, IAiToolExecutor? executor, CancellationToken token)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var store = new ProviderProfileStore(Path.Combine(dir.FullName, "profiles.json"));
+        var profile = await store.SavePersonalProfileAsync(
+            new SavePersonalProviderProfileRequest(null, "Test", AiProviderKind.PersonalDeepSeek, modelId, Key), token);
+        var orchestrator = new AiToolCallingOrchestrator(
+            store, new AiJobPinRegistry(store), [client], new DefaultManagedSessionCredentialProvider(), executor);
+        return (orchestrator, profile.ProfileId, dir, store);
+    }
+
+    private static AiOrchestrationRequest QuestionRequest(string profileId, string modelId, ConversionQuestionContext context) =>
+        new($"job-{Guid.NewGuid():N}", AiProviderKind.PersonalDeepSeek, profileId, modelId, [], ConversionQuestions: context);
+
+    private static AiOrchestrationRequest ToolRequest(
+        string profileId, AiResponseFormatKind format = AiResponseFormatKind.Text) =>
+        new($"job-{Guid.NewGuid():N}", AiProviderKind.PersonalDeepSeek, profileId, "deepseek-chat",
+            [new AiChatMessage(AiMessageRole.User, "go")], Tools: Tools, ResponseFormat: format, MaxToolRounds: 6);
+
+    private static readonly AiToolDefinition[] Tools =
+        [new("lookup", "Lookup", JsonDocument.Parse("""{"type":"object","properties":{}}""").RootElement)];
+
+    [Fact]
+    public async Task MalformedAnswerIsRepairedOnceInsideTheSameRun()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var client = new Client(req => req.Messages[^1].Content?.Contains("not valid", StringComparison.Ordinal) == true ? Text(EmptyQuestions) : Text("not json at all"));
+        var (orchestrator, profileId, dir, store) = await SetupAsync(client, "deepseek-chat", null, token);
+        try
+        {
+            var context = new ConversionQuestionContext("en", [], [], new(), PreferStreaming: false);
+            var result = await orchestrator.ExecuteAsync(QuestionRequest(profileId, "deepseek-chat", context), token);
+
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            Assert.Equal(2, client.Seen.Count);
+            Assert.Equal(AiMessageRole.User, client.Seen[1].Messages[^1].Role);
+            Assert.Equal(30, result.Usage.TotalTokens);
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task PersistentlyMalformedAnswerStopsAfterOneRepair()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var client = new Client(_ => Text("still not json"));
+        var (orchestrator, profileId, dir, store) = await SetupAsync(client, "deepseek-chat", null, token);
+        try
+        {
+            var context = new ConversionQuestionContext("en", [], [], new(), PreferStreaming: false);
+            var result = await orchestrator.ExecuteAsync(QuestionRequest(profileId, "deepseek-chat", context), token);
+
+            Assert.False(result.Succeeded);
+            Assert.Equal(AiProviderErrorCode.ValidationError, result.ErrorCode);
+            Assert.Equal(2, client.Seen.Count);
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task JsonModeIsNeverSentTogetherWithTools()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var client = new Client(req => req.Messages.Any(m => m.Role == AiMessageRole.Tool) ? Text("{}") : ToolCall("c1"));
+        var (orchestrator, profileId, dir, store) = await SetupAsync(
+            client, "deepseek-chat", new Executor(_ => """{"ok":true,"changed":true}"""), token);
+        try
+        {
+            var result = await orchestrator.ExecuteAsync(ToolRequest(profileId, AiResponseFormatKind.JsonObject), token);
+
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            Assert.NotEmpty(client.Seen);
+            Assert.All(client.Seen.Where(r => r.Tools is { Count: > 0 }),
+                r => Assert.Equal(AiResponseFormatKind.Text, r.ResponseFormat));
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task GuidedQuestionsDoNotUseTheReasonerModel()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var client = new Client(_ => Text(EmptyQuestions));
+        var (orchestrator, profileId, dir, store) = await SetupAsync(client, "deepseek-reasoner", null, token);
+        try
+        {
+            var context = new ConversionQuestionContext("en", [], [], new(), PreferStreaming: false);
+            var result = await orchestrator.ExecuteAsync(QuestionRequest(profileId, "deepseek-reasoner", context), token);
+
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            Assert.Equal("deepseek-chat", Assert.Single(client.Seen).ModelId);
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task OneToolErrorIsReturnedToTheModelInsteadOfAbortingTheRun()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var round = 0;
+        var client = new Client(_ => ++round <= 2 ? ToolCall($"c{round}") : Text("recovered"));
+        var executor = new Executor(n => n == 1 ? """{"ok":false,"error":"bad_scope"}""" : """{"ok":true,"changed":true}""");
+        var (orchestrator, profileId, dir, store) = await SetupAsync(client, "deepseek-chat", executor, token);
+        try
+        {
+            var result = await orchestrator.ExecuteAsync(ToolRequest(profileId), token);
+
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            var toolMessage = Assert.Single(client.Seen[1].Messages, m => m.Role == AiMessageRole.Tool);
+            Assert.Contains("ok", toolMessage.Content, StringComparison.Ordinal);
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task SecondToolErrorStillAbortsTheRun()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var round = 0;
+        var client = new Client(_ => ToolCall($"c{++round}"));
+        var (orchestrator, profileId, dir, store) = await SetupAsync(
+            client, "deepseek-chat", new Executor(_ => """{"ok":false,"error":"nope"}"""), token);
+        try
+        {
+            var result = await orchestrator.ExecuteAsync(ToolRequest(profileId), token);
+
+            Assert.False(result.Succeeded);
+            Assert.Equal(AiProviderErrorCode.ToolExecutionFailed, result.ErrorCode);
+            Assert.Equal(2, client.Seen.Count);
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExhaustedAttemptCapReportsAttemptLimitNotQuota()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var client = new Client(_ => Text(EmptyQuestions));
+        var (orchestrator, profileId, dir, store) = await SetupAsync(client, "deepseek-chat", null, token);
+        try
+        {
+            var context = new ConversionQuestionContext("en", [], [], new(), PreferStreaming: false, MaxAttempts: 1);
+            var request = QuestionRequest(profileId, "deepseek-chat", context);
+            Assert.True((await orchestrator.ExecuteAsync(request, token)).Succeeded);
+
+            var second = await orchestrator.ExecuteAsync(request, token);
+
+            Assert.False(second.Succeeded);
+            Assert.Equal(AiProviderErrorCode.AttemptLimitReached, second.ErrorCode);
+        }
+        finally { store.Dispose(); dir.Delete(recursive: true); }
+    }
+}

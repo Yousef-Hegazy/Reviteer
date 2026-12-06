@@ -13,6 +13,11 @@ public sealed partial class ConversionQuestionSession
 
     internal SemaphoreSlim ExecutionGate { get; } = new(1, 1);
 
+    internal bool IsAttemptLimitReached(int maxAttempts)
+    {
+        lock (sync) return dispatchCount >= maxAttempts;
+    }
+
     internal int NextAttempt()
     {
         lock (sync) return ++turn;

@@ -21,6 +21,8 @@ public sealed partial class AiToolCallingOrchestrator(
     IRevitReadinessService? readinessService = null,
     AiResponseTrace? responseTrace = null)
 {
+    private const int MaxToolErrorRecoveryRounds = 1;
+
     private readonly IReadOnlyList<IAiProviderClient> clients = clients.ToArray();
 
     private async Task<AiOrchestrationResult> RunToolLoopAsync(
@@ -39,6 +41,7 @@ public sealed partial class AiToolCallingOrchestrator(
         var cachedTokens = 0;
         var maxRounds = Math.Clamp(request.MaxToolRounds, 1, 16);
         var noChangeRounds = new HashSet<string>(StringComparer.Ordinal);
+        var toolErrorRoundsUsed = 0;
 
         try
         {
@@ -60,14 +63,16 @@ public sealed partial class AiToolCallingOrchestrator(
                 var outputLimit = Math.Clamp(request.MaxOutputTokens, 1, 16384);
                 var dispatchNumber = round + 1;
                 var questions = request.ConversionQuestions;
+                var attemptCap = questions is null ? 0 : Math.Clamp(questions.MaxAttempts, 1, 24);
                 if (questions is not null && !questions.Session.TryBeginDispatch(
                     inputEstimate,
                     outputLimit,
                     questions.InputTokenBudget,
                     questions.OutputTokenBudget,
-                    Math.Clamp(questions.MaxAttempts, 1, 24),
+                    attemptCap,
                     out dispatchNumber))
                 {
+                    var attemptsUsedUp = questions.Session.IsAttemptLimitReached(attemptCap);
                     stopwatch.Stop();
                     return BuildFailedOrchestration(
                         request.JobId,
@@ -79,20 +84,29 @@ public sealed partial class AiToolCallingOrchestrator(
                         traces,
                         new AiTokenUsageSummary(promptTokens, completionTokens, totalTokens, cachedTokens),
                         stopwatch.ElapsedMilliseconds,
-                        AiProviderErrorCode.QuotaExhausted,
-                        "Conversion question dispatch budget exhausted before provider call.");
+                        attemptsUsedUp ? AiProviderErrorCode.AttemptLimitReached : AiProviderErrorCode.QuotaExhausted,
+                        attemptsUsedUp
+                            ? "Conversion question attempt limit reached before provider call."
+                            : "Conversion question dispatch budget exhausted before provider call.");
                 }
 
                 var attemptId = request.AttemptId is null
                     ? dispatchNumber.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     : $"{request.AttemptId}-d{dispatchNumber}";
 
+                // JSON mode never rides along with tools: tool turns are plain text and the final no-tool turn
+                // (forced on the last round for guided questions) carries the strict JSON response format.
+                var forceFinalTurn = questions is not null && request.Tools is { Count: > 0 } && round == maxRounds - 1;
+                var turnTools = forceFinalTurn ? null : request.Tools;
+                var turnFormat = turnTools is { Count: > 0 } && request.ResponseFormat == AiResponseFormatKind.JsonObject
+                    ? AiResponseFormatKind.Text
+                    : request.ResponseFormat;
                 var completionRequest = new AiChatCompletionRequest(
                     JobId: request.JobId,
                     ModelId: pinned.ModelId,
                     Messages: messages,
-                    Tools: request.Tools,
-                    ResponseFormat: request.ResponseFormat,
+                    Tools: turnTools,
+                    ResponseFormat: turnFormat,
                     MaxOutputTokens: request.MaxOutputTokens,
                     Temperature: request.Temperature,
                     AttemptId: attemptId);
@@ -219,6 +233,7 @@ public sealed partial class AiToolCallingOrchestrator(
 
                 var roundSignature = new StringBuilder();
                 var roundChanged = false;
+                var roundHadToolError = false;
                 var seenCallIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var call in calls)
                 {
@@ -258,20 +273,48 @@ public sealed partial class AiToolCallingOrchestrator(
                         Math.Clamp(outcome.DurationMs, 0, 600_000),
                         attemptId));
 
-                    if (!outcome.Succeeded || string.IsNullOrWhiteSpace(outcome.Content))
+                    var toolFailed = !outcome.Succeeded || string.IsNullOrWhiteSpace(outcome.Content);
+                    if (toolFailed)
                     {
-                        stopwatch.Stop();
-                        var toolError = outcome.ResultCode switch
+                        var hardBlock = outcome.ResultCode is "blocked" or "tool_blocked";
+                        var firstErrorInRound = !roundHadToolError;
+                        if (hardBlock || (firstErrorInRound && toolErrorRoundsUsed >= MaxToolErrorRecoveryRounds))
                         {
-                            "missing_result" => AiProviderErrorCode.ToolResultMissing,
-                            "malformed_result" or "contradictory_tool_result" => AiProviderErrorCode.ToolResultMissing,
-                            "blocked" or "tool_blocked" => AiProviderErrorCode.ToolBlocked,
-                            _ => AiProviderErrorCode.ToolExecutionFailed
-                        };
-                        return BuildFailedOrchestration(
-                            request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
-                            traces, usageSoFar, stopwatch.ElapsedMilliseconds, toolError,
-                            $"Tool '{call.ToolName}' returned {AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode)}.");
+                            stopwatch.Stop();
+                            var toolError = outcome.ResultCode switch
+                            {
+                                "missing_result" => AiProviderErrorCode.ToolResultMissing,
+                                "malformed_result" or "contradictory_tool_result" => AiProviderErrorCode.ToolResultMissing,
+                                "blocked" or "tool_blocked" => AiProviderErrorCode.ToolBlocked,
+                                _ => AiProviderErrorCode.ToolExecutionFailed
+                            };
+                            return BuildFailedOrchestration(
+                                request.JobId, pinned.ProviderKind, pinned.ProfileId, pinned.ModelId, pinned.CustodyMode, pinned,
+                                traces, usageSoFar, stopwatch.ElapsedMilliseconds, toolError,
+                                $"Tool '{call.ToolName}' returned {AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode)}.");
+                        }
+
+                        if (firstErrorInRound)
+                        {
+                            toolErrorRoundsUsed++;
+                            roundHadToolError = true;
+                        }
+
+                        // Give the model the error so it can correct itself once instead of ending the whole run.
+                        var errorBody = JsonSerializer.Serialize(new
+                        {
+                            ok = false,
+                            error = AiToolExecutionOutcome.SanitizeCode(outcome.ResultCode),
+                            message = AiPayloadBudget.TruncateUtf8(
+                                AiCredentialProtector.Redact(outcome.Content ?? "", context.ApiKey, context.ManagedSessionToken), 2048)
+                        });
+                        roundSignature.Append(call.ToolName).Append("\nerror\n");
+                        messages.Add(new AiChatMessage(
+                            Role: AiMessageRole.Tool,
+                            Content: errorBody,
+                            ToolCallId: call.CallId,
+                            ToolName: call.ToolName));
+                        continue;
                     }
 
                     var scrubbedOutput = AiPayloadBudget.TruncateUtf8(
@@ -310,7 +353,7 @@ public sealed partial class AiToolCallingOrchestrator(
                 traces,
                 new AiTokenUsageSummary(promptTokens, completionTokens, totalTokens, cachedTokens),
                 stopwatch.ElapsedMilliseconds,
-                AiProviderErrorCode.ToolLoopDetected,
+                request.ConversionQuestions is null ? AiProviderErrorCode.ToolLoopDetected : AiProviderErrorCode.AttemptLimitReached,
                 $"Tool-calling loop exceeded the maximum of {maxRounds} rounds.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

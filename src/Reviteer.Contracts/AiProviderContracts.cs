@@ -56,7 +56,8 @@ public enum AiProviderErrorCode
     ToolBlocked,
     ToolLoopDetected,
     IncompleteResponse,
-    ProviderContentFiltered
+    ProviderContentFiltered,
+    AttemptLimitReached
 }
 
 public sealed record AiModelDescriptor(

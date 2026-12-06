@@ -11,6 +11,7 @@ public static class AiProviderCatalog
 {
     public const string DeepSeekBaseUrl = "https://api.deepseek.com";
     public const string DefaultDeepSeekChatModelId = "deepseek-chat";
+    public const string DeepSeekReasonerModelId = "deepseek-reasoner";
     public const string DefaultOpenAiCompatibleBaseUrl = "https://api.openai.com/v1";
 
     private static readonly IReadOnlyList<AiModelDescriptor> DeepSeekModels =

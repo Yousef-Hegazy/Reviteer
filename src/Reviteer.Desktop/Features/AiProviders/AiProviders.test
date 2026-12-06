@@ -259,7 +259,7 @@ public sealed class AiProvidersTests
 
             using var structured = JsonDocument.Parse(result.Content!);
             Assert.Equal("جدار خرساني 200مم", structured.RootElement.GetProperty("wallType").GetString());
-            Assert.Equal("json_object", capturedRequests[0]["response_format"]?["type"]?.GetValue<string>());
+            Assert.Null(capturedRequests[0]["response_format"]);
             Assert.Equal("tool", capturedRequests[1]["messages"]?[3]?["role"]?.GetValue<string>());
             Assert.DoesNotContain(TestKeyAlpha, JsonSerializer.Serialize(result.Telemetry), StringComparison.Ordinal);
         }

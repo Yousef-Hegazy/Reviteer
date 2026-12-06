@@ -799,6 +799,7 @@
     "budgetError": "The estimate or allowance is unavailable. Check your connection or continue in Advanced.",
     "budgetEntitlement": "Your account does not have an active Managed AI plan for this PC. Open Account to check your status or switch to a personal API key.",
     "budgetExhausted": "You have used all your monthly Managed AI reviews. Upgrade your plan or switch to a personal API key.",
+    "attemptLimitReached": "This review took more AI steps than allowed, so it stopped. Your monthly allowance was not used up. Continue in Advanced review or try again later.",
     "budgetSession": "Your Managed AI session has expired. Open Account and sign in again.",
     "budgetUnavailable": "The Managed AI service is unreachable. Make sure the gateway is running or continue in Advanced.",
     "failed": "The guided review could not continue. Check the connection or use Advanced.",
