@@ -31,6 +31,8 @@ vi.mock('@/features/health-shell/api/useRevitStatus', () => ({
 }));
 vi.mock('@/features/project-import/api/useConversionPipeline', () => ({
   useCadCoordinationQuery: () => ({ data: undefined }),
+  useBrowseCadMutation: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  useBrowseOutputMutation: () => ({ isPending: false, mutate: vi.fn() }),
   useCurrentConversionRequest: () => ({ request: { stub: true }, inputKey: 'input-key' }),
   useValidateConversionMutation: () => ({ isPending: false, mutateAsync: vi.fn() }),
 }));
@@ -63,8 +65,8 @@ it('keeps a prepared review current when validation and host preview revisions d
   renderPanel();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  const allow = await screen.findByRole('button', { name: 'Allow AI review' }).catch(() => null);
-  if (allow) fireEvent.click(allow);
+
+
   await waitFor(() => expect(useGuidedSession.getState().intent?.revision).toBe(4));
   expect(screen.queryByText(/Conversion inputs changed/)).not.toBeInTheDocument();
 });

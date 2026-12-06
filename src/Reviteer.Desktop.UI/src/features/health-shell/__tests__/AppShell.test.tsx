@@ -1,9 +1,10 @@
 import '@/shared/i18n/i18n';
 import { useEffect } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import i18n from '@/shared/i18n/i18n';
@@ -101,6 +102,23 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     expect(screen.getByTestId('workspace-view')).not.toHaveClass('hidden');
     expect(viewportMounts).toBe(1);
     expect(viewportUnmounts).toBe(0);
+  });
+
+  it('keeps the guided conversation mounted and its draft intact when switching to Advanced and back', async () => {
+    useConversionMode.setState({ mode: 'simplified', draftNote: '' });
+    renderApp();
+
+    const note = await screen.findByPlaceholderText('Ask about layers, levels, or mappings…');
+    fireEvent.change(note, { target: { value: 'Use level 2 as ground.' } });
+    expect(screen.getByTestId('guided-pane')).not.toHaveClass('hidden');
+
+    act(() => useConversionMode.getState().setMode('advanced'));
+    expect(screen.getByTestId('guided-pane')).toHaveClass('hidden');
+    expect(screen.getByPlaceholderText('Ask about layers, levels, or mappings…')).toBe(note);
+
+    act(() => useConversionMode.getState().setMode('simplified'));
+    expect(screen.getByTestId('guided-pane')).not.toHaveClass('hidden');
+    expect(screen.getByPlaceholderText('Ask about layers, levels, or mappings…')).toHaveValue('Use level 2 as ground.');
   });
 
   it('shows actual build pass counts in the Arabic report and filters by pass name', async () => {

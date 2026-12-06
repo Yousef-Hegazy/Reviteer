@@ -84,9 +84,7 @@ it('shows the managed quote after prepare and requires a separate run action', a
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Use the ground floor.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), 120_000);
-  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
   await waitFor(() => {
     expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
@@ -136,11 +134,9 @@ it('does not call run and shows budget refusal alert when prepare returns reason
   renderReview(true, prepare);
 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
-  await waitFor(() => {
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
 
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('Your account does not have an active Managed AI plan for this PC.');
@@ -169,11 +165,9 @@ it('shows retry and recovery when a host provider failure is retryable', async (
   });
   renderReview(true, prepare, true);
 
-  await waitFor(() => {
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
 
   expect(await screen.findByRole('alert')).toHaveTextContent(/AI review could not finish/i);
   expect(screen.getByRole('button', { name: 'Retry AI review' })).toBeEnabled();
@@ -415,11 +409,9 @@ it('surfaces an error alert when prepare() fails instead of failing silently', a
   });
   renderReview(true, prepare);
 
-  await waitFor(() => {
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
 
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('Coordination decision required before AI review.');
@@ -497,7 +489,7 @@ it('does not start a Revit job from a provider-reported buildJobId', async () =>
   expect(screen.queryByText(/Building in Revit/)).not.toBeInTheDocument();
 });
 
-it('opens permission dialog automatically when AccountSheet completes sign-in from Send', async () => {
+it('resumes the send automatically when AccountSheet completes sign-in from Send', async () => {
   vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
@@ -505,7 +497,8 @@ it('opens permission dialog automatically when AccountSheet completes sign-in fr
     return { ok: true };
   });
 
-  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
+  const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
+  renderReview(true, prepare);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
 
   act(() => {
@@ -513,7 +506,7 @@ it('opens permission dialog automatically when AccountSheet completes sign-in fr
     useAccountSheetStore.getState().finishFromSend();
   });
 
-  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
   expect(useAccountSheetStore.getState().resumeSend).toBe(false);
 });
 

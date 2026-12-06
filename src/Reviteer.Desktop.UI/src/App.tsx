@@ -38,7 +38,15 @@ export function App() {
                 <EnvironmentHealthAlert />
                 <ViewportCanvas />
               </div>
-              {mode === "simplified" && <GuidedSlot rtl={dir === "rtl"} />}
+              {/* Kept mounted and hidden in Advanced so the guided conversation survives mode switches. */}
+              <div
+                data-testid="guided-pane"
+                aria-hidden={mode !== "simplified"}
+                inert={mode !== "simplified"}
+                className={mode === "simplified" ? "contents" : "hidden"}
+              >
+                <GuidedSlot rtl={dir === "rtl"} />
+              </div>
             </div>
 
             {activeView === "standards" && <StandardsProfileManagerView />}
