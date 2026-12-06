@@ -116,7 +116,12 @@ export function ViewportCanvas() {
     }
 
     worker.onmessage = (event: MessageEvent<GeometryWorkerMessage>) => {
-      if (disposed || !event.data || event.data.id !== requestId || isRevisionStale()) {
+      if (disposed || !event.data) return;
+      if (event.data.id !== requestId) return;
+      if (isRevisionStale()) {
+        // A stale result must not leave the spinner up: re-run against the current revision.
+        disposed = true;
+        setWorkerRetry((count) => count + 1);
         return;
       }
       if (isWorkerErrorPayload(event.data)) {
@@ -137,7 +142,10 @@ export function ViewportCanvas() {
     };
 
     worker.onerror = (event: ErrorEvent) => {
-      if (disposed || isRevisionStale()) {
+      if (disposed) return;
+      if (isRevisionStale()) {
+        disposed = true;
+        setWorkerRetry((count) => count + 1);
         return;
       }
       setWorkerState({
@@ -149,7 +157,10 @@ export function ViewportCanvas() {
     };
 
     worker.onmessageerror = () => {
-      if (disposed || isRevisionStale()) {
+      if (disposed) return;
+      if (isRevisionStale()) {
+        disposed = true;
+        setWorkerRetry((count) => count + 1);
         return;
       }
       setWorkerState({
@@ -466,12 +477,26 @@ export function ViewportCanvas() {
   );
 }
 
+function formatCoords(c: { x: number; y: number; z: number }) {
+  return `X: ${c.x.toFixed(0)} Y: ${c.y.toFixed(0)} Z: ${c.z.toFixed(0)}`;
+}
+
+/** Coordinates are written straight to the DOM; pointer moves never re-render React. */
 function Coordinates() {
   const { t } = useTranslation();
-  const coords = useViewportStore((s) => s.coords);
+  const valueRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const write = (c: { x: number; y: number; z: number }) => {
+      if (valueRef.current) valueRef.current.textContent = formatCoords(c);
+    };
+    write(useViewportStore.getState().coords);
+    return useViewportStore.subscribe((state, prev) => {
+      if (state.coords !== prev.coords) write(state.coords);
+    });
+  }, []);
   return (
     <span className="font-mono tabular-nums" dir="ltr">
-      {t('viewport.coords')} X: {coords.x.toFixed(0)} Y: {coords.y.toFixed(0)} Z: {coords.z.toFixed(0)}
+      {t('viewport.coords')} <span ref={valueRef} data-testid="viewport-coords">{formatCoords({ x: 0, y: 0, z: 0 })}</span>
     </span>
   );
 }
