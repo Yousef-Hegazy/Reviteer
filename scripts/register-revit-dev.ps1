@@ -36,7 +36,7 @@ try {
 catch [IO.IOException] {
     throw "Could not update staged add-in in $stageDirectory (is Autodesk Revit $RevitVersion currently open?). Close Revit and retry."
 }
-$xml = [xml]'<RevitAddIns><AddIn Type="Application"><Name>Reviteer Dev</Name><Assembly></Assembly><AddInId>F8B5F81E-1B03-4975-BA5F-FF3E88D15F26</AddInId><FullClassName>Reviteer.RevitBridge.ReviteerApplication</FullClassName><VendorId>RVTR</VendorId><VendorDescription>Reviteer development bridge</VendorDescription></AddIn></RevitAddIns>'
+$xml = [xml]'<RevitAddIns><AddIn Type="Application"><Name>Reviteer Dev</Name><Assembly></Assembly><AddInId>D2C6B7A4-5E1F-4C3A-9B8D-7A0E4F2C1B65</AddInId><FullClassName>Reviteer.RevitBridge.ReviteerApplication</FullClassName><VendorId>RVTR</VendorId><VendorDescription>Reviteer development bridge</VendorDescription></AddIn></RevitAddIns>'
 $xml.SelectSingleNode('//Assembly').InnerText = [string]$stagedAssembly
 $xml.Save($manifestPath)
 Write-Host "Registered $manifestPath -> $stagedAssembly"
