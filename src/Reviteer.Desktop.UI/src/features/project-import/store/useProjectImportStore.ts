@@ -4,7 +4,7 @@ import { clearConversionPreview } from '@/features/project-import/api/previewSes
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
-import type { CadCoordinationDecision, CadFileRole } from '@/shared/contracts/generated';
+import type { CadCoordinationDecision, CadFileRole, LocalBuildStatusResult } from '@/shared/contracts/generated';
 import type {
   CadFileCoordinationPatch,
   CadFileKind,
@@ -79,6 +79,25 @@ function summarizeErrors(items: readonly string[]): string | null {
   return Array.from(counts.entries())
     .map(([msg, count]) => (count > 1 ? `${msg} (${count} total)` : msg))
     .join('; ');
+}
+
+function localJobStatus(status: string): ConversionJobSnapshot['status'] {
+  const value = status.toLowerCase();
+  if (value.includes('cancel')) return 'cancelled';
+  if (value.includes('fail') || value.includes('error')) return 'failed';
+  if (value.includes('complete') || value.includes('success') || value === 'partial') return 'completed';
+  if (value.includes('running') || value.includes('progress') || value === 'queued' || value === 'accepted') return 'running';
+  return 'unknown';
+}
+
+function localOutcomeKind(outcome: string): ConversionOutcomeKind {
+  const value = outcome.toLowerCase();
+  if (value.includes('partial')) return 'partial';
+  if (value.includes('cancel')) return 'cancelled';
+  if (value.includes('fail') || value.includes('error')) return 'confirmed_failure';
+  if (value.includes('success') || value.includes('succeed') || value === 'completed') return 'succeeded';
+  if (value.includes('running') || value.includes('progress') || value === 'queued' || value === 'accepted') return 'running';
+  return 'unknown';
 }
 
 function deriveOutputPath(files: readonly QueuedCadFile[]): string {
@@ -198,6 +217,7 @@ export interface ProjectImportState {
   beginJobStart: () => void;
   startJob: (jobId: string, nowMs?: number, inputKey?: string | null) => void;
   applyPollSnapshot: (snapshot: ConversionJobSnapshot, nowMs?: number) => void;
+  applyLocalBuildStatus: (snapshot: LocalBuildStatusResult, nowMs?: number) => void;
   markCancelled: () => void;
   failJobStart: (message: string) => void;
   tickElapsed: (nowMs: number) => void;
@@ -701,6 +721,30 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         lastResult: snapshot.result ?? state.lastResult,
         elapsedMs: state.startedAtMs ? Math.max(0, nowMs - state.startedAtMs) : state.elapsedMs,
         startedAtMs: isTerminal ? null : state.startedAtMs,
+      };
+    }),
+
+  applyLocalBuildStatus: (snapshot, nowMs = Date.now()) =>
+    set((state) => {
+      if (state.jobStatus !== 'running' || state.jobId !== snapshot.jobId) return state;
+      const status = localJobStatus(snapshot.status);
+      const terminal = status === 'completed' || status === 'failed' || status === 'cancelled';
+      const skipped = snapshot.totalSkipped > 0;
+      const localWarnings = dedupeStrings([...state.warnings, ...snapshot.warnings]);
+      const progressStage = status === 'completed' ? 'Complete' : snapshot.currentStage ?? '';
+      const startedAtMs = terminal ? null : state.startedAtMs;
+      return {
+        jobId: terminal ? null : state.jobId,
+        jobStatus: status,
+        isStartingJob: false,
+        percent: status === 'completed' ? 100 : Math.max(0, Math.min(100, snapshot.progressPercent)),
+        stages: advanceStages(state.stages, progressStage, localWarnings.length > 0, status, skipped),
+        warnings: localWarnings,
+        error: summarizeErrors(snapshot.errors) ?? state.error,
+        outcomeKind: localOutcomeKind(snapshot.outcomeKind),
+        outputFileExistsOnDisk: snapshot.outputFileExistsOnDisk ?? state.outputFileExistsOnDisk,
+        elapsedMs: state.startedAtMs ? Math.max(0, nowMs - state.startedAtMs) : state.elapsedMs,
+        startedAtMs,
       };
     }),
 

@@ -26,10 +26,12 @@ import type {
   TierTab,
 } from '@/features/preflight-exceptions/types';
 import {
-  useStartConversionMutation,
+  useBrowseOutputMutation,
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
+import { useBuildAuthority } from '@/features/project-import/api/useBuildAuthority';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
@@ -84,14 +86,27 @@ export function AmberExceptionDrawer() {
   const focusedRegionId = useViewportStore((s) => s.focusedRegionId);
   const selectViewportElement = useViewportStore((s) => s.select);
 
-  const { request, importRevision, validationRevision, hasFiles, needsValidation } = usePreflightValidationState();
+  const { request, inputKey, importRevision, validationRevision, hasFiles, needsValidation } = usePreflightValidationState();
   const mode = useConversionMode((s) => s.mode);
   const intent = useGuidedSession((s) => s.intent);
   const revit = useRevitStatus();
   const guidedApproved = mode === 'advanced' || Boolean(intent?.complete && intent.revision === validationRevision);
   const diagnosticsQuery = usePreflightDiagnosticsQuery();
   const validateMutation = useValidateConversionMutation();
-  const startMutation = useStartConversionMutation();
+  const { review: reviewMutation, start: startMutation } = useBuildAuthority();
+  const browseOutputMutation = useBrowseOutputMutation();
+  const buildReview = useBuildAuthorityStore((s) => s.review);
+  const authorityInputKey = useBuildAuthorityStore((s) => s.inputKey);
+  const hostPreviewRevision = useProjectImportStore((s) => s.hostPreviewRevision);
+  const reviewedFingerprint = useProjectImportStore((s) => s.reviewedFingerprint);
+  const outputPath = useProjectImportStore((s) => s.outputPath);
+  const hasCurrentBuildReview = Boolean(
+    buildReview &&
+    inputKey &&
+    authorityInputKey === inputKey &&
+    (hostPreviewRevision === null || buildReview.revision === hostPreviewRevision) &&
+    (!reviewedFingerprint || buildReview.fingerprint === reviewedFingerprint),
+  );
   const resetMutation = useResetOverridesMutation();
   const ignoreMutation = useIgnoreLayersMutation();
   const excludeElementsMutation = useExcludeElementsMutation();
@@ -275,7 +290,7 @@ export function AmberExceptionDrawer() {
       !isScopeBlocked,
   );
   const isBuildSubmitting =
-    isStartingJob || startMutation.isPending || jobStatus === 'running' || jobStatus === 'validating';
+    isStartingJob || startMutation.isPending || reviewMutation.isPending || jobStatus === 'running' || jobStatus === 'validating';
   const activeBlockedReason =
     scopeSyncError ??
     (hasPendingScopeChange
@@ -306,6 +321,10 @@ export function AmberExceptionDrawer() {
       return;
     }
     if (!request) {
+      setBlockedReason(t('preflight.noFilesToBuild'));
+      return;
+    }
+    if (!inputKey) {
       setBlockedReason(t('preflight.noFilesToBuild'));
       return;
     }
@@ -344,9 +363,29 @@ export function AmberExceptionDrawer() {
       }
     }
     setBlockedReason(null);
-    startMutation.mutate(request, {
-      onSuccess: () => {
-        closeDrawer();
+    if (hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved) {
+      browseOutputMutation.mutate(outputPath);
+      return;
+    }
+    const state = useBuildAuthorityStore.getState();
+    const guidedIntentId = useGuidedSession.getState().intent?.id;
+    const intentId = hasCurrentBuildReview && buildReview
+      ? buildReview.intentId
+      : state.inputKey === inputKey && state.intentId && (!guidedIntentId || guidedIntentId === state.intentId)
+        ? state.intentId
+        : guidedIntentId ?? crypto.randomUUID();
+    startMutation.mutate({ intentId, inputKey }, {
+      onSuccess: closeDrawer,
+      onError: (buildError) => {
+        if (buildError instanceof Error && buildError.message.startsWith('REVALIDATION_REQUIRED:')) {
+          validateMutation.mutate(request, {
+            onSuccess: (outcome) => {
+              if (outcome.valid && useProjectImportStore.getState().validatedInputKey === inputKey) {
+                reviewMutation.mutate({ intentId, inputKey });
+              }
+            },
+          });
+        }
       },
     });
   };
@@ -667,7 +706,9 @@ export function AmberExceptionDrawer() {
               onClick={handleAcceptAndBuild}
               className="flex-1 text-xs"
             >
-              {t('preflight.acceptAndBuild')}
+              {hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved
+                ? t('projectImport.changeOutput')
+                : t('preflight.acceptAndBuild')}
             </Button>
           </div>
         </SheetFooter>

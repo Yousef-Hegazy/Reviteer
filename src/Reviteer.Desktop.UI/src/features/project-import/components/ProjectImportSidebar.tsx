@@ -1,14 +1,16 @@
 import { AlertCircle, CheckSquare, Loader2, PanelLeftClose, PanelLeftOpen, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { AdvancedClarifications } from '@/features/guided-conversion/components/AdvancedClarifications';
 import {
   useCadCoordinationQuery,
   useConversionPollQuery,
   useCurrentConversionRequest,
   useImportCacheCleanupEffect,
-  useStartConversionMutation,
+  useBrowseOutputMutation,
   useValidateConversionMutation,
 } from '@/features/project-import/api/useConversionPipeline';
+import { useBuildAuthority } from '@/features/project-import/api/useBuildAuthority';
 import { BuildProgressSection } from '@/features/project-import/components/BuildProgressSection';
 import { CadFileCoordinationSheet } from '@/features/project-import/components/CadFileCoordinationSheet';
 import { CadIntakeSection } from '@/features/project-import/components/CadIntakeSection';
@@ -18,11 +20,13 @@ import { NoMappedLayersAlert } from '@/features/project-import/components/NoMapp
 import { ProfileRulesSheet } from '@/features/project-import/components/ProfileRulesSheet';
 import { PreflightSummaryCard } from '@/features/preflight-exceptions/components/PreflightSummaryCard';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import {
   usePreflightDiagnosticsQuery,
   usePreflightValidationState,
 } from '@/features/preflight-exceptions/api/usePreflightExceptions';
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
+import { useShellStore } from '@/shared/stores/useShellStore';
 import type { SidebarTab } from '@/features/project-import/types';
 import { LayerControls } from '@/features/viewport-3d/components/LayerControls';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
@@ -32,6 +36,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 
 export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnly?: boolean } = {}) {
   const { t } = useTranslation();
+  const uiLanguage = useShellStore((s) => s.locale);
 
   const activeTab = useProjectImportStore((s) => s.activeTab);
   const isCollapsed = useProjectImportStore((s) => s.isCollapsed);
@@ -43,11 +48,23 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
   const setActiveTab = useProjectImportStore((s) => s.setActiveTab);
   const toggleCollapsed = useProjectImportStore((s) => s.toggleCollapsed);
 
-  const { request, selectedProfile } = useCurrentConversionRequest();
+  const { request, inputKey, selectedProfile } = useCurrentConversionRequest();
   const coordinationQuery = useCadCoordinationQuery();
   const coordinationDecision = useProjectImportStore((s) => s.coordinationDecision);
   const validateMutation = useValidateConversionMutation();
-  const startMutation = useStartConversionMutation();
+  const { review: reviewMutation, start: startMutation } = useBuildAuthority();
+  const browseOutputMutation = useBrowseOutputMutation();
+  const outputPath = useProjectImportStore((s) => s.outputPath);
+  const buildReview = useBuildAuthorityStore((s) => s.review);
+  const authorityInputKey = useBuildAuthorityStore((s) => s.inputKey);
+  const hostPreviewRevision = useProjectImportStore((s) => s.hostPreviewRevision);
+  const reviewedFingerprint = useProjectImportStore((s) => s.reviewedFingerprint);
+  const hasCurrentBuildReview = Boolean(
+    buildReview &&
+    authorityInputKey === inputKey &&
+    (hostPreviewRevision === null || buildReview.revision === hostPreviewRevision) &&
+    (!reviewedFingerprint || buildReview.fingerprint === reviewedFingerprint),
+  );
   const { hasValidatedCurrentInputs, needsValidation } = usePreflightValidationState();
   const diagnosticsQuery = usePreflightDiagnosticsQuery();
   const diagnostics = needsValidation ? undefined : diagnosticsQuery.data;
@@ -65,7 +82,11 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
   const canExecute = files.length > 0 && Boolean(selectedProfile) && !isBusy;
 
   const handleConvert = () => {
-    if (!request || isBusy || startMutation.isPending || isCoordinationBlocked) {
+    if (!request || !inputKey || isBusy || startMutation.isPending || reviewMutation.isPending || isCoordinationBlocked) {
+      return;
+    }
+    if (hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved) {
+      browseOutputMutation.mutate(outputPath);
       return;
     }
     if (isScopeBlocked) {
@@ -93,7 +114,26 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
       validateMutation.mutate(request);
       return;
     }
-    startMutation.mutate(request);
+    if (!hasValidatedCurrentInputs) {
+      validateMutation.mutate(request);
+      return;
+    }
+    if (!hasCurrentBuildReview || !buildReview) {
+      const state = useBuildAuthorityStore.getState();
+      const guidedIntentId = useGuidedSession.getState().intent?.id;
+      const intentId = state.inputKey === inputKey && state.intentId && (!guidedIntentId || guidedIntentId === state.intentId)
+        ? state.intentId
+        : guidedIntentId ?? crypto.randomUUID();
+      reviewMutation.mutate({ intentId, inputKey });
+      return;
+    }
+    startMutation.mutate({ intentId: buildReview.intentId, inputKey }, {
+      onError: (buildError) => {
+        if (buildError instanceof Error && buildError.message.startsWith('REVALIDATION_REQUIRED:')) {
+          validateMutation.mutate(request);
+        }
+      },
+    });
   };
 
   const handleValidate = () => {
@@ -260,11 +300,17 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
           <Button
             type="button"
             className="min-w-0 flex-1 text-xs"
-            disabled={!canExecute || startMutation.isPending || isScopeBlocked || isCoordinationBlocked}
+            disabled={!canExecute || startMutation.isPending || reviewMutation.isPending || isScopeBlocked || isCoordinationBlocked}
             onClick={handleConvert}
           >
             <Zap className="size-3.5" aria-hidden="true" />
-            <span>{t('projectImport.convertAndBuild')}</span>
+            <span>{hasCurrentBuildReview && buildReview?.outputExists && !buildReview.overwriteApproved
+              ? t('projectImport.changeOutput')
+              : hasCurrentBuildReview
+                ? t('guided.acceptAndBuild', {
+                    defaultValue: uiLanguage.startsWith('ar') ? 'اعتماد وبناء في Revit' : 'Accept & Build in Revit',
+                  })
+                : t('projectImport.convertAndBuild')}</span>
           </Button>
 
           <Button
