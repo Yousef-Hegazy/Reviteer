@@ -20,6 +20,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
 import { isNativeHost } from '@/shared/bridge/photinoBridge';
+import { describeUserFacingError } from '@/shared/bridge/userFacingError';
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) {
@@ -116,7 +117,7 @@ export function CadIntakeSection() {
         fileInputRef.current?.click();
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('projectImport.unsupportedFormat'));
+      toast.error(describeUserFacingError(error, 'errors.unexpected', (key) => t(key)).message);
     }
   };
 
@@ -211,7 +212,7 @@ export function CadIntakeSection() {
                   onClick={() => handleRemoveFile(file.id)}
                   aria-label={t('projectImport.removeFile', { name: file.name })}
                 >
-                  <X className="size-3" />
+                  <X className="size-3" aria-hidden="true" />
                 </Button>
               </div>
 

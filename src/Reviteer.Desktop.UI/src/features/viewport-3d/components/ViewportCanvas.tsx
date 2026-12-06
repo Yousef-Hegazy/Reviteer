@@ -25,6 +25,7 @@ import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore'
 import type { GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
 import type { GeometryWorkerMessage } from '@/features/viewport-3d/workers/geometryWorker';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import { describeUserFacingError } from '@/shared/bridge/userFacingError';
 import { useShellStore } from '@/shared/stores/useShellStore';
 import { Button } from '@/shared/ui/button';
 import { Progress } from '@/shared/ui/progress';
@@ -244,13 +245,14 @@ export function ViewportCanvas() {
           ? 'ready'
           : 'empty';
 
-  const errorDetail = isQueryError
-    ? (previewQuery.error instanceof Error && previewQuery.error.message
-      ? previewQuery.error.message
-      : t('viewport.states.loadErrorDesc'))
-    : (workerState.status === 'error' && workerState.error
-      ? workerState.error
-      : t('viewport.states.workerErrorDesc'));
+  const translate = (key: string) => t(key);
+  const errorInfo = isQueryError
+    ? describeUserFacingError(previewQuery.error, 'viewport.states.loadErrorDesc', translate)
+    : describeUserFacingError(
+        workerState.status === 'error' ? workerState.error : null,
+        'viewport.states.workerErrorDesc',
+        translate,
+      );
 
   const handleRetry = () => {
     if (isCancelled) {
@@ -422,8 +424,14 @@ export function ViewportCanvas() {
                 : t('viewport.states.loadErrorTitle')}
             </p>
             <p className="text-xs whitespace-normal break-words text-muted-foreground">
-              {errorDetail}
+              {errorInfo.message}
             </p>
+            {errorInfo.detail && (
+              <details className="w-full text-start text-xs text-muted-foreground">
+                <summary className="cursor-pointer">{t('errors.details')}</summary>
+                <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono">{errorInfo.detail}</pre>
+              </details>
+            )}
             <Button
               type="button"
               size="sm"

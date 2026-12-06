@@ -63,6 +63,11 @@
       "tag": "Arriving in #38"
     }
   },
+  "errors": {
+    "ipcTimeout": "The host did not respond in time. Try again.",
+    "unexpected": "Something went wrong. Try again.",
+    "details": "Technical details"
+  },
   "projectImport": {
     "sidebarLabel": "Project import",
     "collapseSidebar": "Collapse sidebar",
