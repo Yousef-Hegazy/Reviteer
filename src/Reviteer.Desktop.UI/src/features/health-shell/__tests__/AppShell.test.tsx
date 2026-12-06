@@ -134,16 +134,22 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     renderApp();
 
     const statusTrigger = await screen.findByRole('button', { name: 'Host Status' });
-    await waitFor(() => expect(statusTrigger).toHaveTextContent('Host Ready'));
+    // Header stays calm: no technical badges or language/theme buttons outside menus.
+    expect(screen.queryByText('Host Ready')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Revit 2027/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ar' })).not.toBeInTheDocument();
 
     fireEvent.click(statusTrigger);
-    expect(await screen.findByText('0.1.0')).toBeInTheDocument();
+    expect(await screen.findByText('Host Ready')).toBeInTheDocument();
+    expect(await screen.findByText(/0\.1\.0/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Ping Host' }));
     await waitFor(() =>
       expect(photinoBridge.invoke).toHaveBeenCalledWith('ping', expect.any(Object)),
     );
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'ar' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Account & Settings' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'العربية' }));
     await waitFor(() => expect(useShellStore.getState().locale).toBe('ar'));
     expect(document.documentElement.dir).toBe('rtl');
   });

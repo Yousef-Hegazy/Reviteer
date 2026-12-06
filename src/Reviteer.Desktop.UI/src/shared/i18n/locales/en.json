@@ -14,7 +14,13 @@
     "accountSettings": "Account & Settings",
     "camera": "Viewport",
     "mode2d": "2D Plan",
-    "mode3d": "3D Orbit"
+    "mode3d": "3D Orbit",
+    "languageEnglish": "English",
+    "languageArabic": "العربية",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "paneResizeSidebar": "Resize import panel",
+    "paneResizeGuided": "Resize assistant panel"
   },
   "account": {
     "title": "Reviteer Account",
@@ -232,7 +238,8 @@
     "licenseLink": "View the ODA licence terms",
     "consentCancel": "Cancel",
     "consentAccept": "Accept and install",
-    "retry": "Retry"
+    "retry": "Retry",
+    "installConverter": "Install converter"
   },
   "viewport": {
     "projection": "Viewport projection",
@@ -545,7 +552,12 @@
     "step3": "Keep Revit open and click Retry Export below.",
     "retry": "Check Connection / Retry",
     "troubleshooting": "First-time setup / Troubleshooting",
-    "noMapped": "No layers are mapped to Revit elements yet — open Exceptions to map your walls/doors first"
+    "noMapped": "No layers are mapped to Revit elements yet — open Exceptions to map your walls/doors first",
+    "checking": "Checking...",
+    "connectedShort": "Connected",
+    "notOpenShort": "Not open",
+    "open": "Open Revit",
+    "opening": "Opening Revit..."
   },
   "standards": {
     "rail": {
@@ -853,6 +865,14 @@
     },
     "errorDetails": "Details",
     "hideErrorDetails": "Hide details",
-    "prepareRejected": "The review could not start. Check the connection, scope and AI settings, then try again."
+    "prepareRejected": "The review could not start. Check the connection, scope and AI settings, then try again.",
+    "modeGuided": "Guided",
+    "modeGuidedDesc": "Step by step, we ask when unsure",
+    "modeAdvancedDesc": "Full control of rules and layers"
+  },
+  "status": {
+    "app": "App",
+    "revit": "Revit",
+    "converter": "DWG converter"
   }
 }

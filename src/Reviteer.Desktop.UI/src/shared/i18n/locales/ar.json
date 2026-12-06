@@ -14,7 +14,13 @@
     "accountSettings": "الحساب والإعدادات",
     "camera": "منفذ العرض",
     "mode2d": "مخطط ثنائي الأبعاد",
-    "mode3d": "عرض ثلاثي الأبعاد"
+    "mode3d": "عرض ثلاثي الأبعاد",
+    "languageEnglish": "English",
+    "languageArabic": "العربية",
+    "themeLight": "فاتح",
+    "themeDark": "داكن",
+    "paneResizeSidebar": "تغيير حجم لوحة الاستيراد",
+    "paneResizeGuided": "تغيير حجم لوحة المساعد"
   },
   "account": {
     "title": "حساب Reviteer",
@@ -232,7 +238,8 @@
     "licenseLink": "عرض شروط ترخيص ODA",
     "consentCancel": "إلغاء",
     "consentAccept": "قبول وتثبيت",
-    "retry": "إعادة المحاولة"
+    "retry": "إعادة المحاولة",
+    "installConverter": "تثبيت المحوّل"
   },
   "viewport": {
     "projection": "منظور العرض",
@@ -545,7 +552,12 @@
     "step3": "أبقِ Revit مفتوحاً وانقر إعادة محاولة التصدير أدناه.",
     "retry": "تحقق من الاتصال / إعادة المحاولة",
     "troubleshooting": "الإعداد الأولي / استكشاف الأخطاء",
-    "noMapped": "لم تُعيّن أي طبقات إلى عناصر Revit بعد — افتح الاستثناءات لتعيين الجدران والأبواب أولاً"
+    "noMapped": "لم تُعيّن أي طبقات إلى عناصر Revit بعد — افتح الاستثناءات لتعيين الجدران والأبواب أولاً",
+    "checking": "جارٍ الفحص...",
+    "connectedShort": "متصل",
+    "notOpenShort": "غير مفتوح",
+    "open": "فتح Revit",
+    "opening": "جارٍ فتح Revit..."
   },
   "standards": {
     "rail": {
@@ -853,6 +865,14 @@
     },
     "errorDetails": "التفاصيل",
     "hideErrorDetails": "إخفاء التفاصيل",
-    "prepareRejected": "تعذّر بدء المراجعة. تحقّق من الاتصال والنطاق وإعدادات الذكاء الاصطناعي ثم حاول مجدداً."
+    "prepareRejected": "تعذّر بدء المراجعة. تحقّق من الاتصال والنطاق وإعدادات الذكاء الاصطناعي ثم حاول مجدداً.",
+    "modeGuided": "موجَّه",
+    "modeGuidedDesc": "خطوة بخطوة ونسألك عند الحاجة",
+    "modeAdvancedDesc": "تحكّم كامل في القواعد والطبقات"
+  },
+  "status": {
+    "app": "التطبيق",
+    "revit": "Revit",
+    "converter": "محوّل DWG"
   }
 }
