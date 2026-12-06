@@ -262,10 +262,9 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         var signatures = files.Select(path =>
         {
             var file = new FileInfo(path);
-            return new { Path = path, Length = file.Exists ? file.Length : -1, LastWrite = file.LastWriteTimeUtc };
+            return new FingerprintFileSignature(path, file.Exists ? file.Length : -1, file.LastWriteTimeUtc.Ticks);
         }).ToArray();
-        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
-        {
+        return ConversionFingerprint.Compute(new ConversionFingerprintInput(
             request.ArabicCadNormalization,
             request.CoordinationOverrides,
             request.RequireCoordinateAlignment,
@@ -274,8 +273,7 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
             settings.Tier2,
             settings.Tier3,
             settings.TextDispositions,
-            Excluded = settings.ExcludedElementIds?.Order(StringComparer.Ordinal).ToArray()
-        })));
+            settings.ExcludedElementIds?.Order(StringComparer.Ordinal).ToArray()));
     }
 
     private static void RequireFingerprint(string expected, string current)

@@ -9,6 +9,7 @@
     <Compile Include="TrustedPathGuard.test" />
     <Compile Include="InteractiveHandlers.test" />
     <Compile Include="ConversionPipeline.test" />
+    <Compile Include="ConversionFingerprint.test" />
     <Compile Include="ViewportPreviewReliability.test" />
     <Compile Include="DesktopSettingsAndBrowse.test" />
     <Compile Include="TextDispositions.test" />

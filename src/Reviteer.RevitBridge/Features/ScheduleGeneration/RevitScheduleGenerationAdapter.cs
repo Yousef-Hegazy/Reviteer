@@ -76,7 +76,7 @@ public sealed class RevitScheduleGenerationAdapter
                 }
 
                 if (string.Equals(filterSpec.Operator, "GreaterThan", StringComparison.OrdinalIgnoreCase)
-                    && double.TryParse(filterSpec.Value, out var numericValue))
+                    && double.TryParse(filterSpec.Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var numericValue))
                 {
                     schedDef.AddFilter(new ScheduleFilter(field.FieldId, ScheduleFilterType.GreaterThan, numericValue));
                 }

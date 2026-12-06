@@ -265,7 +265,7 @@ internal static class MultiStoryPlanResolver
             {
                 elevations[idx] = Math.Round(explicitElev, 3);
                 datumSources[idx] = HeightSourceTier.Extracted;
-                datumReasons[idx] = $"Explicit override ({elevations[idx]:0.##} mm)";
+                datumReasons[idx] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Explicit override ({elevations[idx]:0.##} mm)");
                 usesDefaults[idx] = false;
                 return;
             }
@@ -299,7 +299,7 @@ internal static class MultiStoryPlanResolver
             {
                 elevations[idx] = Math.Round(explicitElev, 3);
                 datumSources[idx] = HeightSourceTier.Extracted;
-                datumReasons[idx] = $"Explicit override ({elevations[idx]:0.##} mm)";
+                datumReasons[idx] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Explicit override ({elevations[idx]:0.##} mm)");
                 usesDefaults[idx] = false;
                 return;
             }
@@ -318,7 +318,7 @@ internal static class MultiStoryPlanResolver
 
             elevations[idx] = Math.Round(defaultElev, 3);
             datumSources[idx] = HeightSourceTier.ProfileDefault;
-            datumReasons[idx] = $"Profile default (+{stepMm:0.##} mm floor-to-floor)";
+            datumReasons[idx] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Profile default (+{stepMm:0.##} mm floor-to-floor)");
             usesDefaults[idx] = true;
         }
 
@@ -569,7 +569,7 @@ internal static class MultiStoryPlanResolver
                     : FloorRole.Typical;
             output.Add(new ExtractedDatumEvidence(
                 relMm,
-                $"Section band {i + 1} (+{relMm:0} mm)",
+                string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Section band {i + 1} (+{relMm:0} mm)"),
                 sourceLabel,
                 hint,
                 IsGeometricRelative: true));
