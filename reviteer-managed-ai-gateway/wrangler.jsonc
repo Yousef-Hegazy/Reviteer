@@ -4,38 +4,32 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-05",
   "compatibility_flags": [
-    "fetch_redirect_error"
+    "fetch_redirect_error",
+    "nodejs_compat"
+  ],
+  // Replace the placeholder ids below with the real ones before `wrangler deploy` (see README "Production configuration").
+  // Hyperdrive pools the PostgreSQL connection; `wrangler dev` uses DATABASE_URL from .dev.vars instead.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000",
+      "localConnectionString": "postgres://reviteer_dev:reviteer_dev@127.0.0.1:55481/reviteer_dev"
+    }
+  ],
+  // Counters for Better Auth sign-in/sign-up limits (custom rate-limit storage).
+  "kv_namespaces": [
+    {
+      "binding": "AUTH_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  // Per-IP admission limits, evaluated before any body parsing, auth or database work.
+  "ratelimits": [
+    { "name": "API_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
   ]
-  // "compatibility_flags": [
-  //   "nodejs_compat"
-  // ],
-  // "vars": {
-  //   "MY_VAR": "my-variable"
-  // },
-  // "kv_namespaces": [
-  //   {
-  //     "binding": "MY_KV_NAMESPACE",
-  //     "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-  //   }
-  // ],
-  // "r2_buckets": [
-  //   {
-  //     "binding": "MY_BUCKET",
-  //     "bucket_name": "my-bucket"
-  //   }
-  // ],
-  // "d1_databases": [
-  //   {
-  //     "binding": "MY_DB",
-  //     "database_name": "my-database",
-  //     "database_id": ""
-  //   }
-  // ],
-  // "ai": {
-  //   "binding": "AI"
-  // },
-  // "observability": {
-  //   "enabled": true,
-  //   "head_sampling_rate": 1
-  // }
+  // Secrets (set with `wrangler secret put <NAME>`, never in this file):
+  //   BETTER_AUTH_SECRET (>= 32 chars), DEEPSEEK_API_KEY
+  // Plain vars to set per environment: BETTER_AUTH_URL (https), MANAGED_AI_RATE, MANAGED_AI_JOB_CAP,
+  //   MANAGED_AI_GLOBAL_CAP, MANAGED_AI_LIVE_ENABLED, MANAGED_AI_REQUIRE_DEVICE_PROOF, MANAGED_AI_SUPER_ADMIN_EMAILS
 }

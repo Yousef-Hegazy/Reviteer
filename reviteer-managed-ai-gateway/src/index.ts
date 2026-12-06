@@ -1,17 +1,24 @@
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { Client, Pool } from 'pg'
-import { createGatewayAuth, isDevelopmentLedgerBypassEnabled } from './auth'
+import type { Pool } from 'pg'
+import { type AuthKv, createGatewayAuth, isDevelopmentLedgerBypassEnabled } from './auth'
 import { BudgetError, Ledger } from './ledger'
 import { attemptCeiling, cost, estimateInputTokens, MAX_GLOBAL_MICRO_USD, MAX_JOB_MICRO_USD,
-  MANAGED_JOB_POLICY, readRate } from './pricing'
+  MANAGED_JOB_POLICY, readRate, type Rate } from './pricing'
 import { completeDeepSeek, ProviderError, providerPayload } from './provider'
 import { recognizePage, decodePage } from './ocr'
+import { openRequestPool } from './db'
+import { parseDeviceProof } from './device'
+import { isPlausibleBearer, rateLimitGuard, type RateLimiter } from './guards'
 import { isSuperAdminEmail, resolveLiveDeepSeekKey } from './super-admin'
 
 type Bindings = {
   DATABASE_URL?: string
   HYPERDRIVE?: { connectionString: string }
+  API_RATE_LIMITER?: RateLimiter
+  AUTH_RATE_LIMITER?: RateLimiter
+  AUTH_KV?: AuthKv
+  MANAGED_AI_REQUIRE_DEVICE_PROOF?: string
   BETTER_AUTH_URL?: string
   BETTER_AUTH_SECRET?: string
   MANAGED_AI_RATE?: string
@@ -27,6 +34,9 @@ type Bindings = {
 
 const app = new Hono<{ Bindings: Bindings }>()
 app.get('/health', (c) => c.json({ status: 'ok' }))
+type AppEnv = { Bindings: Bindings }
+app.use('/api/auth/*', rateLimitGuard<AppEnv>((env) => env.AUTH_RATE_LIMITER, 'auth'))
+app.use('/v1/ai/*', rateLimitGuard<AppEnv>((env) => env.API_RATE_LIMITER, 'ai'))
 app.use('/api/auth/*', bodyLimit({ maxSize: 16_384 }))
 const standardBody = bodyLimit({ maxSize: 131_072 })
 const ocrBody = bodyLimit({ maxSize: 5_600_000 })
@@ -36,22 +46,25 @@ function connection(env: Bindings) {
   return env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL
 }
 
-async function withAuth<T>(env: Bindings, action: (auth: ReturnType<typeof createGatewayAuth>) => Promise<T>) {
-  const url = connection(env)
-  if (!url || !env.BETTER_AUTH_URL || !env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32) {
-    throw new BudgetError('authentication_unavailable', 403)
-  }
+function authFor(env: Bindings, pool: Pool) {
   const allowSignUp = env.MANAGED_AI_ALLOW_SIGNUP === '1'
     || new URL(env.BETTER_AUTH_URL ?? 'https://invalid.invalid').hostname === '127.0.0.1'
-  const pool = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 5000 })
+  return createGatewayAuth(pool, env.BETTER_AUTH_URL!, env.BETTER_AUTH_SECRET!, allowSignUp, env.AUTH_KV)
+}
+
+function authConfigured(env: Bindings) {
+  return !!connection(env) && !!env.BETTER_AUTH_URL && !!env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length >= 32
+}
+
+app.all('/api/auth/*', async (c) => {
+  if (!authConfigured(c.env)) throw new BudgetError('authentication_unavailable', 403)
+  const pool = openRequestPool(connection(c.env)!)
   try {
-    return await action(createGatewayAuth(pool, env.BETTER_AUTH_URL, env.BETTER_AUTH_SECRET, allowSignUp))
+    return await authFor(c.env, pool).handler(c.req.raw)
   } finally {
     await pool.end()
   }
-}
-
-app.all('/api/auth/*', (c) => withAuth(c.env, (auth) => auth.handler(c.req.raw)))
+})
 
 const budgetApi = new Hono<{ Bindings: Bindings }>()
 const identifier = /^[a-zA-Z0-9_.:-]{1,128}$/
@@ -85,7 +98,7 @@ function requestedBudget(body: Record<string, unknown>, jobId: string) {
 
 budgetApi.post('/:operation', async (c) => {
   const operation = c.req.param('operation')
-  if (!['status', 'quote', 'reserve', 'close', 'chat', 'ocr'].includes(operation)) return c.notFound()
+  if (!['status', 'quote', 'reserve', 'close', 'chat', 'ocr', 'enroll'].includes(operation)) return c.notFound()
   const env = c.env
   const url = connection(env)
   let rate: ReturnType<typeof readRate>
@@ -107,12 +120,30 @@ budgetApi.post('/:operation', async (c) => {
   const globalCap = capsAvailable ? Math.min(configuredGlobalCap, MAX_GLOBAL_MICRO_USD) : MAX_GLOBAL_MICRO_USD
   const authorization = c.req.header('Authorization')
   const deviceHash = c.req.header('X-Reviteer-Device-Hash')
-  if (!authorization?.startsWith('Bearer ') || !deviceHash || !/^[a-f0-9]{64}$/.test(deviceHash)) {
+  // Cheap rejection before any database connection is opened.
+  if (!isPlausibleBearer(authorization) || !deviceHash || !/^[a-f0-9]{64}$/.test(deviceHash)) {
     return c.json({ reason: 'session_required' }, 401)
   }
-  const session = await withAuth(env, (auth) => auth.api.getSession({
-    headers: new Headers({ authorization }),
-  }))
+  if (!authConfigured(env)) throw new BudgetError('authentication_unavailable', 403)
+  // A single Hyperdrive-backed connection serves auth first, then the ledger.
+  const pool = openRequestPool(url)
+  try {
+    return await handleAuthenticated(c, pool, { operation, authorization, deviceHash, rate, jobCap, globalCap })
+  } finally {
+    await pool.end()
+  }
+})
+
+type RequestContext = Context<AppEnv, '/:operation'>
+type Admission = {
+  operation: string; authorization: string; deviceHash: string
+  rate: Rate; jobCap: number; globalCap: number
+}
+
+async function handleAuthenticated(c: RequestContext, pool: Pool, admission: Admission) {
+  const { operation, authorization, deviceHash, rate, jobCap, globalCap } = admission
+  const env = c.env
+  const session = await authFor(env, pool).api.getSession({ headers: new Headers({ authorization }) })
   if (!session) return c.json({ reason: 'session_required' }, 401)
 
   const superAdmin = isDevelopmentLedgerBypassEnabled(env.MANAGED_AI_ENVIRONMENT,
@@ -152,11 +183,18 @@ budgetApi.post('/:operation', async (c) => {
     }
   }
 
-  const identity = { accountId: session.user.id, deviceHash }
-  const client = superAdmin ? null : new Client({ connectionString: url, connectionTimeoutMillis: 5000 })
+  const identity = {
+    accountId: session.user.id, deviceHash,
+    proof: parseDeviceProof(c.req.header('X-Reviteer-Device-Proof'), deviceHash, operation),
+    requireProof: env.MANAGED_AI_REQUIRE_DEVICE_PROOF === '1',
+  }
+  const client = superAdmin ? null : await pool.connect()
   try {
-    if (client) await client.connect()
     const ledger = client ? new Ledger(client, rate, jobCap, globalCap) : null
+    if (operation === 'enroll') {
+      if (!ledger) return c.json({ reason: 'enrollment_unavailable' }, 409)
+      return c.json(await ledger.enrollDevice(identity))
+    }
     if (operation === 'status') {
       const statusSummary = await ledger!.status(identity)
       return c.json(statusSummary)
@@ -267,9 +305,9 @@ budgetApi.post('/:operation', async (c) => {
       if (!settled) await ledger.settle(identity, jobId, attemptId, ceiling).catch(() => undefined)
     }
   } finally {
-    if (client) await client.end()
+    client?.release()
   }
-})
+}
 
 app.route('/v1/ai', budgetApi)
 app.onError((error, c) => {

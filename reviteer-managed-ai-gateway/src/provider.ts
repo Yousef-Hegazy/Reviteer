@@ -57,20 +57,64 @@ export async function completeDeepSeek(key: string, payload: Record<string, unkn
   }
 }
 
+const roles = new Set(['system', 'user', 'assistant', 'tool'])
+const MAX_MESSAGES = 256
+const MAX_TOOLS = 32
+const MAX_TOOLS_BYTES = 65_536
+const toolName = /^[a-zA-Z0-9_-]{1,64}$/
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function invalidChat(): never {
+  throw new BudgetError('invalid_chat_request', 400)
+}
+
+function validToolCall(call: unknown) {
+  return isObject(call) && call.type === 'function' && typeof call.id === 'string' && call.id.length > 0
+    && call.id.length <= 128 && isObject(call.function) && typeof call.function.name === 'string'
+    && toolName.test(call.function.name) && typeof call.function.arguments === 'string'
+}
+
+/** Forwards only whitelisted fields of well-formed messages, so malformed requests never reach the paid provider. */
+function sanitizeMessage(message: unknown) {
+  if (!isObject(message) || typeof message.role !== 'string' || !roles.has(message.role)) invalidChat()
+  const { role, content, tool_calls: toolCalls, tool_call_id: toolCallId } = message
+  const hasCalls = toolCalls !== undefined
+  if (hasCalls && (role !== 'assistant' || !Array.isArray(toolCalls) || !toolCalls.length
+    || toolCalls.length > MAX_TOOLS || !toolCalls.every(validToolCall))) invalidChat()
+  if (typeof content !== 'string' && !(content === null && role === 'assistant' && hasCalls)) invalidChat()
+  if (role === 'tool' && (typeof toolCallId !== 'string' || !toolCallId || toolCallId.length > 128)) invalidChat()
+  if (role !== 'tool' && toolCallId !== undefined) invalidChat()
+  return {
+    role,
+    content,
+    ...(hasCalls ? { tool_calls: toolCalls } : {}),
+    ...(role === 'tool' ? { tool_call_id: toolCallId } : {}),
+  }
+}
+
+function validTools(tools: unknown) {
+  if (tools === undefined) return undefined
+  if (!Array.isArray(tools) || tools.length > MAX_TOOLS
+    || !tools.every((tool) => isObject(tool) && tool.type === 'function' && isObject(tool.function)
+      && typeof tool.function.name === 'string' && toolName.test(tool.function.name))
+    || new TextEncoder().encode(JSON.stringify(tools)).length > MAX_TOOLS_BYTES) invalidChat()
+  return tools
+}
+
 export function providerPayload(body: Record<string, unknown>, model: string, output: number) {
   if (body.model !== model || !Array.isArray(body.messages) || !body.messages.length
-    || (body.tools !== undefined && (!Array.isArray(body.tools)
-      || body.tools.length > 32 || body.tools.some((tool) => !tool || tool.type !== 'function')))) {
-    throw new BudgetError('invalid_chat_request', 400)
-  }
+    || body.messages.length > MAX_MESSAGES) invalidChat()
+  const messages = body.messages.map(sanitizeMessage)
+  const tools = validTools(body.tools)
   if (body.toolChoice !== undefined && typeof body.toolChoice !== 'string'
-    && (body.toolChoice === null || typeof body.toolChoice !== 'object')) {
-    throw new BudgetError('invalid_chat_request', 400)
-  }
+    && !isObject(body.toolChoice)) invalidChat()
   return {
     model,
-    messages: body.messages,
-    tools: body.tools,
+    messages,
+    tools,
     tool_choice: body.toolChoice,
     max_tokens: output,
     response_format: { type: body.responseFormat === 'json_object' ? 'json_object' : 'text' },

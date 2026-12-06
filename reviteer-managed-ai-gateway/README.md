@@ -46,3 +46,11 @@ For a provisioned Windows pilot account, `REVITEER_MANAGED_AI_SESSION_FILE` poin
 ### Desktop gateway URL
 
 Release desktop builds pin the gateway host at build time: pass `-p:ManagedAiGatewayDefaultUrl=https://<gateway-host>` (empty by default, so an unset Release build reports "no gateway URL configured" and contacts nothing). Environment overrides apply to Debug builds only.
+
+### Deployment bindings and secrets
+
+`wrangler.jsonc` enables `nodejs_compat` and declares `HYPERDRIVE` (pooled PostgreSQL; replace the placeholder id with `wrangler hyperdrive create`), `AUTH_KV` (Better Auth rate-limit counters; replace the placeholder id), and the `API_RATE_LIMITER` / `AUTH_RATE_LIMITER` per-IP rate-limit bindings. Set secrets with `wrangler secret put BETTER_AUTH_SECRET` and `wrangler secret put DEEPSEEK_API_KEY`; set the other `MANAGED_AI_*` values as vars. Verify with `pnpm exec wrangler deploy --dry-run`. Unauthenticated traffic is limited per IP and rejected on a malformed bearer token before any database connection opens; one pooled connection serves auth and the ledger per request.
+
+### Device enrollment
+
+`POST /v1/ai/enroll` (valid session and matching device hash) returns a random `deviceKey` once. Afterwards every request must send `X-Reviteer-Device-Proof: <unix-seconds>.<hex HMAC-SHA256(deviceKey, "<unix-seconds>.<deviceHash>.<operation>")>` (5 minute skew). Set `MANAGED_AI_REQUIRE_DEVICE_PROOF=1` to also refuse accounts that have not enrolled. Apply migration `0003_device_key.sql`. The desktop must store the key with DPAPI and send the header (not yet wired in the desktop client).
