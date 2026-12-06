@@ -42,6 +42,8 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
     private HashSet<string>? _usedLevelNames;
     private HashSet<long>? _claimedLevelIds;
     private HashSet<string>? _usedGridNames;
+    private readonly Dictionary<long, ViewPlan> _planByLevelId = [];
+    private readonly List<PendingRoom> _pendingRooms = [];
 
     public LiveModelBuildDocument(Document doc, RevitFailureProcessor processor, IFailureCaptureSink failures, DocumentGenerationOptions? documentOptions, Reviteer.Contracts.ProjectInfo? projectInfo = null, SemanticBuildingModel? model = null)
     {
@@ -132,6 +134,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
                 }
             }
 
+            if (pass.Pass == ModelBuildPass.Rooms) FinalizeRooms();
             var status = tx.Commit();
             if (status != TransactionStatus.Committed) throw new InvalidOperationException($"{pass.Pass} transaction rolled back ({status}).");
             var createdCount = ReconcilePassElements(pass.Pass, passCreated, ids, _warnings);
@@ -320,6 +323,8 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         _usedLevelNames = null;
         _claimedLevelIds = null;
         _usedGridNames = null;
+        _planByLevelId.Clear();
+        _pendingRooms.Clear();
         _typeLookup.ResetPassCaches();
     }
 

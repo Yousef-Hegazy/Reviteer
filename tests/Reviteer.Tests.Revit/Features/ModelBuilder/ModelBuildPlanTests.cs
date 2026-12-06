@@ -34,6 +34,26 @@ public sealed class ModelBuildPlanTests
     }
 
     [Fact]
+    public void UnsupportedElementPasses_ReportBeamsRampsAndCeilingsAsSkipped()
+    {
+        var square = new Point2[] { new(0, 0), new(1000, 0), new(1000, 1000), new(0, 1000) };
+        var model = new SemanticBuildingModel
+        {
+            Levels = [new("a", "A", 0)],
+            Beams = [new("b1", "a", new(0, 0, 0), new(1000, 0, 0), 200, 400)],
+            Ramps = [new("r1", "a", square, 1000, 200), new("r2", "a", square, 1000, 200)],
+            Ceilings = [new("c1", "a", square, 2700, 20)]
+        };
+
+        var passes = Reviteer.RevitBridge.Features.ModelBuilder.ModelBuilder.UnsupportedElementPasses(model);
+
+        Assert.Equal(["Beams", "Ramps", "Ceilings"], passes.Select(p => p.PassName));
+        Assert.Equal([1, 2, 1], passes.Select(p => p.SkippedCount));
+        Assert.All(passes, p => { Assert.Equal(0, p.CreatedCount); Assert.Single(p.Warnings); });
+        Assert.Empty(Reviteer.RevitBridge.Features.ModelBuilder.ModelBuilder.UnsupportedElementPasses(new SemanticBuildingModel()));
+    }
+
+    [Fact]
     public void RejectsDuplicateIdsAndUnknownReferences()
     {
         Assert.Throws<ArgumentException>(() => ModelBuildPlan.Create(new SemanticBuildingModel

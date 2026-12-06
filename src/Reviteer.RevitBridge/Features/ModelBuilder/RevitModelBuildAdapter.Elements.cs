@@ -354,6 +354,10 @@ internal sealed partial class LiveModelBuildDocument
                 return null;
             }
 
+            var stairTxOptions = tx.GetFailureHandlingOptions();
+            new RevitFailuresPreprocessor(_processor).ConfigureFailureHandling(stairTxOptions);
+            tx.SetFailureHandlingOptions(stairTxOptions);
+
             try
             {
                 if (_doc.GetElement(stairId) is Stairs stairsElem)
@@ -631,35 +635,14 @@ internal sealed partial class LiveModelBuildDocument
 
         var location = InteriorPointFeet(loop.Vertices);
         var room = _doc.Create.NewRoom(level, new UV(location.X, location.Y));
-        _doc.Regenerate();
         if (room is null)
         {
             throw new InvalidOperationException($"Room {x.Id} could not be created.");
         }
 
-        if (room.Area <= 0)
-        {
-            using var boundaryTransaction = new SubTransaction(_doc);
-            if (boundaryTransaction.Start() == TransactionStatus.Started)
-            {
-                try
-                {
-                    RevitDocumentationHelper.AddRoomBoundaries(_doc, level, loop.Vertices, _sanitizer.MinCurveLengthFeet, x.Id, _warnings);
-                    _doc.Regenerate();
-                    boundaryTransaction.Commit();
-                }
-                catch (Exception ex)
-                {
-                    if (boundaryTransaction.GetStatus() == TransactionStatus.Started) boundaryTransaction.RollBack();
-                    _warnings.Add($"Room {x.Id}: could not create separation lines: {ex.Message}");
-                }
-            }
-
-            if (room.Area <= 0)
-            {
-                _warnings.Add($"Room {x.Id} remains unenclosed after adding separation lines.");
-            }
-        }
+        // Area checks and separation-line repair are deferred to FinalizeRooms so the pass
+        // regenerates once instead of once per room.
+        _pendingRooms.Add(new PendingRoom(room, level, loop.Vertices, x.Id));
 
         var safeName = ElementNameResolver.SanitizeRevitName(x.Name, "Room");
         RevitParameterHelper.TrySetName(room, safeName, "Room", $"Room {x.Id}", _warnings);
@@ -667,6 +650,57 @@ internal sealed partial class LiveModelBuildDocument
         var safeNumber = ElementNameResolver.SanitizeRevitName(desiredNumber, "Room");
         RevitParameterHelper.TrySetString(room, BuiltInParameter.ROOM_NUMBER, safeNumber, $"Room {x.Id}", _warnings, "Number");
         return (x.Id, room);
+    }
+
+    private sealed record PendingRoom(Room Room, Level Level, IReadOnlyList<SanitizedPoint3Feet> Vertices, string Id);
+
+    private void FinalizeRooms()
+    {
+        if (_pendingRooms.Count == 0) return;
+        _doc.Regenerate();
+        var repaired = false;
+        foreach (var pending in _pendingRooms)
+        {
+            if (!pending.Room.IsValidObject || pending.Room.Area > 0) continue;
+            using var boundaryTransaction = new SubTransaction(_doc);
+            if (boundaryTransaction.Start() == TransactionStatus.Started)
+            {
+                try
+                {
+                    RevitDocumentationHelper.AddRoomBoundaries(_doc, pending.Level, pending.Vertices, _sanitizer.MinCurveLengthFeet, pending.Id, _warnings, GetFloorPlan(pending.Level));
+                    boundaryTransaction.Commit();
+                    repaired = true;
+                }
+                catch (Exception ex)
+                {
+                    if (boundaryTransaction.GetStatus() == TransactionStatus.Started) boundaryTransaction.RollBack();
+                    _warnings.Add($"Room {pending.Id}: could not create separation lines: {ex.Message}");
+                }
+            }
+        }
+
+        if (repaired) _doc.Regenerate();
+        foreach (var pending in _pendingRooms)
+        {
+            if (pending.Room.IsValidObject && pending.Room.Area <= 0)
+            {
+                _warnings.Add($"Room {pending.Id} remains unenclosed after adding separation lines.");
+            }
+        }
+
+        _pendingRooms.Clear();
+    }
+
+    private ViewPlan GetFloorPlan(Level level)
+    {
+        if (_planByLevelId.TryGetValue(level.Id.Value, out var cached) && cached.IsValidObject)
+        {
+            return cached;
+        }
+
+        var plan = RevitDocumentationHelper.GetOrCreateFloorPlan(_doc, level, _warnings);
+        _planByLevelId[level.Id.Value] = plan;
+        return plan;
     }
 
     private (string Key, Element Element)? CreateTextNoteItem(TextNoteElement x, IDictionary<string, long> ids)
@@ -689,7 +723,7 @@ internal sealed partial class LiveModelBuildDocument
             return null;
         }
 
-        var plan = RevitDocumentationHelper.GetOrCreateFloorPlan(_doc, level, _warnings);
+        var plan = GetFloorPlan(level);
         var textType = _typeLookup.ResolveTextNoteType(x.HeightMm, plan.Scale);
         if (textType is null)
         {
