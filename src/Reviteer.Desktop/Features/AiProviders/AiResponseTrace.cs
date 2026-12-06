@@ -10,6 +10,9 @@ public sealed class AiResponseTrace : IDisposable
     private const int MaxTextCharacters = 65_536;
     private const long MaxFileBytes = 8 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public static readonly TimeSpan RetentionAge = TimeSpan.FromDays(7);
+    public const int RetentionMaxFiles = 20;
+    private readonly string directory;
     private readonly string optInPath;
     private readonly string logPath;
     private readonly SemaphoreSlim writeGate = new(1, 1);
@@ -18,9 +21,38 @@ public sealed class AiResponseTrace : IDisposable
     {
         directory ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Reviteer", "Diagnostics", "ai-responses");
+        this.directory = directory;
         optInPath = Path.Combine(directory, "enabled");
         logPath = Path.Combine(directory, $"responses-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmssfff}-{Environment.ProcessId}.jsonl");
     }
+
+    /// <summary>True when the opt-in marker exists and AI responses are being captured to disk.</summary>
+    public Task<bool> IsCaptureEnabledAsync(CancellationToken cancellationToken) =>
+        Task.Run(() => File.Exists(optInPath), cancellationToken);
+
+    /// <summary>Deletes trace files older than the retention age and keeps only the newest files beyond the count cap.</summary>
+    public Task SweepAsync(CancellationToken cancellationToken, DateTimeOffset? now = null) => Task.Run(() =>
+    {
+        try
+        {
+            if (!Directory.Exists(directory)) return;
+            var cutoff = (now ?? DateTimeOffset.UtcNow) - RetentionAge;
+            var files = new DirectoryInfo(directory).EnumerateFiles("responses-*.jsonl")
+                .Where(f => !string.Equals(f.FullName, logPath, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .ToList();
+            for (var index = 0; index < files.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (index >= RetentionMaxFiles - 1 || files[index].LastWriteTimeUtc < cutoff.UtcDateTime)
+                    files[index].Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Retention is best effort; a locked file is retried on the next start.
+        }
+    }, cancellationToken);
 
     public async Task RecordAsync(AiChatCompletionRequest request, AiProviderExecutionContext context,
         AiChatCompletionResult result, CancellationToken cancellationToken)

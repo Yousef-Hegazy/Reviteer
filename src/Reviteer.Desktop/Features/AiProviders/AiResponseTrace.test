@@ -100,6 +100,33 @@ public sealed class AiResponseTraceTests : IDisposable
             Directory.Delete(directory, recursive: true);
     }
 
+    [Fact]
+    public async Task SweepRemovesExpiredAndOverflowTraceFilesButKeepsRecentOnes()
+    {
+        Directory.CreateDirectory(directory);
+        var now = DateTimeOffset.UtcNow;
+        var old = Path.Combine(directory, "responses-old.jsonl");
+        await File.WriteAllTextAsync(old, "x", TestContext.Current.CancellationToken);
+        File.SetLastWriteTimeUtc(old, now.UtcDateTime - AiResponseTrace.RetentionAge - TimeSpan.FromDays(1));
+        for (var i = 0; i < AiResponseTrace.RetentionMaxFiles + 5; i++)
+        {
+            var recent = Path.Combine(directory, $"responses-recent-{i:00}.jsonl");
+            await File.WriteAllTextAsync(recent, "x", TestContext.Current.CancellationToken);
+            File.SetLastWriteTimeUtc(recent, now.UtcDateTime - TimeSpan.FromMinutes(i));
+        }
+        var unrelated = Path.Combine(directory, "enabled");
+        await File.WriteAllTextAsync(unrelated, "", TestContext.Current.CancellationToken);
+
+        using var trace = new AiResponseTrace(directory);
+        Assert.True(await trace.IsCaptureEnabledAsync(TestContext.Current.CancellationToken));
+        await trace.SweepAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(File.Exists(old));
+        Assert.Equal(AiResponseTrace.RetentionMaxFiles - 1, Directory.GetFiles(directory, "responses-*.jsonl").Length);
+        Assert.True(File.Exists(Path.Combine(directory, "responses-recent-00.jsonl")));
+        Assert.True(File.Exists(unrelated));
+    }
+
     private sealed class ResponseFixtureClient(string content) : IAiProviderClient
     {
         public bool CanHandle(AiProviderKind providerKind) => providerKind == AiProviderKind.ManagedDeepSeek;

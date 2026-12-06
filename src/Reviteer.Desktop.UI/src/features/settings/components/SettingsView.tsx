@@ -1,6 +1,7 @@
 import { Check, Download, Globe, ShieldCheck, SunMoon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { AiTraceNotice } from '@/features/settings/components/AiTraceNotice';
 import { EnvironmentHealthSettings } from '@/features/environment-health/components/EnvironmentHealth';
 import { type LocaleCode, useShellStore } from '@/shared/stores/useShellStore';
 import { type ThemeMode } from '@/shared/theme/applyTheme';
@@ -360,6 +361,7 @@ export function SettingsView() {
 
         <div className="space-y-6">
           <EnvironmentHealthSettings />
+          <AiTraceNotice />
 
           <Alert>
             <ShieldCheck className="h-4 w-4" aria-hidden="true" />
