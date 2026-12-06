@@ -13,6 +13,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Reviteer.Tests.Revit" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Reviteer.Contracts\Reviteer.Contracts.csproj" />
   </ItemGroup>
 

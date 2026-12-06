@@ -13,6 +13,7 @@ internal static class PipeFrameCodec
     public static async Task<IpcRequestEnvelope?> ReadRequestAsync(
         Stream stream,
         int maxPayloadBytes,
+        TimeSpan idleTimeout,
         CancellationToken cancellationToken)
     {
         var header = new byte[HeaderSize];
@@ -20,9 +21,21 @@ internal static class PipeFrameCodec
 
         while (bytesRead < HeaderSize)
         {
-            var read = await stream.ReadAsync(
-                header.AsMemory(bytesRead, HeaderSize - bytesRead),
-                cancellationToken).ConfigureAwait(false);
+            int read;
+            using (var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                idleCts.CancelAfter(idleTimeout);
+                try
+                {
+                    read = await stream.ReadAsync(
+                        header.AsMemory(bytesRead, HeaderSize - bytesRead),
+                        idleCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException("IPC connection idle timeout.");
+                }
+            }
 
             if (read == 0)
             {
@@ -47,7 +60,18 @@ internal static class PipeFrameCodec
         var rentedBuffer = ArrayPool<byte>.Shared.Rent(payloadLength);
         try
         {
-            await stream.ReadExactlyAsync(rentedBuffer.AsMemory(0, payloadLength), cancellationToken).ConfigureAwait(false);
+            using (var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                bodyCts.CancelAfter(idleTimeout);
+                try
+                {
+                    await stream.ReadExactlyAsync(rentedBuffer.AsMemory(0, payloadLength), bodyCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException("IPC frame body read timed out.");
+                }
+            }
 
             var envelope = JsonSerializer.Deserialize(
                 rentedBuffer.AsSpan(0, payloadLength),

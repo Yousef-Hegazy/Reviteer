@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Reviteer.RevitBridge.Features.DimensionAndTag;
 using Reviteer.RevitBridge.Features.ExecutionHost;
 using Reviteer.RevitBridge.Features.ModelBuilder;
@@ -27,7 +28,7 @@ public static class NamedPipeServerRegistration
         configure?.Invoke(options);
         options.Validate();
 
-        services.AddLogging();
+        services.AddLogging(logging => logging.AddProvider(new BridgeFileLoggerProvider(options.LogDirectory)));
         services.AddExecutionHost();
         services.AddViewGeneration();
         services.AddScheduleGeneration();
