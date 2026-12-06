@@ -671,7 +671,7 @@ public sealed class MultiStoryLivePathTests
     private sealed class MultiStoryFixture : IDisposable
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("reviteer-multistory-").FullName;
-        public string ProfilePath => Path.Combine(Root, "profile.json");
+        public string ProfilePath => Path.Combine(Root, "profile.reviteer-profile.json");
         public string OutputPath => Path.Combine(Root, "out.rvt");
         public TrustedPathGuard Guard { get; }
 

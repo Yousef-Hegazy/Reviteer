@@ -34,7 +34,7 @@ public sealed partial class AcceptanceMatrixTests
         RepoRoot, "tests", "Reviteer.Tests.Golden", "Fixtures", "KsaRegression");
 
     private static string ShippedProfile => Path.Combine(
-        RepoRoot, "src", "Reviteer.Desktop", "Profiles", "metric-residential.json");
+        RepoRoot, "src", "Reviteer.Desktop", "Profiles", "metric-residential.reviteer-profile.json");
 
     private static string GlobalAiaProfile => Path.Combine(
         RepoRoot, "src", "Reviteer.Standards", "Features", "KsaPresets", "Packs", "global-aia-metric.reviteer-profile.json");

@@ -399,7 +399,7 @@ public sealed class ScopedMcpTests
 
             var cad1 = Path.Combine(cadDir, "plan1.dxf");
             var cad2 = Path.Combine(cadDir, "plan2.dxf");
-            var profile = Path.Combine(profDir, "firm.json");
+            var profile = Path.Combine(profDir, "firm.reviteer-profile.json");
             var out1 = Path.Combine(outDir, "out1.rvt");
             var out2 = Path.Combine(outDir, "out2.rvt");
             await File.WriteAllTextAsync(cad1, "dxf1", ct);

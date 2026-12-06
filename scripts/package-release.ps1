@@ -37,7 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Reviteer.Desktop publish failed.' }
 foreach ($required in @(
     'Reviteer.Desktop.exe',
     'wwwroot\index.html',
-    'Profiles\metric-residential.json',
+    'Profiles\metric-residential.reviteer-profile.json',
     'templates\reviteer-starter-metric.rte'
 )) {
     $path = Join-Path $desktopOut $required

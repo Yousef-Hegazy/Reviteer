@@ -61,7 +61,7 @@ public sealed class StandardsProfileStore
 
         if (Directory.Exists(userProfilesDirectory))
         {
-            var files = Directory.EnumerateFiles(userProfilesDirectory, "*.json", SearchOption.TopDirectoryOnly)
+            var files = Directory.EnumerateFiles(userProfilesDirectory, "*.reviteer-profile.json", SearchOption.TopDirectoryOnly)
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
 
             foreach (var file in files)

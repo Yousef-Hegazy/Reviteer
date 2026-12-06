@@ -54,7 +54,7 @@ $shippedIndex = Join-Path $desktopDir 'wwwroot\index.html'
 $shippedProfiles = Join-Path $desktopDir 'Profiles'
 $shippedTemplates = Join-Path $desktopDir 'templates'
 
-foreach ($required in @($hostExe, $packagedExe, $shippedIndex, (Join-Path $shippedProfiles 'metric-residential.json'), (Join-Path $shippedTemplates 'reviteer-starter-metric.rte'))) {
+foreach ($required in @($hostExe, $packagedExe, $shippedIndex, (Join-Path $shippedProfiles 'metric-residential.reviteer-profile.json'), (Join-Path $shippedTemplates 'reviteer-starter-metric.rte'))) {
     if (-not (Test-Path -LiteralPath $required)) {
         throw "Missing packaged smoke artifact: $required"
     }
