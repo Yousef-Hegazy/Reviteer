@@ -219,7 +219,7 @@ it('does not expose Review conversion for an invalid ReadyForApproval snapshot',
   expect(screen.queryByRole('button', { name: 'Review conversion' })).not.toBeInTheDocument();
 });
 
-it('shows a managed quote before the user confirms the paid review run', async () => {
+it('auto-runs the review once consent is granted and the managed quote is admitted', async () => {
   let runCalls = 0;
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
@@ -247,12 +247,9 @@ it('shows a managed quote before the user confirms the paid review run', async (
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
-  expect(await screen.findByText('$0.0015')).toBeInTheDocument();
+  await waitFor(() => expect(runCalls).toBe(1));
   expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'prepare' }), 120_000);
-  expect(runCalls).toBe(0);
-  fireEvent.click(screen.getByRole('button', { name: 'Run AI review' }));
-  await waitFor(() => expect(runCalls).toBe(1));
 });
 
 it('does not treat a provider-reported buildJobId as a host-accepted Revit job', async () => {

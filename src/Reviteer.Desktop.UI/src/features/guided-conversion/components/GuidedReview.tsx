@@ -3,18 +3,20 @@ import { useEffect, useRef, useState } from 'react';
 import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { type GuidedProvider, useGuidedQuestions, useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
 import { AnsweredQuestionHistory } from '@/features/guided-conversion/components/AnsweredQuestionHistory';
+import { GuidedRecoveryCard } from '@/features/guided-conversion/components/GuidedRecoveryCard';
 import { GuidedBuildPlanSummary } from '@/features/guided-conversion/components/GuidedBuildPlanSummary';
 import { GuidedProviderFields } from '@/features/guided-conversion/components/GuidedProviderFields';
 import { QuestionCard } from '@/features/guided-conversion/components/QuestionCard';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
-import type { GuidedIntentReason, GuidedIntentSnapshot } from '@/shared/contracts/generated';
+import type { GuidedIntentReason, GuidedIntentSnapshot, GuidedRecoveryAction } from '@/shared/contracts/generated';
 import { getLocaleDirection, type LocaleCode } from '@/shared/stores/useShellStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/shared/ui/dialog';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 
@@ -134,7 +136,7 @@ export function GuidedReview({
   const answered = records.filter((record) => Boolean(record.chosenOptionId));
   const completedIds = new Set(records.filter((record) =>
     record.chosenOptionId && (record.status === 'Resolved' || record.status === 'Deferred'))
-    .map((record) => record.question.id));
+    .map((record) => record.decisionId));
   const eligible = records.filter((record) => record.status === 'Open' &&
     record.question.dependencyIds.every((id) => completedIds.has(id)));
   const active = snapshot?.state === 'AwaitingAnswer' && snapshot.nextAction === 'AnswerQuestion'
@@ -147,7 +149,8 @@ export function GuidedReview({
     snapshot.unresolvedDecisions.length === 0);
   const invalidPlan = snapshot?.state === 'ReadyForApproval' && !canReview;
   const needsRecovery = snapshot?.state === 'AdvancedRequired' || snapshot?.state === 'Retryable' ||
-    snapshot?.state === 'Failed' || snapshot?.state === 'Cancelled' || invalidPlan;
+    snapshot?.state === 'Failed' || snapshot?.state === 'Cancelled' ||
+    snapshot?.state === 'SimplifiedRecovery' || invalidPlan;
   const busy = mutation.isPending || answer.isPending || preparing;
   const authPending = provider?.providerKind === 'ManagedDeepSeek' && account.isLoading && account.data === undefined;
   const canSend = canPrepare && (connected ? Boolean(provider) && !authPending : !ready);
@@ -232,13 +235,34 @@ export function GuidedReview({
     const preparedIntent = { id: crypto.randomUUID(), revision: prep.revision, provider };
     try {
       const result = await mutation.mutateAsync({ kind: 'prepare', consent: true, intent: preparedIntent });
-      if (provider.providerKind !== 'ManagedDeepSeek' && result?.current) {
+      if (!result?.current) {
+        setPrepareError(prepareRejectedText(result));
+        return;
+      }
+      const quoteAdmitted = provider.providerKind !== 'ManagedDeepSeek' ||
+        (result.budget?.status === 'Admitted' && result.budget.estimatedMicroUsd != null &&
+          result.budget.remainingJobs != null);
+      if (quoteAdmitted) {
         await mutation.mutateAsync({ kind: 'run', locale: language, note: note.trim() || undefined });
         setNote('');
       }
     } catch {
       // Host state and mutation error render recovery details.
     }
+  }
+
+  function prepareRejectedText(result: GuidedIntentSnapshot | undefined) {
+    if (!result) return t('guided.prepareRejected');
+    const key = currentReasonKey(result);
+    return key === 'guided.needsAdvanced' ? t('guided.prepareRejected') : t(key);
+  }
+
+  function recoveryAction(action: GuidedRecoveryAction) {
+    if (action === 'RecheckDrawing') {
+      retry();
+      return;
+    }
+    void handoff();
   }
 
   function runReview() {
@@ -276,6 +300,11 @@ export function GuidedReview({
     }
     setMode('advanced');
   }
+
+  const showRecoveryCard = snapshot?.state === 'SimplifiedRecovery' && snapshot.simplifiedRecovery &&
+    !stale && !prepareError && !mutation.isError && !answer.isError;
+  const errorDetail = !stale ? snapshot?.errorDetail : null;
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const recoveryText = prepareError
     ? prepareError
@@ -401,7 +430,22 @@ export function GuidedReview({
       {(stale || needsRecovery || prepareError || mutation.isError || answer.isError || hostSnapshot.isError) && (
         <div ref={recoveryRef} tabIndex={-1} className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Alert><AlertDescription>
-            {stale ? t('guided.stale') : recoveryText}
+            {stale ? t('guided.stale') : showRecoveryCard && snapshot?.simplifiedRecovery
+              ? <GuidedRecoveryCard t={t} recovery={snapshot.simplifiedRecovery} disabled={busy || !connected || !ready}
+                onAction={recoveryAction} />
+              : recoveryText}
+            {errorDetail && (
+              <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="mt-2">
+                <CollapsibleTrigger asChild>
+                  <Button type="button" variant="ghost" size="sm">
+                    {detailsOpen ? t('guided.hideErrorDetails') : t('guided.errorDetails')}
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p dir="auto" className="mt-1 break-words text-xs text-muted-foreground">{errorDetail}</p>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </AlertDescription></Alert>
           {needsStatusRefresh && (
             <Button ref={retryRef} type="button" variant="outline" className="mt-2"

@@ -19,7 +19,7 @@ vi.mock('@/features/guided-conversion/components/GuidedProviderFields', () => ({
   },
 }));
 
-const questions = [makeQuestion(1), makeQuestion(2, ['q-1'])];
+const questions = [makeQuestion(1), makeQuestion(2, ['decision-q-1'])];
 const openQuestionRecords = questions.map((item) => makeRecord(item));
 
 function renderReview() {

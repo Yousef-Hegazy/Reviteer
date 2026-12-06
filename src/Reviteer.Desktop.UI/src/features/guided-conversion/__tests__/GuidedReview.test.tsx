@@ -92,9 +92,7 @@ it('shows the managed quote after prepare and requires a separate run action', a
     expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
       expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
   });
-  expect(await screen.findByText('$0.0015')).toBeInTheDocument();
-  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining({ operation: 'run' }), 600_000);
-  fireEvent.click(screen.getByRole('button', { name: 'Run AI review' }));
+  // Consent was just granted, so an admitted managed quote starts the run without a second click.
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'run', locale: 'en', note: 'Use the ground floor.', operationId: expect.any(String) }), 600_000));
   expect(prepare).toHaveBeenCalledTimes(1);
@@ -177,8 +175,6 @@ it('shows retry and recovery when a host provider failure is retryable', async (
   });
   fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
-  expect(await screen.findByText('$0.0015')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Run AI review' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/AI review could not finish/i);
   expect(screen.getByRole('button', { name: 'Retry AI review' })).toBeEnabled();
 });
