@@ -14,6 +14,9 @@ export type Budget = {
   policy?: string
   rateVersion?: string
 }
+type Tx = Parameters<Parameters<ReturnType<typeof drizzle>['transaction']>[0]>[0]
+const GLOBAL_LOCK = 1447310593
+export const STALE_CLAIM_MS = 10 * 60_000
 type Job = typeof jobs.$inferSelect
 type BudgetInfo = { month: string; estimate: number; remainingJobs: number; previous?: Job }
 type BudgetDetails = {
@@ -38,19 +41,33 @@ export class Ledger {
     this.db = drizzle(client)
   }
 
-  private locked<T>(action: (tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], now: Date) => Promise<T>) {
+  // Account-scoped writes take a per-account advisory lock so different users never queue behind each other.
+  // Operations that admit new spend against the shared monthly cap also take the global lock (always second, so
+  // lock order is fixed) for the short window in which the cap is read and the reservation/claim is written.
+  private locked<T>(identity: Identity, scope: 'account' | 'global',
+    action: (tx: Tx, now: Date) => Promise<T>) {
     return this.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(1447310593)`)
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${identity.accountId}, 0))`)
+      if (scope === 'global') await tx.execute(sql`select pg_advisory_xact_lock(${GLOBAL_LOCK})`)
       const now = this.now()
-      await tx.update(jobs).set({ state: 'expired' }).where(
-        sql`${jobs.state} = 'reserved' and ${jobs.expiresAt} <= ${now.toISOString()}::timestamptz`,
-      )
+      const nowIso = now.toISOString()
+      await tx.update(jobs).set({ state: 'expired' }).where(sql`${jobs.accountId} = ${identity.accountId}
+        and ${jobs.state} = 'reserved' and ${jobs.expiresAt} <= ${nowIso}::timestamptz`)
+      // A crash between claim and settle must not wedge the job: settle abandoned attempts at their ceiling.
+      const staleBefore = new Date(now.getTime() - STALE_CLAIM_MS).toISOString()
+      await tx.update(attempts).set({ spent: sql`${attempts.ceiling}` }).where(sql`${attempts.accountId} = ${identity.accountId}
+        and ${attempts.spent} is null and ${attempts.claimedAt} <= ${staleBefore}::timestamptz`)
       return action(tx, now)
     })
   }
 
+  // Read-only: no lock, no writes. Expired reservations are filtered by time instead of being flipped.
+  private snapshot<T>(action: (tx: Tx, now: Date) => Promise<T>) {
+    return this.db.transaction(async (tx) => action(tx, this.now()), { accessMode: 'read only' })
+  }
+
   status(identity: Identity) {
-    return this.locked(async (tx, now) => {
+    return this.snapshot(async (tx, now) => {
       const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
       if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
         return { entitled: false, remainingJobs: 0, monthlyJobs: 0 }
@@ -59,7 +76,7 @@ export class Ledger {
       const month = now.toISOString().slice(0, 7)
       const [{ used }] = await tx.select({ used: count() }).from(jobs).where(and(
         eq(jobs.accountId, identity.accountId), eq(jobs.month, month),
-        sql`(${jobs.state} = 'reserved' or ${jobs.dispatched})`,
+        this.countsAgainstAllowance(now),
       ))
       const remainingJobs = Math.max(0, entitlement.monthlyJobs - used)
       return { entitled: true, remainingJobs, monthlyJobs: entitlement.monthlyJobs }
@@ -67,7 +84,7 @@ export class Ledger {
   }
 
   quote(identity: Identity, budget: Budget) {
-    return this.locked(async (tx, now) => {
+    return this.snapshot(async (tx, now) => {
       const info = await this.budgetInfo(tx, now, identity, budget)
       const spent = info.previous?.spent ?? 0
       return {
@@ -81,7 +98,7 @@ export class Ledger {
   }
 
   reserve(identity: Identity, budget: Budget) {
-    return this.locked(async (tx, now) => {
+    return this.locked(identity, 'global', async (tx, now) => {
       const info = await this.budgetInfo(tx, now, identity, budget)
       if (info.previous?.state === 'reserved') {
         return this.reservationSummary(info, info.remainingJobs)
@@ -105,7 +122,7 @@ export class Ledger {
 
   quoteDispatch(identity: Identity, jobId: string, attemptId: string, rateVersion: string,
     model: string, input: number, output: number) {
-    return this.locked(async (tx, now) => {
+    return this.snapshot(async (tx, now) => {
       const dispatch = await this.dispatchInfo(tx, now, identity, jobId, attemptId, rateVersion, model, input, output)
       return {
         estimatedMicroUsd: dispatch.ceiling,
@@ -119,7 +136,7 @@ export class Ledger {
 
   claim(identity: Identity, jobId: string, attemptId: string, rateVersion: string,
     model: string, input: number, output: number, ocr = false) {
-    return this.locked(async (tx, now) => {
+    return this.locked(identity, 'global', async (tx, now) => {
       const dispatch = await this.dispatchInfo(tx, now, identity, jobId, attemptId, rateVersion, model, input, output, ocr)
       await tx.insert(attempts).values({ accountId: identity.accountId, jobId, attemptId, ceiling: dispatch.ceiling })
       await tx.update(jobs).set({ dispatched: true, spent: dispatch.job.spent + dispatch.ceiling })
@@ -129,7 +146,7 @@ export class Ledger {
   }
 
   settle(identity: Identity, jobId: string, attemptId: string, actual: number) {
-    return this.locked(async (tx) => {
+    return this.locked(identity, 'account', async (tx) => {
       if (!Number.isSafeInteger(actual) || actual < 0) throw new BudgetError('invalid_settlement', 400)
       const filter = and(eq(attempts.accountId, identity.accountId), eq(attempts.jobId, jobId),
         eq(attempts.attemptId, attemptId))
@@ -147,7 +164,7 @@ export class Ledger {
   }
 
   close(identity: Identity, jobId: string) {
-    return this.locked(async (tx) => {
+    return this.locked(identity, 'account', async (tx) => {
       const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
       if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
         throw new BudgetError('entitlement_required', 403)
@@ -157,7 +174,7 @@ export class Ledger {
   }
 
   private async budgetInfo(
-    tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], now: Date, identity: Identity, budget: Budget,
+    tx: Tx, now: Date, identity: Identity, budget: Budget,
   ): Promise<BudgetInfo> {
     const [entitlement] = await tx.select().from(entitlements).where(eq(entitlements.accountId, identity.accountId))
     if (!entitlement?.enabled || entitlement.deviceHash !== identity.deviceHash) {
@@ -167,7 +184,7 @@ export class Ledger {
     const month = now.toISOString().slice(0, 7)
     const [{ used }] = await tx.select({ used: count() }).from(jobs).where(and(
       eq(jobs.accountId, identity.accountId), eq(jobs.month, month),
-      sql`(${jobs.state} = 'reserved' or ${jobs.dispatched})`,
+      this.countsAgainstAllowance(now),
     ))
     const remainingJobs = Math.max(0, entitlement.monthlyJobs - used)
     const estimate = budget.policy === MANAGED_JOB_POLICY
@@ -195,12 +212,12 @@ export class Ledger {
         if (!previous.dispatched && !remainingJobs) {
           throw new BudgetError('monthly_allowance_exhausted', 402, details)
         }
-        const committed = await this.globalCommitted(tx, month, identity, budget.jobId)
+        const committed = await this.globalCommitted(tx, month, now, identity, budget.jobId)
         if (committed + estimate > this.globalCap || committed + estimate > MAX_GLOBAL_MICRO_USD) {
           throw new BudgetError('global_budget_exceeded', 402, details)
         }
       } else {
-        const committed = await this.globalCommitted(tx, month)
+        const committed = await this.globalCommitted(tx, month, now)
         if (committed > this.globalCap || committed > MAX_GLOBAL_MICRO_USD) {
           throw new BudgetError('global_budget_exceeded', 402, details)
         }
@@ -209,7 +226,7 @@ export class Ledger {
     }
 
     if (!remainingJobs) throw new BudgetError('monthly_allowance_exhausted', 402, details)
-    const committed = await this.globalCommitted(tx, month)
+    const committed = await this.globalCommitted(tx, month, now)
     if (committed + estimate > this.globalCap || committed + estimate > MAX_GLOBAL_MICRO_USD) {
       throw new BudgetError('global_budget_exceeded', 402, details)
     }
@@ -217,7 +234,7 @@ export class Ledger {
   }
 
   private async dispatchInfo(
-    tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], now: Date,
+    tx: Tx, now: Date,
     identity: Identity, jobId: string, attemptId: string, rateVersion: string, model: string,
     input: number, output: number, ocr = false,
   ) {
@@ -263,7 +280,7 @@ export class Ledger {
       || job.spent + ceiling > this.jobCap) {
       throw new BudgetError('attempt_budget_exceeded', 402, { ...details, estimatedMicroUsd: ceiling })
     }
-    const committed = await this.globalCommitted(tx, job.month)
+    const committed = await this.globalCommitted(tx, job.month, now)
     if (committed > this.globalCap || committed > MAX_GLOBAL_MICRO_USD) {
       throw new BudgetError('global_budget_exceeded', 402, { ...details, estimatedMicroUsd: ceiling })
     }
@@ -271,7 +288,7 @@ export class Ledger {
   }
 
   private async globalCommitted(
-    tx: Parameters<Parameters<typeof this.db.transaction>[0]>[0], month: string,
+    tx: Tx, month: string, now: Date,
     excludeIdentity?: Identity, excludeJobId?: string,
   ) {
     const monthFilter = eq(jobs.month, month)
@@ -280,10 +297,15 @@ export class Ledger {
       : monthFilter
     const [global] = await tx.select({
       committed: sql<string>`coalesce(sum(case
-        when ${jobs.state} in ('closed', 'expired') then case when ${jobs.dispatched} then ${jobs.spent} else 0 end
+        when ${jobs.state} in ('closed', 'expired')
+          or (${jobs.state} = 'reserved' and ${jobs.expiresAt} <= ${now.toISOString()}::timestamptz) then case when ${jobs.dispatched} then ${jobs.spent} else 0 end
         else greatest(${jobs.estimate}, ${jobs.spent}) end), 0)`,
     }).from(jobs).where(filter)
     return Number(global.committed)
+  }
+
+  private countsAgainstAllowance(now: Date) {
+    return sql`((${jobs.state} = 'reserved' and ${jobs.expiresAt} > ${now.toISOString()}::timestamptz) or ${jobs.dispatched})`
   }
 
   private reservationSummary(info: BudgetInfo, remainingJobs: number) {

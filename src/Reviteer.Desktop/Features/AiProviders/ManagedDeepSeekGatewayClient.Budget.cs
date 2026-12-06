@@ -16,6 +16,12 @@ public sealed partial class ManagedDeepSeekGatewayClient
     // Cold serverless databases can take ~10 s to wake; 8 s made the first request of the day look like an outage.
     private static readonly TimeSpan BudgetTimeout = TimeSpan.FromSeconds(15);
     private readonly ConcurrentDictionary<string, string> rateVersions = new(StringComparer.Ordinal);
+    // The gateway keeps a closed job closed. After a close (cancel, failure) the same logical job reserves under a
+    // fresh gateway job id, so a retry never hits job_conflict. Keys are the logical job ids callers use.
+    private readonly ConcurrentDictionary<string, int> jobGenerations = new(StringComparer.Ordinal);
+
+    internal string GatewayJobId(string jobId) =>
+        jobGenerations.TryGetValue(jobId, out var generation) && generation > 0 ? $"{jobId}-r{generation}" : jobId;
 
     internal async Task<(bool Succeeded, ManagedBudgetSummary Summary)> SendBudgetAsync(
         string operation,
@@ -35,19 +41,25 @@ public sealed partial class ManagedDeepSeekGatewayClient
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(BudgetTimeout);
+        var logicalJobId = payload["jobId"]?.GetValue<string>();
+        var sentPayload = (JsonObject)payload.DeepClone();
+        if (logicalJobId is not null) sentPayload["jobId"] = GatewayJobId(logicalJobId);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.ProxyBaseUrl!.TrimEnd('/')}/v1/ai/{operation}")
             {
-                Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
+                Content = new StringContent(sentPayload.ToJsonString(), Encoding.UTF8, "application/json")
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", context.ManagedSessionToken);
             request.Headers.Add("X-Reviteer-Device-Hash", context.HardwareFingerprintHash);
             using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.NoContent)
             {
-                if (operation == "close" && payload["jobId"]?.GetValue<string>() is { } closedJobId)
-                    rateVersions.TryRemove(closedJobId, out _);
+                if (operation == "close" && logicalJobId is not null)
+                {
+                    rateVersions.TryRemove(logicalJobId, out _);
+                    jobGenerations.AddOrUpdate(logicalJobId, 1, static (_, generation) => generation + 1);
+                }
                 return new(true, new(null, null, null), null);
             }
             var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
@@ -57,9 +69,8 @@ public sealed partial class ManagedDeepSeekGatewayClient
                 ? value.GetString()
                 : response.IsSuccessStatusCode ? null : "gateway_rejected";
             var rateVersion = ReadNullableString(root, "rateVersion");
-            var jobId = payload["jobId"]?.GetValue<string>();
-            if (response.IsSuccessStatusCode && rateVersion is not null && jobId is not null)
-                rateVersions[jobId] = rateVersion;
+            if (response.IsSuccessStatusCode && rateVersion is not null && logicalJobId is not null)
+                rateVersions[logicalJobId] = rateVersion;
             return new(response.IsSuccessStatusCode, new(
                 ReadNullableInt(root, "estimatedMicroUsd"),
                 ReadNullableInt(root, "remainingJobs"),

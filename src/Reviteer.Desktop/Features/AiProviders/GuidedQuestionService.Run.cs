@@ -117,6 +117,8 @@ public sealed partial class GuidedQuestionService
         if (!result.Succeeded)
         {
             var retryable = !result.RequiresAdvancedReview && IsRetryable(result.ErrorCode);
+            // Release the reservation on failure; the retry reserves again under a fresh gateway job id.
+            await CloseBudgetAsync(intent, CancellationToken.None).ConfigureAwait(false);
             return PublishState(intent, retryable ? GuidedIntentState.Retryable : GuidedIntentState.Failed,
                 ReasonFor(result.ErrorCode), GuidedNextAction.Retry, progress, result.ErrorCode, retryable,
                 BoundedDetail(result.ErrorMessage));

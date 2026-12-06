@@ -1,0 +1,1 @@
+ALTER TABLE "managed_attempts" ADD COLUMN "claimedAt" timestamp with time zone DEFAULT now() NOT NULL;

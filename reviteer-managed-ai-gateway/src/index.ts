@@ -238,25 +238,34 @@ budgetApi.post('/:operation', async (c) => {
       }
     }
     const ceiling = await ledger.claim(identity, jobId, attemptId, rateVersion, rate.model, input, output)
-    let completion
+    let settled = false
     try {
-      completion = await completeDeepSeek(liveKey, outbound)
-    } catch (error) {
-      // Usage is unknown after dispatch. Retain the entire attempt ceiling.
-      await ledger.settle(identity, jobId, attemptId, ceiling)
-      const failure = error instanceof ProviderError ? error : new ProviderError('provider_usage_unconfirmed', false)
-      return c.json({ reason: failure.reason, retryable: failure.retryable,
-        settlement: { status: 'estimated', microUsd: ceiling } }, 502)
+      let completion
+      try {
+        completion = await completeDeepSeek(liveKey, outbound)
+      } catch (error) {
+        // Usage is unknown after dispatch. Retain the entire attempt ceiling.
+        settled = true
+        await ledger.settle(identity, jobId, attemptId, ceiling)
+        const failure = error instanceof ProviderError ? error : new ProviderError('provider_usage_unconfirmed', false)
+        return c.json({ reason: failure.reason, retryable: failure.retryable,
+          settlement: { status: 'estimated', microUsd: ceiling } }, 502)
+      }
+      const usage = completion.usage
+      const actual = cost(rate, usage.promptTokens, usage.completionTokens, 0, usage.cachedPromptTokens)
+      settled = true
+      const settlement = await ledger.settle(identity, jobId, attemptId, actual)
+      if (settlement.status !== 'settled') {
+        return c.json({ reason: 'provider_usage_unconfirmed', retryable: false,
+          settlement: { status: 'estimated', microUsd: ceiling } }, 502)
+      }
+      return c.json({ ...completion, configuredModel: rate.model, rateVersion: rate.version,
+        settlement: { status: 'settled', microUsd: settlement.microUsd } })
+    } finally {
+      // Any unexpected throw between claim and settle still closes the attempt at its ceiling; a hard crash is
+      // covered by the ledger expiring unsettled claims.
+      if (!settled) await ledger.settle(identity, jobId, attemptId, ceiling).catch(() => undefined)
     }
-    const usage = completion.usage
-    const actual = cost(rate, usage.promptTokens, usage.completionTokens, 0, usage.cachedPromptTokens)
-    const settlement = await ledger.settle(identity, jobId, attemptId, actual)
-    if (settlement.status !== 'settled') {
-      return c.json({ reason: 'provider_usage_unconfirmed', retryable: false,
-        settlement: { status: 'estimated', microUsd: ceiling } }, 502)
-    }
-    return c.json({ ...completion, configuredModel: rate.model, rateVersion: rate.version,
-      settlement: { status: 'settled', microUsd: settlement.microUsd } })
   } finally {
     if (client) await client.end()
   }
