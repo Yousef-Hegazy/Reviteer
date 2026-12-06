@@ -10,6 +10,10 @@ import { Button } from '@/shared/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore';
 
+// Separate id prefixes per list so the same question in both lists never yields duplicate DOM ids.
+const unresolvedElementId = (questionId: string) => `advanced-unresolved-${questionId}`;
+const completedElementId = (questionId: string) => `advanced-completed-${questionId}`;
+
 export function AdvancedClarifications() {
   const { i18n } = useTranslation();
   const uiLanguage = useShellStore((s) => s.locale);
@@ -63,7 +67,7 @@ export function AdvancedClarifications() {
                       preflight.setDrawerOpen(true);
                       return;
                     }
-                    const target = document.getElementById(`advanced-question-${record.question.id}`);
+                    const target = document.getElementById(unresolvedElementId(record.question.id));
                     target?.scrollIntoView?.({ block: 'center' });
                     target?.focus();
                   }}
@@ -92,7 +96,7 @@ export function AdvancedClarifications() {
       {unresolved.map((record) => (
         <div
           key={record.decisionId}
-          id={`advanced-question-${record.question.id}`}
+          id={unresolvedElementId(record.question.id)}
           tabIndex={-1}
           className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -121,7 +125,7 @@ export function AdvancedClarifications() {
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-2 border-t border-border p-2">
             {completed.map((record) => (
-              <div key={record.decisionId} id={`advanced-question-${record.question.id}`}>
+              <div key={record.decisionId} id={completedElementId(record.question.id)}>
                 <QuestionCard question={record.question} selected={selections[record.question.id]} answer={record.chosenOptionId ?? undefined}
                   disabled t={t} onSelect={() => undefined} onSubmit={() => undefined} />
               </div>

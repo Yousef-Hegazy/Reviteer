@@ -63,6 +63,11 @@
       "tag": "Arriving in #38"
     }
   },
+  "errors": {
+    "ipcTimeout": "The host did not respond in time. Try again.",
+    "unexpected": "Something went wrong. Try again.",
+    "details": "Technical details"
+  },
   "projectImport": {
     "sidebarLabel": "Project import",
     "collapseSidebar": "Collapse sidebar",
@@ -88,6 +93,11 @@
     "unitsLabel": "Units: {{units}}",
     "convertAndBuild": "Convert & Build",
     "validate": "Validate",
+    "disabledReasonNoDrawing": "Add a drawing to enable these actions.",
+    "disabledReasonNoProfile": "Select a firm profile to enable these actions.",
+    "disabledReasonBusy": "Wait for the current job to finish.",
+    "disabledReasonScope": "Resolve pending scope changes before building.",
+    "disabledReasonCoordination": "Resolve the CAD coordination decision before building.",
     "validationTitle": "Validation Status",
     "validatingStatus": "Validating CAD layers and geometry…",
     "validationCancelledStatus": "Validation cancelled.",
@@ -256,6 +266,7 @@
     "xref": "XREF",
     "labels": "Labels",
     "layers": "Layer visibility",
+    "noLayers": "No layers in this drawing yet.",
     "coords": "COORDS",
     "level": "Level 01 Ground",
     "units": "mm",

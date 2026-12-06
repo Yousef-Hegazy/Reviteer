@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, OctagonAlert, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -8,6 +9,14 @@ import { usePreflightStore } from '@/features/preflight-exceptions/store/usePref
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { Button } from '@/shared/ui/button';
 
+function StatusGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex items-center gap-1 rounded-md bg-muted p-0.5">
+      {children}
+    </div>
+  );
+}
+
 export function PreflightStatusTrigger() {
   const { t } = useTranslation();
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
@@ -16,17 +25,14 @@ export function PreflightStatusTrigger() {
   const { data } = diagnosticsQuery;
   const drawerOpen = usePreflightStore((s) => s.drawerOpen);
   const setDrawerOpen = usePreflightStore((s) => s.setDrawerOpen);
+  const label = t('preflight.summaryLabel');
 
   const isLoading =
     jobStatus === 'validating' || (diagnosticsQuery.isFetching && !data);
 
   if (isLoading) {
     return (
-      <div
-        role="group"
-        aria-label={t('preflight.summaryLabel')}
-        className="flex items-center gap-1 rounded-md bg-muted p-0.5"
-      >
+      <StatusGroup label={label}>
         <Button
           type="button"
           size="xs"
@@ -38,17 +44,13 @@ export function PreflightStatusTrigger() {
           <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
           <span>{t('preflight.loadingShort')}</span>
         </Button>
-      </div>
+      </StatusGroup>
     );
   }
 
   if (diagnosticsQuery.isError) {
     return (
-      <div
-        role="group"
-        aria-label={t('preflight.summaryLabel')}
-        className="flex items-center gap-1 rounded-md bg-muted p-0.5"
-      >
+      <StatusGroup label={label}>
         <Button
           type="button"
           size="xs"
@@ -70,17 +72,13 @@ export function PreflightStatusTrigger() {
           <RefreshCw className="size-3 shrink-0" aria-hidden="true" />
           <span>{t('preflight.retry')}</span>
         </Button>
-      </div>
+      </StatusGroup>
     );
   }
 
   if (needsValidation) {
     return (
-      <div
-        role="group"
-        aria-label={t('preflight.summaryLabel')}
-        className="flex items-center gap-1 rounded-md bg-muted p-0.5"
-      >
+      <StatusGroup label={label}>
         <Button
           type="button"
           size="xs"
@@ -92,7 +90,7 @@ export function PreflightStatusTrigger() {
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
           <span>{t('preflight.validatePromptShort')}</span>
         </Button>
-      </div>
+      </StatusGroup>
     );
   }
 
@@ -101,11 +99,7 @@ export function PreflightStatusTrigger() {
   const redCount = data?.redCount ?? 0;
 
   return (
-    <div
-      role="group"
-      aria-label={t('preflight.summaryLabel')}
-      className="flex items-center gap-1 rounded-md bg-muted p-0.5"
-    >
+    <StatusGroup label={label}>
       <span className="inline-flex items-center gap-1.5 rounded-sm bg-status-green-bg px-2.5 py-1 text-xs font-medium text-status-green">
         <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="tabular-nums">{t('preflight.readyCount', { count: readyCount })}</span>
@@ -131,6 +125,6 @@ export function PreflightStatusTrigger() {
           <span className="tabular-nums">{t('preflight.blockingCount', { count: redCount })}</span>
         </span>
       )}
-    </div>
+    </StatusGroup>
   );
 }

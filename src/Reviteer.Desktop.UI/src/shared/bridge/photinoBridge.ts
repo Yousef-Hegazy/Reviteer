@@ -24,6 +24,19 @@ export type IpcEventListener = (envelope: IpcResponseEnvelope) => void;
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/** Thrown when the host does not answer an IPC request in time. Carries no user-facing copy. */
+export class IpcTimeoutError extends Error {
+  public readonly method: string;
+  public readonly timeoutMs: number;
+
+  constructor(method: string, timeoutMs: number) {
+    super(`IPC request '${method}' timed out after ${timeoutMs}ms.`);
+    this.name = 'IpcTimeoutError';
+    this.method = method;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
 class PhotinoBridge {
   private pending = new Map<string, PendingRequest>();
   private listeners = new Set<IpcEventListener>();
@@ -121,7 +134,7 @@ class PhotinoBridge {
         this.pending.delete(id);
         cleanup();
         this.cancelGuidedOperation(method, requestPayload);
-        reject(new Error(`IPC request '${method}' timed out after ${timeoutMs}ms.`));
+        reject(new IpcTimeoutError(method, timeoutMs));
       }, timeoutMs);
 
       signal?.addEventListener('abort', onAbort, { once: true });
