@@ -169,13 +169,17 @@ public sealed class OpeningsAndJoinsSolver
             var point = new Point2(a.A.X + t * ax, a.A.Y + t * ay);
             if (t >= 0 && t <= 1 && u >= 0 && u <= 1) { ca.Add(point); cb.Add(point); return; }
             // Extend only endpoints that are within tolerance of the intersection.
-            if (t >= -tolerance / Distance(a.A, a.B) && t <= 1 + tolerance / Distance(a.A, a.B) &&
-                u >= -tolerance / Distance(b.A, b.B) && u <= 1 + tolerance / Distance(b.A, b.B))
+            var lenA = Distance(a.A, a.B); var lenB = Distance(b.A, b.B);
+            if (t >= -tolerance / lenA && t <= 1 + tolerance / lenA &&
+                u >= -tolerance / lenB && u <= 1 + tolerance / lenB)
             { AddOrReplace(a, ca, point, t); AddOrReplace(b, cb, point, u); return; }
         }
-        var pair = new[] { (a.A, b.A), (a.A, b.B), (a.B, b.A), (a.B, b.B) }
-            .OrderBy(x => Distance(x.Item1, x.Item2)).First();
-        if (Distance(pair.Item1, pair.Item2) <= tolerance)
+        var p1 = a.A; var p2 = b.A; var best = Distance(a.A, b.A);
+        var d = Distance(a.A, b.B); if (d < best) { best = d; p1 = a.A; p2 = b.B; }
+        d = Distance(a.B, b.A); if (d < best) { best = d; p1 = a.B; p2 = b.A; }
+        d = Distance(a.B, b.B); if (d < best) { best = d; p1 = a.B; p2 = b.B; }
+        var pair = (Item1: p1, Item2: p2);
+        if (best <= tolerance)
         {
             var midpoint = new Point2((pair.Item1.X + pair.Item2.X) / 2, (pair.Item1.Y + pair.Item2.Y) / 2);
             ca.Remove(pair.Item1); cb.Remove(pair.Item2); ca.Add(midpoint); cb.Add(midpoint);
