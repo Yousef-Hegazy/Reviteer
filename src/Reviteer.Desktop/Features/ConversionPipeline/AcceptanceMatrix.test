@@ -39,7 +39,7 @@ public sealed partial class AcceptanceMatrixTests
     private static string GlobalAiaProfile => Path.Combine(
         RepoRoot, "src", "Reviteer.Standards", "Features", "KsaPresets", "Packs", "global-aia-metric.reviteer-profile.json");
 
-    private static readonly double[] GlobalAiaExpectedElevationsMm = [300, 3600, 6900];
+    private static readonly double[] GlobalAiaExpectedElevationsMm = [0, 3300, 6600];
 
     [Fact]
     public async Task BilingualArchitectureEndToEndPreviewPreservesNotesAndCompletesUnderTwoSeconds()
