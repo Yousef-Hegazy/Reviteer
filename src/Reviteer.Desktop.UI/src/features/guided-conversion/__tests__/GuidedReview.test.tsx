@@ -1,7 +1,7 @@
 import '@/shared/i18n/i18n';
 import i18n from '@/shared/i18n/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
@@ -9,6 +9,7 @@ import { useGuidedSession, type GuidedProvider } from '@/features/guided-convers
 import { GuidedReview } from '@/features/guided-conversion/components/GuidedReview';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
+import { makeAnswerResponse, makeQuestion, makeRecord, makeSnapshot } from './guidedTestFixtures';
 
 vi.mock('@/features/guided-conversion/components/GuidedProviderFields', () => ({
   GuidedProviderFields: ({ onSelection }: { onSelection: (provider: GuidedProvider) => void }) => {
@@ -19,7 +20,12 @@ vi.mock('@/features/guided-conversion/components/GuidedProviderFields', () => ({
   },
 }));
 
-const budget = { estimatedMicroUsd: 1500, remainingJobs: 2 };
+const admittedBudget = {
+  status: 'Admitted' as const,
+  estimatedMicroUsd: 1500,
+  remainingJobs: 2,
+  refusalCode: null,
+};
 
 function renderReview(
   connected: boolean,
@@ -36,26 +42,44 @@ function renderReview(
   );
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
   useGuidedSession.getState().setIntent(null);
   useAccountSheetStore.getState().setOpen(false);
   useAccountSheetStore.getState().clearResumeSend();
+  useProjectImportStore.setState({ jobId: null, jobStatus: 'idle', lastResult: null });
 });
 afterEach(() => vi.restoreAllMocks());
 
-it('chains prepare and run in one step after Allow AI review when signed in', async () => {
+it('shows the managed quote after prepare and requires a separate run action', async () => {
+  const intentId = 'intent-managed-review';
   const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
+  let latest = makeSnapshot(intentId, {
+    state: 'Preparing',
+    reason: 'None',
+    nextAction: 'ContinueCheck',
+    questions: [],
+    budget: admittedBudget,
+  });
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
     }
     const op = (payload as { operation?: string } | undefined)?.operation;
-    if (op === 'snapshot') return { current: true, questions: [], answers: {} };
-    if (op === 'prepare') return { ok: true, budget };
-    if (op === 'run') return { ok: true, complete: false, advanced: false };
-    return { ok: true };
+    if (op === 'prepare' || op === 'snapshot') return latest;
+    if (op === 'run') {
+      latest = makeSnapshot(intentId, {
+        sequence: 2,
+        state: 'AdvancedRequired',
+        reason: 'NoBuildableOutput',
+        nextAction: 'ReviewInAdvanced',
+        questions: [],
+        budget: admittedBudget,
+      });
+    }
+    return latest;
   });
-  renderReview(true, prepare);
+  renderReview(true, prepare, true);
 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Use the ground floor.' } });
@@ -67,9 +91,12 @@ it('chains prepare and run in one step after Allow AI review when signed in', as
   await waitFor(() => {
     expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
       expect.objectContaining({ operation: 'prepare', sharingApproved: true }), 120_000);
-    expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
-      expect.objectContaining({ operation: 'run', locale: 'en', note: 'Use the ground floor.' }), 600_000);
   });
+  expect(await screen.findByText('$0.0015')).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining({ operation: 'run' }), 600_000);
+  fireEvent.click(screen.getByRole('button', { name: 'Run AI review' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
+    expect.objectContaining({ operation: 'run', locale: 'en', note: 'Use the ground floor.', operationId: expect.any(String) }), 600_000));
   expect(prepare).toHaveBeenCalledTimes(1);
 });
 
@@ -92,14 +119,21 @@ it('opens AccountSheet without calling ai.guidedQuestions when ManagedDeepSeek i
 });
 
 it('does not call run and shows budget refusal alert when prepare returns reason budget', async () => {
+  const intentId = 'intent-budget-refusal';
   const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 0, deviceHashPrefix: 'a1b2c3d4e5f6' };
     }
     const op = (payload as { operation?: string } | undefined)?.operation;
-    if (op === 'prepare') return { ok: false, reason: 'budget', budget: { reason: 'entitlement_required' } };
-    return { ok: true };
+    if (op === 'prepare' || op === 'snapshot') return makeSnapshot(intentId, {
+      state: 'Preparing',
+      reason: 'BudgetExhausted',
+      nextAction: 'ContinueCheck',
+      questions: [],
+      budget: { status: 'Refused', estimatedMicroUsd: null, remainingJobs: 0, refusalCode: 'entitlement_required' },
+    });
+    return makeSnapshot(intentId);
   });
   renderReview(true, prepare);
 
@@ -118,18 +152,24 @@ it('does not call run and shows budget refusal alert when prepare returns reason
     expect.objectContaining({ operation: 'run' }), 600_000);
 });
 
-it('surfaces the backend inference error message when run fails', async () => {
+it('shows retry and recovery when a host provider failure is retryable', async () => {
+  const intentId = 'intent-provider-failure';
   const prepare = vi.fn().mockResolvedValue({ ok: true, revision: 4 });
   vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
     }
     const op = (payload as { operation?: string } | undefined)?.operation;
-    if (op === 'prepare') return { ok: true, budget };
-    if (op === 'run') return { ok: false, reason: 'inference', message: 'Provider returned invalid conversion questions.' };
-    return { ok: true };
+    if (op === 'prepare' || op === 'snapshot') return makeSnapshot(intentId, {
+      state: 'Preparing', reason: 'None', nextAction: 'ContinueCheck', questions: [], budget: admittedBudget,
+    });
+    if (op === 'run') return makeSnapshot(intentId, {
+      sequence: 2, state: 'Retryable', reason: 'ProviderFailure', nextAction: 'Retry',
+      errorCode: 'MalformedResponse', retryable: true, questions: [], budget: admittedBudget,
+    });
+    return makeSnapshot(intentId);
   });
-  renderReview(true, prepare);
+  renderReview(true, prepare, true);
 
   await waitFor(() => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -137,8 +177,10 @@ it('surfaces the backend inference error message when run fails', async () => {
   });
   fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
 
-  const alert = await screen.findByRole('alert');
-  expect(alert).toHaveTextContent('Provider returned invalid conversion questions.');
+  expect(await screen.findByText('$0.0015')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Run AI review' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/AI review could not finish/i);
+  expect(screen.getByRole('button', { name: 'Retry AI review' })).toBeEnabled();
 });
 
 it('uses Send for local preparation while Revit is disconnected', async () => {
@@ -151,138 +193,130 @@ it('uses Send for local preparation while Revit is disconnected', async () => {
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), 120_000);
 });
 
+it('shows actionable local validation errors when Send is used offline', async () => {
+  const prepare = vi.fn().mockResolvedValue({ ok: false, error: 'Choose a profile and a supported output path.' });
+  const invoke = vi.spyOn(photinoBridge, 'invoke');
+  renderReview(false, prepare);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose a profile and a supported output path.');
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), expect.any(Number));
+});
+
 it('makes a complete streamed question actionable before the turn ends', async () => {
-  let resolveRun: ((value: unknown) => void) | undefined;
-  let listener: ((envelope: { id: string; ok: boolean; payloadJson?: string }) => void) | undefined;
-  vi.spyOn(photinoBridge, 'subscribe').mockImplementation((cb) => {
-    listener = cb;
+  const intentId = 'intent-stream-1';
+  let resolveRun: ((snapshot: ReturnType<typeof makeSnapshot>) => void) | undefined;
+  let listener: Parameters<typeof photinoBridge.subscribe>[0] | undefined;
+  vi.spyOn(photinoBridge, 'subscribe').mockImplementation((callback) => {
+    listener = callback;
     return () => {};
   });
-  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
+  const question = {
+    ...makeQuestion(1),
+    prompt: 'Confirm wall height for A-WALL?',
+    options: [
+      { id: 'verify', label: 'Use 3200 mm', action: 'Verify' as const,
+        verificationTask: 'Confirm the height against the drawing.', effect: 'KeepExistingMapping' as const },
+      { id: 'defer', label: 'Defer to Advanced', action: 'Defer' as const, effect: 'Unverified' as const },
+    ],
+  };
+  const answered = makeSnapshot(intentId, {
+    sequence: 3,
+    state: 'Checking',
+    reason: 'None',
+    nextAction: 'ContinueCheck',
+    questions: [makeRecord(question, 'Resolved', 'verify')],
+  });
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
+    if (method === 'auth.status') return { signedIn: false, entitled: false, deviceHashPrefix: 'a1b2c3d4e5f6' };
     const op = (payload as { operation?: string }).operation;
-    if (op === 'snapshot') return { current: true, questions: [], answers: {} };
-    if (op === 'run') return await new Promise((resolve) => { resolveRun = resolve; });
-    if (op === 'answer') return { ok: true };
-    return { ok: true };
+    if (op === 'snapshot') return makeSnapshot(intentId, {
+      state: 'Preparing', reason: 'None', nextAction: 'ContinueCheck', questions: [],
+    });
+    if (op === 'run') return await new Promise<ReturnType<typeof makeSnapshot>>((resolve) => { resolveRun = resolve; });
+    if (op === 'answer') return makeAnswerResponse(answered);
+    return makeSnapshot(intentId);
   });
 
   useGuidedSession.getState().setIntent({
-    id: 'intent-stream-1',
+    id: intentId,
     revision: 4,
     provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
   });
 
   renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Run AI review' }));
   await waitFor(() => expect(resolveRun).toBeDefined());
 
-  const question = {
-    version: 1,
-    id: 'q-stream-1',
-    order: 1,
-    dependencyIds: [],
-    prompt: 'Confirm wall height for A-WALL?',
-    options: [
-      { id: 'verify', label: 'Use 3200 mm' },
-      { id: 'defer', label: 'Defer to Advanced' },
-    ],
-    recommendedOptionId: 'verify',
-    rationale: 'Matches level 1 height.',
-    evidenceIds: ['A-WALL'],
-    uncertainty: null,
-  };
-
-  listener?.({
+  act(() => listener?.({
     id: 'progress-1',
     ok: true,
     payloadJson: JSON.stringify({
       method: 'ai.guidedQuestions',
-      intentId: 'intent-stream-1',
-      snapshot: { current: true, questions: [question], answers: {} },
+      intentId,
+      snapshot: makeSnapshot(intentId, { sequence: 2, questions: [makeRecord(question)] }),
     }),
-  });
+  }));
 
   expect(await screen.findByText('Confirm wall height for A-WALL?')).toBeInTheDocument();
-  expect(screen.getByText('Checking conversion decisions…')).toBeInTheDocument();
-
   fireEvent.click(screen.getByRole('radio', { name: /Use 3200 mm/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
 
-  await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith(
-      'ai.guidedQuestions',
-      expect.objectContaining({ operation: 'answer', questionId: 'q-stream-1', optionId: 'verify' }),
-      120_000,
-    ),
-  );
-
-  resolveRun?.({ ok: true, complete: true });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith(
+    'ai.guidedQuestions',
+    expect.objectContaining({ operation: 'answer', questionId: 'q-1', optionId: 'verify', operationId: expect.any(String) }),
+    600_000,
+  ));
+  expect(await screen.findByText(/Checking the answers against the current drawing/i)).toBeInTheDocument();
+  resolveRun?.(answered);
 });
 
-it('labels ManagedDeepSeek batch delivery as app-managed and caps at 5 unique cards', async () => {
-  const questions = [1, 2, 3, 4, 5].map((order) => ({
-    version: 1,
-    id: `q-batch-${order}`,
-    order,
-    dependencyIds: [],
-    prompt: `Question ${order}`,
-    options: [
-      { id: 'verify', label: 'Verify' },
-      { id: 'defer', label: 'Defer' },
-    ],
-    recommendedOptionId: 'verify',
-    rationale: 'Matches profile.',
-    evidenceIds: ['A-WALL'],
-    uncertainty: null,
-  }));
-
-  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
-    const op = (payload as { operation?: string }).operation;
-    if (op === 'snapshot') return { current: true, questions, answers: { 'q-batch-1': 'verify' } };
-    return { ok: true };
+it('shows one active question from an app-managed batch and the batch progress', async () => {
+  const intentId = 'intent-batch-1';
+  const records = [1, 2, 3, 4, 5].map((order) => makeRecord(makeQuestion(order)));
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    return makeSnapshot(intentId, { questions: records });
   });
 
   useGuidedSession.getState().setIntent({
-    id: 'intent-batch-1',
+    id: intentId,
     revision: 4,
     provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
-    budget,
   });
 
-  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
-  expect(await screen.findByText('Questions queued by Reviteer')).toBeInTheDocument();
-  expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(5);
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
+  expect(await screen.findByRole('heading', { name: 'Question 1?' })).toBeInTheDocument();
+  expect(screen.getAllByRole('heading', { name: /^Question \d+\?$/ })).toHaveLength(1);
+  expect(screen.getByText('Question 1 of 5')).toBeInTheDocument();
 });
 
 it('preserves pending selection, IDs, and source text when switching chat language to Arabic', async () => {
+  const intentId = 'intent-lang-1';
   const question = {
-    version: 1,
+    ...makeQuestion(1),
     id: 'q-lang-1',
-    order: 1,
-    dependencyIds: [],
+    decisionId: 'decision-q-lang-1',
     prompt: 'Confirm Door_Family-01 width (900 mm)?',
     options: [
-      { id: 'verify', label: '900 mm' },
-      { id: 'defer', label: 'Defer' },
+      { id: 'verify', label: '900 mm', action: 'Verify' as const,
+        verificationTask: 'Confirm the schedule.', effect: 'KeepExistingMapping' as const },
+      { id: 'defer', label: 'Defer', action: 'Defer' as const, effect: 'Unverified' as const },
     ],
-    recommendedOptionId: 'verify',
     rationale: 'Matches schedule.',
     evidenceIds: ['Door_Family-01'],
-    uncertainty: null,
   };
 
-  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
-    const op = (payload as { operation?: string }).operation;
-    if (op === 'snapshot') return { current: true, questions: [question], answers: {} };
-    return { ok: true };
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return { signedIn: false, entitled: false, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    return makeSnapshot(intentId, { questions: [makeRecord(question)] });
   });
 
   useGuidedSession.getState().setIntent({
-    id: 'intent-lang-1',
+    id: intentId,
     revision: 4,
     provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
-    budget,
   });
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -313,33 +347,31 @@ it('preserves pending selection, IDs, and source text when switching chat langua
 });
 
 it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit submit in EN LTR and AR RTL across themes', async () => {
+  const intentId = 'intent-a11y-1';
   const question = {
-    version: 1,
+    ...makeQuestion(1),
     id: 'q-a11y-1',
-    order: 1,
-    dependencyIds: [],
+    decisionId: 'decision-q-a11y-1',
     prompt: 'Verify A-WALL thickness 200 mm',
     options: [
-      { id: 'verify', label: 'Use 200 mm' },
-      { id: 'defer', label: 'Defer' },
+      { id: 'verify', label: 'Use 200 mm', action: 'Verify' as const,
+        verificationTask: 'Confirm the thickness against the profile.', effect: 'KeepExistingMapping' as const },
+      { id: 'defer', label: 'Defer', action: 'Defer' as const, effect: 'Unverified' as const },
     ],
-    recommendedOptionId: 'verify',
     rationale: 'Matches SBC-1101 wall profile.',
     evidenceIds: ['A-WALL'],
     uncertainty: 'Layer thickness ambiguous',
   };
 
-  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (_method, payload) => {
-    const op = (payload as { operation?: string }).operation;
-    if (op === 'snapshot') return { current: true, questions: [question], answers: {} };
-    return { ok: true };
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return { signedIn: false, entitled: false, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    return makeSnapshot(intentId, { questions: [makeRecord(question)] });
   });
 
   useGuidedSession.getState().setIntent({
-    id: 'intent-a11y-1',
+    id: intentId,
     revision: 4,
     provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
-    budget,
   });
 
   document.documentElement.classList.add('dark');
@@ -406,42 +438,67 @@ it('keeps Send disabled while auth.status is still loading for ManagedDeepSeek',
   expect(useAccountSheetStore.getState().open).toBe(false);
 });
 
-it('shows a clear completion banner when AI review finishes with no follow-up questions', async () => {
+it('shows recovery instead of conversion review when a completed run has no buildable plan', async () => {
+  const intentId = 'intent-done-1';
   useGuidedSession.getState().setIntent({
-    id: 'intent-done-1',
+    id: intentId,
     revision: 4,
     provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
-    complete: true,
   });
-  vi.spyOn(photinoBridge, 'invoke').mockResolvedValue({ current: true, questions: [], answers: {} });
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
+    return makeSnapshot(intentId, {
+      state: 'AdvancedRequired', reason: 'NoBuildableOutput', nextAction: 'ReviewInAdvanced', questions: [],
+      buildPlan: { previewRevision: 4, buildableGeometryCount: 0, excludedElementCount: 0,
+        defaultedItemCount: 0, unresolvedItemCount: 0, missingCategories: [], partialExportAvailable: false,
+        outputExists: false, validated: false, builtCategories: [], mappingSource: 'Unknown',
+        verifiedProfileMappingCount: 0, verifiedOverrideMappingCount: 0 },
+    });
+  });
   renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
 
-  expect(await screen.findByText(/AI review complete/i)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Review conversion' })).toBeEnabled();
+  expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Review conversion' })).not.toBeInTheDocument();
 });
 
-it('auto-tracks AI-started Revit build when run returns buildJobId', async () => {
-  useProjectImportStore.setState({ jobId: null, jobStatus: 'idle' });
+it('does not start a Revit job from a provider-reported buildJobId', async () => {
+  const intentId = 'intent-provider-job-id';
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
     }
     const { operation } = (payload as { operation?: string } | undefined) ?? {};
-    if (operation === 'prepare') return { ok: true, budget: { estimatedMicroUsd: 100, remainingJobs: 9 } };
-    if (operation === 'run') return { ok: true, complete: true, buildJobId: 'job-ai-123' };
-    return { current: true, questions: [], answers: {} };
+    if (operation === 'snapshot') return makeSnapshot(intentId, {
+      state: 'Preparing', reason: 'None', nextAction: 'ContinueCheck', questions: [],
+    });
+    if (operation === 'run') return {
+      ...makeSnapshot(intentId, {
+        sequence: 2, state: 'ReadyForApproval', reason: 'ReviewReady', nextAction: 'ApproveBuild',
+        acceptedBuildJobId: null, questions: [],
+        buildPlan: { previewRevision: 4, buildableGeometryCount: 1, excludedElementCount: 0,
+          defaultedItemCount: 0, unresolvedItemCount: 0, missingCategories: [], partialExportAvailable: false,
+          outputExists: false, validated: true, builtCategories: ['Walls'], mappingSource: 'ExistingProfileRules',
+          verifiedProfileMappingCount: 1, verifiedOverrideMappingCount: 0 },
+      }),
+      buildJobId: 'provider-job-57',
+    };
+    return makeSnapshot(intentId);
+  });
+  useGuidedSession.getState().setIntent({
+    id: intentId,
+    revision: 4,
+    provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
   });
 
-  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 5 }), true);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Build it now.' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Allow AI review' }));
+  renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Run AI review' }));
 
-  await waitFor(() => {
-    expect(useProjectImportStore.getState().jobId).toBe('job-ai-123');
-    expect(useProjectImportStore.getState().jobStatus).toBe('running');
-  });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
+    expect.objectContaining({ operation: 'run' }), 600_000));
+  expect(useProjectImportStore.getState().jobId).toBeNull();
+  expect(useProjectImportStore.getState().jobStatus).toBe('idle');
+  expect(screen.queryByText(/Building in Revit/)).not.toBeInTheDocument();
 });
 
 it('opens permission dialog automatically when AccountSheet completes sign-in from Send', async () => {
@@ -455,43 +512,43 @@ it('opens permission dialog automatically when AccountSheet completes sign-in fr
   renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
 
-  useAccountSheetStore.getState().openFromSend();
-  useAccountSheetStore.getState().finishFromSend();
+  act(() => {
+    useAccountSheetStore.getState().openFromSend();
+    useAccountSheetStore.getState().finishFromSend();
+  });
 
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
   expect(useAccountSheetStore.getState().resumeSend).toBe(false);
 });
 
 it('renders the recommended option first regardless of API option order', async () => {
+  const intentId = 'intent-order-1';
   useGuidedSession.getState().setIntent({
-    id: 'intent-order-1',
+    id: intentId,
     revision: 4,
     provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
   });
+  const question = {
+    ...makeQuestion(1),
+    id: 'q-order',
+    decisionId: 'decision-q-order',
+    prompt: 'Pick mapping?',
+    options: [
+      { id: 'opt-alt', label: 'Map to generic', action: 'Resolve' as const, effect: 'ChangeMapping' as const },
+      { id: 'verify', label: 'Verify geometry first', action: 'Verify' as const,
+        verificationTask: 'Inspect the geometry.', effect: 'KeepExistingMapping' as const },
+      { id: 'defer', label: 'Defer', action: 'Defer' as const, effect: 'Unverified' as const },
+    ],
+    recommendedOptionId: 'verify',
+    rationale: 'Needs geometry check.',
+    evidenceIds: ['preflight-1'],
+    uncertainty: null,
+  };
   vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
     if (method === 'auth.status') {
       return { signedIn: true, entitled: true, remainingJobs: 2, deviceHashPrefix: 'a1b2c3d4e5f6' };
     }
-    return {
-      current: true,
-      answers: {},
-      questions: [{
-        version: 1,
-        id: 'q-order',
-        order: 1,
-        dependencyIds: [],
-        prompt: 'Pick mapping?',
-        options: [
-          { id: 'opt-alt', label: 'Map to generic' },
-          { id: 'verify', label: 'Verify geometry first' },
-          { id: 'defer', label: 'Defer' },
-        ],
-        recommendedOptionId: 'verify',
-        rationale: 'Needs geometry check.',
-        evidenceIds: ['preflight-1'],
-        uncertainty: null,
-      }],
-    };
+    return makeSnapshot(intentId, { questions: [makeRecord(question)] });
   });
 
   renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);

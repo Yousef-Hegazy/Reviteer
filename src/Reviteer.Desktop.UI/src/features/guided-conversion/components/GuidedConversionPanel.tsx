@@ -63,7 +63,7 @@ export function GuidedConversionPanel() {
       if (result.valid && state.validatedInputKey === inputKey && state.validationRevision === revision + 1) {
         return { ok: true, revision: state.validationRevision };
       }
-      return { ok: false, error: result.error ?? t('guided.prepareFailed') };
+      return { ok: false, error: result.errors.length ? result.errors.join(' ') : t('guided.prepareFailed') };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : t('guided.prepareFailed') };
     }

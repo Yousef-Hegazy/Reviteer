@@ -28,7 +28,7 @@ export function AccountSheet() {
   const [name, setName] = useState('');
 
   const status = account.data;
-  const errorMessage =
+  const mutationError =
     account.signIn.error instanceof Error
       ? account.signIn.error.message
       : account.signOut.error instanceof Error
@@ -57,9 +57,32 @@ export function AccountSheet() {
           <SheetDescription>{t('account.subtitle')}</SheetDescription>
         </SheetHeader>
 
-        {errorMessage && (
+        {mutationError && (
           <Alert variant="destructive">
-            <AlertDescription>{errorMessage}</AlertDescription>
+            <AlertDescription>{mutationError}</AlertDescription>
+          </Alert>
+        )}
+
+        {account.isLoading && status === undefined && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t('account.checkingStatus')}
+          </p>
+        )}
+
+        {account.statusError && (
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-col items-start gap-2">
+              <span>{t('account.statusUnavailable')}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={account.isFetchingStatus}
+                onClick={() => void account.refetchStatus()}
+              >
+                {t('account.retryStatus')}
+              </Button>
+            </AlertDescription>
           </Alert>
         )}
 
@@ -107,7 +130,7 @@ export function AccountSheet() {
               {t('account.signOut')}
             </Button>
           </div>
-        ) : (
+        ) : status !== undefined && !account.statusError ? (
           <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4 text-start">
             {createAccount && (
               <div className="flex flex-col gap-1.5">
@@ -165,7 +188,7 @@ export function AccountSheet() {
               </Button>
             </div>
           </form>
-        )}
+        ) : null}
       </SheetContent>
     </Sheet>
   );

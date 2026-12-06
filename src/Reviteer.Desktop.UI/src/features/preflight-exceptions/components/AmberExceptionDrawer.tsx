@@ -87,8 +87,12 @@ export function AmberExceptionDrawer() {
   const { request, importRevision, validationRevision, hasFiles, needsValidation } = usePreflightValidationState();
   const mode = useConversionMode((s) => s.mode);
   const intent = useGuidedSession((s) => s.intent);
+  const reviewApprovalEvidence = useGuidedSession((s) => s.reviewApprovalEvidence);
   const revit = useRevitStatus();
-  const guidedApproved = mode === 'advanced' || Boolean(intent?.complete && intent.revision === validationRevision);
+  const guidedApproved = mode === 'advanced' || Boolean(intent && reviewApprovalEvidence &&
+    reviewApprovalEvidence.intentId === intent.id &&
+    reviewApprovalEvidence.previewRevision === validationRevision &&
+    intent.revision === validationRevision);
   const diagnosticsQuery = usePreflightDiagnosticsQuery();
   const validateMutation = useValidateConversionMutation();
   const startMutation = useStartConversionMutation();
@@ -280,9 +284,7 @@ export function AmberExceptionDrawer() {
     scopeSyncError ??
     (hasPendingScopeChange
       ? t('preflight.scopeSyncPending')
-      : canBuildModel
-        ? null
-        : blockedReason ?? (importError === 'NO_MAPPED_ELEMENTS' ? t('revit.noMapped') : null));
+      : blockedReason ?? (canBuildModel ? null : importError === 'NO_MAPPED_ELEMENTS' ? t('revit.noMapped') : null));
   const isGenuinelyClean = Boolean(
     data &&
       buildableCount > 0 &&

@@ -68,7 +68,13 @@ describe('PreflightExceptions', () => {
     usePreflightStore.setState({ drawerOpen: false, activeTier: 'tier1' });
     useViewportStore.setState({ selected: null, highlights: {}, ambiguousLayers: [] });
     useConversionMode.setState({ mode: 'advanced' });
-    useGuidedSession.setState({ intent: null, selections: {} });
+    useGuidedSession.setState({
+      intent: null,
+      selections: {},
+      reviewApprovalEvidence: null,
+      runOperation: null,
+      trackedBuildJobId: null,
+    });
     vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('browser fallback'));
   });
 
@@ -692,12 +698,24 @@ describe('PreflightExceptions', () => {
         provider: { providerKind: 'ManagedDeepSeek', modelId: 'deepseek-chat' },
         complete: true,
       },
+      reviewApprovalEvidence: null,
     });
 
     usePreflightStore.setState({ drawerOpen: true });
     renderPreflight('en');
 
     const buildBtn = await screen.findByRole('button', { name: 'Accept & Build in Revit' });
+    fireEvent.click(buildBtn);
+    expect(revitCalls).toBe(1);
+    expect(resolveSecondRevitCheck).toBeUndefined();
+    expect(startSpy).not.toHaveBeenCalled();
+    act(() => useGuidedSession.setState({
+      reviewApprovalEvidence: {
+        intentId: '00000000-0000-0000-0000-000000000084',
+        previewRevision: 3,
+        sequence: 2,
+      },
+    }));
     await waitFor(() => expect(buildBtn).not.toBeDisabled());
     fireEvent.click(buildBtn);
 
