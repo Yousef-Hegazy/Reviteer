@@ -205,7 +205,12 @@ public sealed partial class GuidedQuestionService(
                 }
                 else
                 {
-                    var snapshot = await RunWithOperationCancellationAsync(intent, payload, progress, token).ConfigureAwait(false);
+                    // A confirmed change-mapping / exclude answer is applied as a local override, then the
+                    // preview is revalidated so the plan is recomputed from the real result (FLOW-01/02).
+                    var runPayload = await ApplyAnswerOverrideAsync(intent, payload.QuestionId!, token).ConfigureAwait(false)
+                        ? payload with { Operation = "revalidate" }
+                        : payload;
+                    var snapshot = await RunWithOperationCancellationAsync(intent, runPayload, progress, token).ConfigureAwait(false);
                     response = new GuidedQuestionAnswerResponse(true, false, operationId, snapshot);
                 }
             }

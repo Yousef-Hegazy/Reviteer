@@ -288,7 +288,7 @@ public sealed class ConversionQuestionsTests
         var answers = session.GetAnswers();
         Assert.Equal("verify", answers["decision-1"]);
         Assert.Equal("defer", answers["decision-2"]);
-        Assert.True(session.RequiresAdvancedReview);
+        Assert.False(session.RequiresAdvancedReview);
         Assert.Equal(5, session.GetHistory().Count);
     }
 
@@ -432,6 +432,73 @@ public sealed class ConversionQuestionsTests
         Assert.NotNull(detail);
         Assert.DoesNotContain("abcdef123456", detail, StringComparison.Ordinal);
         Assert.True(detail!.Length <= GuidedQuestionService.ErrorDetailLimit);
+    }
+
+    private const string ProfileMapId = "profile-map-test";
+
+    private static ConversionQuestionSession SessionWithEffect(string effect, string evidenceId = "A-WALL")
+    {
+        var session = new ConversionQuestionSession();
+        var json = $$"""{"version":1,"id":"map","decisionId":"map","order":1,"dependencyIds":[],"prompt":"Map?","options":[{"id":"resolve","label":"Apply","action":"resolve","effect":"{{effect}}"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Check it"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"resolve","rationale":"Needed","evidenceIds":["{{evidenceId}}"],"uncertainty":null}""";
+        var supplied = new HashSet<string>(["A-WALL", ProfileMapId], StringComparer.Ordinal);
+        Assert.Single(session.Accept(json, incremental: true, supplied));
+        return session;
+    }
+
+    [Fact]
+    public void DeferredDecisionIsParkedInsideSimplifiedWithoutForcingAdvanced()
+    {
+        var session = SessionWithEffect("unverified");
+
+        Assert.True(session.Answer("map", "defer", cardRevision: 1));
+
+        Assert.False(session.RequiresAdvancedReview);
+        Assert.Empty(session.GetUnresolvedDecisions());
+        Assert.Equal(1, session.ParkedDecisionCount);
+    }
+
+    [Fact]
+    public void VerifyDecisionResolvesThroughLocalRecheckWithoutANote()
+    {
+        var session = SessionWithEffect("unverified");
+        Assert.True(session.Answer("map", "verify", cardRevision: 1));
+        Assert.Equal(GuidedDecisionStatus.VerificationPending, Assert.Single(session.GetUnresolvedDecisions()).Status);
+
+        Assert.True(session.TryCompleteLocalEvidence("map", "verify", 1, null));
+
+        Assert.Empty(session.GetUnresolvedDecisions());
+    }
+
+    [Theory]
+    [InlineData("exclude")]
+    [InlineData("changeMapping")]
+    public void MappingAnswerResolvesOnlyOnceItsOverrideIsApplied(string effect)
+    {
+        var session = SessionWithEffect(effect);
+        Assert.True(session.Answer("map", "resolve", cardRevision: 1));
+
+        Assert.Equal(GuidedDecisionStatus.LocalReviewRequired, Assert.Single(session.GetUnresolvedDecisions()).Status);
+        Assert.NotNull(session.GetPendingOverride("map"));
+        Assert.False(session.TryCompleteLocalEvidence("map", "resolve", 1, null));
+
+        Assert.True(session.MarkOverrideApplied("map"));
+
+        Assert.Empty(session.GetUnresolvedDecisions());
+        Assert.Null(session.GetPendingOverride("map"));
+    }
+
+    [Fact]
+    public void StandardsMappingEvidenceReconcilesWhenTheMatchingOverrideExists()
+    {
+        var session = SessionWithEffect("exclude", ProfileMapId);
+        Assert.True(session.Answer("map", "resolve", cardRevision: 1));
+        var none = new HashSet<string>(StringComparer.Ordinal);
+        session.ReconcileLocalEvidence(none, none);
+        Assert.Single(session.GetUnresolvedDecisions());
+
+        session.ReconcileLocalEvidence(none, none, new HashSet<string>([ProfileMapId], StringComparer.Ordinal));
+
+        Assert.Empty(session.GetUnresolvedDecisions());
     }
 
     private static string SimpleQuestion(int order) =>

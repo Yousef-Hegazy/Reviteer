@@ -49,7 +49,8 @@ public sealed partial class GuidedQuestionService
         intent.Session.ReconcileLocalEvidence(
             preflightEvidence.Select(item => item.Evidence.Id).Concat(mappingEvidence.Evidence.Select(item => item.Id))
                 .ToHashSet(StringComparer.Ordinal),
-            mappingEvidence.VerifiedProfileEvidenceIds);
+            mappingEvidence.VerifiedProfileEvidenceIds,
+            mappingEvidence.OverriddenProfileEvidenceIds);
 
         PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
             GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);

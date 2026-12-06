@@ -19,7 +19,8 @@ public sealed partial class GuidedQuestionService
         IReadOnlyList<ConversionEvidence> Evidence,
         IReadOnlySet<string> VerifiedProfileEvidenceIds,
         IReadOnlyDictionary<string, string> ProfileLayerByEvidenceId,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> SourceElementIdsByEvidenceId);
+        IReadOnlyDictionary<string, IReadOnlyList<string>> SourceElementIdsByEvidenceId,
+        IReadOnlySet<string> OverriddenProfileEvidenceIds);
 
     private async Task<GuidedMappingEvidence> BuildGuidedMappingEvidenceAsync(
         ConversionPreview current,
@@ -90,8 +91,12 @@ public sealed partial class GuidedQuestionService
         var builtCategories = elements.Select(element => element.Category)
             .Distinct(StringComparer.Ordinal).OrderBy(category => category, StringComparer.Ordinal).ToArray();
         var verifiedEvidenceIds = evidence.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        var overriddenProfileEvidenceIds = profileRules
+            .Where(rule => settings.Tier1.Any(item => string.Equals(item.CadLayer, rule.Layer, StringComparison.OrdinalIgnoreCase)))
+            .Select(rule => StableEvidenceId("profile-map", rule.Category.ToUpperInvariant(), rule.Layer.Trim().ToUpperInvariant()))
+            .ToHashSet(StringComparer.Ordinal);
         return new(builtCategories, source, profileMatched.Length, overrideMatched.Length, evidence, verifiedEvidenceIds,
-            profileLayers, sourceElementIds);
+            profileLayers, sourceElementIds, overriddenProfileEvidenceIds);
     }
 
     private async Task<IReadOnlyList<ProfileRule>> LoadProfileRulesAsync(string? profilePath, CancellationToken token)

@@ -6,21 +6,26 @@ public sealed partial class ConversionQuestionSession
 {
     private readonly Dictionary<string, string> localVerificationEvidence = new(StringComparer.Ordinal);
 
-    internal bool TryCompleteLocalEvidence(string questionId, string optionId, long cardRevision, string? evidence)
+    public bool TryCompleteLocalEvidence(string questionId, string optionId, long cardRevision, string? evidence)
     {
-        if (string.IsNullOrWhiteSpace(evidence) || evidence.Trim().Length > 600)
+        // The note is optional: confirming a pending "I will verify" decision without one records a plain
+        // local confirmation so the decision cannot stay pending forever (FLOW-11).
+        var hasNote = !string.IsNullOrWhiteSpace(evidence);
+        var note = hasNote ? evidence!.Trim() : "Confirmed locally without a note.";
+        if (note.Length > 600)
             return false;
 
         lock (sync)
         {
             if (!questions.TryGetValue(questionId, out var question) || question.CardRevision != cardRevision ||
                 !selectedOptions.TryGetValue(questionId, out var selectedOption) || selectedOption != optionId ||
-                statuses[questionId] is not (GuidedDecisionStatus.VerificationPending or GuidedDecisionStatus.LocalReviewRequired))
+                statuses[questionId] is not (GuidedDecisionStatus.VerificationPending or GuidedDecisionStatus.LocalReviewRequired) ||
+                (!hasNote && statuses[questionId] != GuidedDecisionStatus.VerificationPending))
             {
                 return false;
             }
 
-            localVerificationEvidence[questionId] = evidence.Trim();
+            localVerificationEvidence[questionId] = note;
             statuses[questionId] = GuidedDecisionStatus.Resolved;
             hasLocallyVerifiedInformation = true;
             ReopenEligibleDependents();
@@ -28,7 +33,46 @@ public sealed partial class ConversionQuestionSession
         }
     }
 
-    internal void ReconcileLocalEvidence(IReadOnlySet<string> currentEvidenceIds, IReadOnlySet<string> verifiedProfileEvidenceIds)
+    private readonly HashSet<string> appliedOverrideQuestions = new(StringComparer.Ordinal);
+
+    /// <summary>The mapping effect of the chosen option when it still needs a local override applied.</summary>
+    public (ConversionQuestion Question, GuidedQuestionOptionEffect Effect)? GetPendingOverride(string questionId)
+    {
+        lock (sync)
+        {
+            if (!questions.TryGetValue(questionId, out var question) ||
+                statuses[questionId] != GuidedDecisionStatus.LocalReviewRequired ||
+                !selectedOptions.TryGetValue(questionId, out var optionId) ||
+                question.Options.FirstOrDefault(option => option.Id == optionId) is not
+                { Action: GuidedQuestionAction.Resolve, Effect: GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude } option)
+            {
+                return null;
+            }
+
+            return (question, option.Effect);
+        }
+    }
+
+    /// <summary>Counts the decision resolved only once its mapping override has really been applied (FLOW-02).</summary>
+    public bool MarkOverrideApplied(string questionId)
+    {
+        lock (sync)
+        {
+            if (GetPendingOverride(questionId) is null)
+                return false;
+            appliedOverrideQuestions.Add(questionId);
+            statuses[questionId] = GuidedDecisionStatus.Resolved;
+            localVerificationEvidence[questionId] = "Applied as a reviewed local mapping override.";
+            hasLocallyVerifiedInformation = true;
+            ReopenEligibleDependents();
+            return true;
+        }
+    }
+
+    public void ReconcileLocalEvidence(
+        IReadOnlySet<string> currentEvidenceIds,
+        IReadOnlySet<string> verifiedProfileEvidenceIds,
+        IReadOnlySet<string>? overriddenProfileEvidenceIds = null)
     {
         lock (sync)
         {
@@ -42,6 +86,19 @@ public sealed partial class ConversionQuestionSession
                     ? question.Options.FirstOrDefault(option => option.Id == optionId)?.Effect
                     : null;
                 var hasCurrentProfileEvidence = question.EvidenceIds.Any(verifiedProfileEvidenceIds.Contains);
+
+                // Standards-mapping questions are reconciled once the matching override exists (FLOW-12).
+                if (status is GuidedDecisionStatus.VerificationPending or GuidedDecisionStatus.LocalReviewRequired &&
+                    selectedEffect is GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude &&
+                    (appliedOverrideQuestions.Contains(question.Id) ||
+                     (overriddenProfileEvidenceIds is not null && question.EvidenceIds.Any(id =>
+                         id.StartsWith("profile-map-", StringComparison.Ordinal) && overriddenProfileEvidenceIds.Contains(id)))))
+                {
+                    statuses[question.Id] = GuidedDecisionStatus.Resolved;
+                    status = GuidedDecisionStatus.Resolved;
+                    localVerificationEvidence.TryAdd(question.Id, "Resolved by an applied mapping override.");
+                }
+
                 var unsupportedKeepMapping = selectedEffect == GuidedQuestionOptionEffect.KeepExistingMapping &&
                     !hasCurrentProfileEvidence;
                 var staleKeepMapping = unsupportedKeepMapping &&
