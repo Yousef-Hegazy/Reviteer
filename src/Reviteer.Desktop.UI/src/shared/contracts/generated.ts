@@ -253,6 +253,13 @@ export interface CadFileCoordinationSummary {
 
 export type CadFileRole = 'PrimaryPlan' | 'FloorPlan' | 'Xref' | 'SiteSurvey' | 'Elevation' | 'Section' | 'Detail' | 'Building' | 'Reference';
 
+export interface CadIngestDiagnostic {
+  readonly code: string;
+  readonly layer: string;
+  readonly entityType: string;
+  readonly count: number;
+}
+
 export interface CadLayer {
   readonly name: string;
   readonly colorIndex: number;
@@ -1339,6 +1346,7 @@ export interface RawCadGraph {
   readonly layers: ReadonlyArray<CadLayer>;
   readonly entities: ReadonlyArray<CadEntity>;
   readonly blocks: ReadonlyArray<CadBlock>;
+  readonly diagnostics: ReadonlyArray<CadIngestDiagnostic>;
 }
 
 export interface RemoveProviderProfileRequest {

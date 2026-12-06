@@ -98,6 +98,71 @@ public sealed class IngestionFallbackTests
         finally { File.Delete(input); }
     }
 
+    [Fact]
+    public async Task DwgParseExceptionTriggersFallback()
+    {
+        var input = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dwg");
+        await File.WriteAllTextAsync(input, "input", Token);
+        try
+        {
+            var primary = new StubProvider((path, _) => path.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase)
+                ? Task.FromException<RawCadGraph>(new DwgParseException("bad", new NullReferenceException()))
+                : Task.FromResult(new RawCadGraph { SourceFileName = "x.dxf" }));
+            var detector = new LocalFallbackDetector([new(ConverterKind.Oda, Environment.ProcessPath!)]);
+            var chain = new LocalFallbackChain(detector, TimeSpan.FromSeconds(1), async (info, _, token) =>
+            {
+                await File.WriteAllTextAsync(Path.Combine(info.ArgumentList[1], "input.dxf"), "converted", token);
+                return true;
+            });
+            var graph = await Provider(primary, chain).ImportAsync(input, cancellationToken: Token);
+            Assert.Equal(Path.GetFileName(input), graph.SourceFileName);
+        }
+        finally { File.Delete(input); }
+    }
+
+    [Fact]
+    public async Task LimitExceededDoesNotTriggerFallback()
+    {
+        var primary = new StubProvider((_, _) => Task.FromException<RawCadGraph>(CadLimitExceeded.Create("too big")));
+        var chain = new LocalFallbackChain(new LocalFallbackDetector([new(ConverterKind.Oda, Environment.ProcessPath!)]), TimeSpan.FromSeconds(1), (_, _, _) => throw new InvalidOperationException("must not run"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Provider(primary, chain).ImportAsync("big.dwg", cancellationToken: Token));
+    }
+
+    [Fact]
+    public async Task WorkspaceCleanupToleratesLockedFilesAndSweepsStale()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "Reviteer-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var locked = Path.Combine(dir, "a.tmp");
+        await using (new FileStream(locked, FileMode.Create, FileAccess.Write, FileShare.None))
+            await WorkspaceCleanup.DeleteWithRetryAsync(dir, attempts: 2, delayMs: 10); // must not throw
+        await WorkspaceCleanup.DeleteWithRetryAsync(dir);
+        Assert.False(Directory.Exists(dir));
+
+        var root = Path.Combine(Path.GetTempPath(), "Reviteer-sweep-" + Guid.NewGuid().ToString("N"));
+        var stale = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var fresh = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stale);
+        Directory.CreateDirectory(fresh);
+        Directory.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddDays(-2));
+        WorkspaceCleanup.SweepStale(root, TimeSpan.FromHours(1));
+        Assert.False(Directory.Exists(stale));
+        Assert.True(Directory.Exists(fresh));
+        Directory.Delete(root, true);
+    }
+
+    [Fact]
+    public async Task KilledConverterDoesNotHangPastBound()
+    {
+        var info = new System.Diagnostics.ProcessStartInfo("powershell.exe") { UseShellExecute = false };
+        info.ArgumentList.Add("-NoProfile");
+        info.ArgumentList.Add("-Command");
+        info.ArgumentList.Add("Start-Sleep -Seconds 60");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.False(await ConverterProcess.RunAsync(info, TimeSpan.FromMilliseconds(500), Token));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(15));
+    }
+
     private static FallbackIngestionProvider Provider(ICadIngestionProvider primary, LocalFallbackChain chain) => new(primary, chain, NullLogger<FallbackIngestionProvider>.Instance);
 
     private sealed class StubProvider(Func<string, CancellationToken, Task<RawCadGraph>> import) : ICadIngestionProvider
