@@ -37,7 +37,7 @@ describe('photinoBridge guided IPC sequencing', () => {
           order: 1,
           dependencyIds: [],
           prompt: 'Confirm the selected wall type?',
-          options: [{ id: 'resolve', label: 'Use mapped type', action: 'Resolve' }],
+          options: [{ id: 'resolve', label: 'Use mapped type', action: 'Resolve', effect: 'KeepExistingMapping' }],
           recommendedOptionId: 'resolve',
           rationale: 'A wall type is required.',
           evidenceIds: [],

@@ -22,9 +22,9 @@ const questions = [
     dependencyIds: [],
     prompt: 'Confirm the floor-height evidence',
     options: [
-      { id: 'verify', label: 'Verify from the section', action: 'Verify' },
-      { id: 'defer', label: 'Defer to Advanced', action: 'Defer' },
-      { id: 'accept', label: 'Use 3,600 mm', action: 'Resolve' },
+      { id: 'verify', label: 'Verify from the section', action: 'Verify', effect: 'Unverified' },
+      { id: 'defer', label: 'Defer to Advanced', action: 'Defer', effect: 'Unverified' },
+      { id: 'accept', label: 'Use 3,600 mm', action: 'Resolve', effect: 'ChangeMapping' },
     ],
     recommendedOptionId: 'verify',
     rationale: 'The source drawing has a section note.',
@@ -38,8 +38,8 @@ const questions = [
     dependencyIds: [],
     prompt: 'Use the mapped wall type',
     options: [
-      { id: 'accept', label: 'Use Generic - 200 mm', action: 'Resolve' },
-      { id: 'defer', label: 'Defer to Advanced', action: 'Defer' },
+      { id: 'accept', label: 'Use Generic - 200 mm', action: 'Resolve', effect: 'KeepExistingMapping' },
+      { id: 'defer', label: 'Defer to Advanced', action: 'Defer', effect: 'Unverified' },
     ],
     recommendedOptionId: 'accept',
     rationale: 'The selected profile contains a matching wall type.',
@@ -56,7 +56,7 @@ const snapshot = {
   state: 'AdvancedRequired',
   reason: 'VerificationRequired',
   nextAction: 'ReviewInAdvanced',
-  deliveryMode: 'Snapshot',
+  deliveryMode: 'AppManagedBatch',
   questions: [
     {
       question: questions[0],
@@ -83,6 +83,8 @@ const snapshot = {
   ],
   current: true,
   hasNewerState: false,
+  errorCode: 'None',
+  retryable: false,
 } as const;
 
 function renderClarifications() {
@@ -108,7 +110,6 @@ describe('Advanced handoff queue', () => {
       revision: 12,
       provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
       complete: true,
-      advanced: true,
     });
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
       if (method === 'ai.guidedQuestions') {

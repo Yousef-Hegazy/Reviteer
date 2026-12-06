@@ -148,9 +148,9 @@ describe('ProjectImportSidebar', () => {
       dependencyIds: [],
       prompt: `Clarification ${index + 1}`,
       options: [
-        { id: 'accept', label: 'Use the detected value', action: 'Resolve' },
-        { id: 'verify', label: 'Verify the source', action: 'Verify' },
-        { id: 'defer', label: 'Review in Advanced', action: 'Defer' },
+        { id: 'accept', label: 'Use the detected value', action: 'Resolve', effect: 'KeepExistingMapping' },
+        { id: 'verify', label: 'Verify the source', action: 'Verify', effect: 'Unverified' },
+        { id: 'defer', label: 'Review in Advanced', action: 'Defer', effect: 'Unverified' },
       ],
       recommendedOptionId: 'accept',
       rationale: 'CAD evidence supports this choice.',
@@ -170,7 +170,6 @@ describe('ProjectImportSidebar', () => {
       revision: 5,
       provider: { providerKind: 'PersonalDeepSeek', modelId: 'deepseek-chat' },
       complete: true,
-      advanced: true,
     });
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
       if (method === 'ai.guidedQuestions') {
