@@ -86,8 +86,8 @@ public sealed partial class ConversionQuestionSession
 
     private void ReopenEligibleDependents()
     {
-            foreach (var question in questions.Values
-                .Where(item => statuses[item.Id] == GuidedDecisionStatus.Blocked && DependenciesResolved(item)).ToArray())
+        foreach (var question in questions.Values
+            .Where(item => statuses[item.Id] == GuidedDecisionStatus.Blocked && DependenciesResolved(item)).ToArray())
         {
             statuses[question.Id] = GuidedDecisionStatus.Open;
             questions[question.Id] = question with { CardRevision = question.CardRevision + 1 };
