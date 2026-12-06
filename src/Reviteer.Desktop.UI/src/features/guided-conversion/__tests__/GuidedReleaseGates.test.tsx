@@ -62,7 +62,7 @@ it('shows one active card for a four-question batch', async () => {
 
   expect(await screen.findByRole('heading', { name: 'Question 1?' })).toBeInTheDocument();
   expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1);
-  expect(screen.getAllByRole('button', { name: 'Submit answer' })).toHaveLength(1);
+  expect(screen.getByRole('group', { name: /Question 1\?/ })).toBeInTheDocument();
 });
 
 it('submits an answer once and does not reveal a second Send while the host continues checking', async () => {
@@ -94,8 +94,7 @@ it('submits an answer once and does not reveal a second Send while the host cont
 
   renderReview(vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
 
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
   expect(await screen.findByRole('status')).toHaveTextContent(/checking/i);
 
   expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions',
