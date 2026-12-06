@@ -97,7 +97,8 @@ describe('Locale persistence across reload', () => {
     expect(session1.i18n.language).toBe('en');
 
     // 2. Choose Arabic and verify storage + live UI
-    fireEvent.click(screen.getByRole('button', { name: 'ar' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Account & Settings' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'العربية' }));
     expect(await screen.findByRole('button', { name: 'مساحة العمل' })).toBeInTheDocument();
     expect(document.documentElement.dir).toBe('rtl');
     expect(document.documentElement.lang).toBe('ar');
@@ -118,7 +119,8 @@ describe('Locale persistence across reload', () => {
     expect(session2.container.querySelector('[dir="rtl"]')).toBeInTheDocument();
 
     // 4. Choose English and verify storage + live UI
-    fireEvent.click(screen.getByRole('button', { name: 'en' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'الحساب والإعدادات' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'English' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Workspace' })).toBeInTheDocument());
     expect(document.documentElement.dir).toBe('ltr');
     expect(document.documentElement.lang).toBe('en');

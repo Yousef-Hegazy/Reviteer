@@ -1,15 +1,22 @@
 import '@/shared/i18n/i18n';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   EnvironmentHealthAlert,
   EnvironmentHealthSettings,
 } from '@/features/environment-health/components/EnvironmentHealth';
+import { useConverterBannerStore } from '@/features/environment-health/store/useConverterBannerStore';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { createQueryClient } from '@/shared/query/queryClient';
 
 afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  localStorage.clear();
+  useConverterBannerStore.getState().reset();
+  useProjectImportStore.setState({ files: [{ id: 'f1', name: 'plan.dwg', path: 'C:/plan.dwg', kind: 'dwg', role: 'primary' } as never] });
+});
 
 it('shows and dismisses the missing converter alert and transitions to ready after installation', async () => {
   const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
