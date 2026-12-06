@@ -29,6 +29,7 @@ export interface QueuedCadFile {
   readonly status: CadFileStatus;
   readonly suggestedOutputPath?: string | null;
   readonly autoRenamedFrom?: string | null;
+  readonly outputExists?: boolean;
 }
 
 export interface FirmProfileOption {

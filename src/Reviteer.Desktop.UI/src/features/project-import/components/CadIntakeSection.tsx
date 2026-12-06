@@ -7,7 +7,11 @@ import {
   cancelPreviewAndDiagnosticsQueries,
   PREFLIGHT_QUERY_KEY,
 } from '@/features/preflight-exceptions/api/usePreflightExceptions';
-import { useBrowseCadMutation, useBrowseOutputMutation } from '@/features/project-import/api/useConversionPipeline';
+import {
+  useBrowseCadMutation,
+  useBrowseOutputMutation,
+  useSaveAsNewOutputMutation,
+} from '@/features/project-import/api/useConversionPipeline';
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
 import {
   createQueuedCadFile,
@@ -55,12 +59,20 @@ function toQueuedFiles(fileList: FileList | null): { valid: QueuedCadFile[]; rej
   return { valid, rejected };
 }
 
+function splitOutputPath(path: string): { name: string; folder: string } {
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return index < 0 ? { name: path, folder: '' } : { name: path.slice(index + 1), folder: path.slice(0, index) };
+}
+
 export function CadIntakeSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const files = useProjectImportStore((s) => s.files);
   const outputPath = useProjectImportStore((s) => s.outputPath);
   const autoRenamedFrom = useProjectImportStore((s) => s.autoRenamedFrom);
+  const outputExists = useProjectImportStore((s) => s.outputExists);
+  const overwriteApprovedPath = useProjectImportStore((s) => s.overwriteApprovedPath);
+  const approveOverwrite = useProjectImportStore((s) => s.approveOverwrite);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const isStartingJob = useProjectImportStore((s) => s.isStartingJob);
   const addFiles = useProjectImportStore((s) => s.addFiles);
@@ -69,6 +81,7 @@ export function CadIntakeSection() {
 
   const browseMutation = useBrowseCadMutation();
   const browseOutputMutation = useBrowseOutputMutation();
+  const saveAsNewMutation = useSaveAsNewOutputMutation();
   const resetBrowseOutput = browseOutputMutation.reset;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -263,7 +276,7 @@ export function CadIntakeSection() {
       {files.length > 0 && (
         <div className="space-y-1 rounded-md border border-border bg-muted px-2.5 py-1.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate font-mono text-[11px] text-muted-foreground" title={outputPath}>
+            <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={outputPath}>
               {t('projectImport.outputTarget', { path: outputPath })}
             </span>
             {isNativeHost() && (
@@ -283,6 +296,41 @@ export function CadIntakeSection() {
             <p className="text-[11px] text-status-amber">
               {t('projectImport.outputPreservedExisting', { existing: autoRenamedFrom })}
             </p>
+          )}
+          {outputExists && overwriteApprovedPath !== outputPath && (
+            <div role="group" aria-label={t('projectImport.outputConflictTitle')} className="space-y-1.5">
+              <p className="text-[11px] text-status-amber">
+                {t('projectImport.outputConflict', { name: splitOutputPath(outputPath).name })}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button type="button" variant="outline" size="xs" disabled={isBusy} onClick={approveOverwrite}>
+                  {t('projectImport.overwriteOutput')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={isBusy || saveAsNewMutation.isPending}
+                  onClick={() => saveAsNewMutation.mutate()}
+                >
+                  {t('projectImport.saveAsNewOutput')}
+                </Button>
+                {isNativeHost() && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={isBusy || browseOutputMutation.isPending}
+                    onClick={() => browseOutputMutation.mutate(outputPath)}
+                  >
+                    {t('projectImport.changeFolder')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          {outputExists && overwriteApprovedPath === outputPath && (
+            <p className="text-[11px] text-status-amber">{t('projectImport.overwriteApproved')}</p>
           )}
           {browseOutputMutation.isError && (
             <OutputPickerErrorAlert

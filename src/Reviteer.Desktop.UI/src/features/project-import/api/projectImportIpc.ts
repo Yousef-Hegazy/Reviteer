@@ -117,6 +117,7 @@ export async function browseCadFilesFromHost(): Promise<readonly QueuedCadFile[]
         detail?: string;
         suggestedOutputPath?: string | null;
         autoRenamedFrom?: string | null;
+        outputExists?: boolean;
       }>
     >('files.browseCad', undefined, 300_000);
     return selected
@@ -138,6 +139,7 @@ export interface OutputPathResolution {
 
 export async function resolveOutputPathFromHost(
   cadPaths: readonly string[],
+  saveAsNew = false,
 ): Promise<OutputPathResolution | null> {
   if (cadPaths.length === 0) {
     return null;
@@ -145,6 +147,7 @@ export async function resolveOutputPathFromHost(
   try {
     return await photinoBridge.invoke<OutputPathResolution>('files.resolveOutputPath', {
       cadPaths,
+      saveAsNew,
     });
   } catch (error) {
     if (isMissingIpcMockOrHandler(error)) {

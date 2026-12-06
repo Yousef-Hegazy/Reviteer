@@ -95,9 +95,27 @@ export function useBrowseCadMutation() {
         if (currentFiles.length > 0) {
           const resolved = await resolveOutputPathFromHost(currentFiles.map((f) => f.path)).catch(() => null);
           if (resolved) {
-            setOutputPath(resolved.outputPath, resolved.autoRenamedFrom);
+            setOutputPath(resolved.outputPath, resolved.autoRenamedFrom, resolved.defaultOutputExists);
           }
         }
+      }
+    },
+  });
+}
+
+/** CORE-01: "Save as new" asks the host for the next free `_reviteer_N` name only on explicit request. */
+export function useSaveAsNewOutputMutation() {
+  const setOutputPath = useProjectImportStore((s) => s.setOutputPath);
+
+  return useMutation({
+    mutationFn: () =>
+      resolveOutputPathFromHost(
+        useProjectImportStore.getState().files.map((f) => f.path),
+        true,
+      ),
+    onSuccess: (resolved) => {
+      if (resolved) {
+        setOutputPath(resolved.outputPath, resolved.autoRenamedFrom, false);
       }
     },
   });
@@ -110,7 +128,7 @@ export function useBrowseOutputMutation() {
     mutationFn: (currentOutputPath?: string) => browseOutputPathFromHost(currentOutputPath),
     onSuccess: (selected) => {
       if (selected?.path) {
-        setOutputPath(selected.path, null);
+        setOutputPath(selected.path, null, false);
       }
     },
   });

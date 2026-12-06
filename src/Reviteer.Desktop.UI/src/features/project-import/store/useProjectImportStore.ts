@@ -137,7 +137,7 @@ export function inferDefaultCadRole(fileName: string, isFirst = false): CadFileR
 
 export function createQueuedCadFile(
   file: Pick<QueuedCadFile, 'name' | 'path' | 'sizeBytes'> &
-    Partial<Pick<QueuedCadFile, 'detail' | 'suggestedOutputPath' | 'autoRenamedFrom' | 'cadRole'>>,
+    Partial<Pick<QueuedCadFile, 'detail' | 'suggestedOutputPath' | 'autoRenamedFrom' | 'outputExists' | 'cadRole'>>,
 ): QueuedCadFile | null {
   const kind = parseCadKind(file.name);
   if (!kind) {
@@ -156,6 +156,7 @@ export function createQueuedCadFile(
     status: isXref ? 'xref' : 'ready',
     suggestedOutputPath: file.suggestedOutputPath,
     autoRenamedFrom: file.autoRenamedFrom,
+    outputExists: file.outputExists,
   };
 }
 
@@ -171,6 +172,10 @@ export interface ProjectImportState {
   templateOverride: string | null;
   outputPath: string;
   autoRenamedFrom: string | null;
+  /** True when a model already exists at `outputPath` (CORE-01: ask instead of silently renaming). */
+  outputExists: boolean;
+  /** Output path the user explicitly approved overwriting. */
+  overwriteApprovedPath: string | null;
   runMode: PipelineRunMode;
   activeInputKey: string | null;
   validatedInputKey: string | null;
@@ -201,7 +206,8 @@ export interface ProjectImportState {
   setCoordinationDecision: (decision: CadCoordinationDecision | null) => void;
   setRequireCoordinateAlignment: (require: boolean) => void;
   setEditingCoordinationFileId: (id: string | null) => void;
-  setOutputPath: (outputPath: string, autoRenamedFrom?: string | null) => void;
+  setOutputPath: (outputPath: string, autoRenamedFrom?: string | null, outputExists?: boolean) => void;
+  approveOverwrite: () => void;
   selectProfile: (profileId: string) => void;
   selectTemplate: (templateOverride: string | null) => void;
   startValidation: (inputKey?: string | null) => void;
@@ -281,6 +287,8 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   templateOverride: null,
   outputPath: 'output/Reviteer_Model.rvt',
   autoRenamedFrom: null,
+  outputExists: false,
+  overwriteApprovedPath: null,
   runMode: 'idle',
   activeInputKey: null,
   validatedInputKey: null,
@@ -326,6 +334,9 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       const autoRenamedFrom = hostSuggested?.suggestedOutputPath
         ? (hostSuggested.autoRenamedFrom ?? null)
         : null;
+      const outputExists = hostSuggested?.suggestedOutputPath
+        ? (hostSuggested.outputExists ?? false)
+        : false;
       useViewportStore.getState().clearPreviewState();
       usePreflightStore.getState().clearTemporaryMappings();
       usePreflightStore.getState().setDrawerOpen(false);
@@ -337,6 +348,8 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         coordinationDecision: null,
         outputPath,
         autoRenamedFrom,
+        outputExists,
+        overwriteApprovedPath: null,
         importRevision: state.importRevision + 1,
         ...idleInputReset(state.validationRevision),
       };
@@ -366,6 +379,8 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
             : state.editingCoordinationFileId,
         outputPath,
         autoRenamedFrom: null,
+        outputExists: false,
+        overwriteApprovedPath: null,
         importRevision: state.importRevision + 1,
         ...idleInputReset(state.validationRevision),
       };
@@ -469,17 +484,28 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
 
   setEditingCoordinationFileId: (editingCoordinationFileId) => set({ editingCoordinationFileId }),
 
-  setOutputPath: (outputPath, autoRenamedFrom = null) =>
+  approveOverwrite: () =>
+    set((state) =>
+      state.jobStatus === 'running' || state.isStartingJob
+        ? state
+        : { overwriteApprovedPath: state.outputPath },
+    ),
+
+  setOutputPath: (outputPath, autoRenamedFrom = null, outputExists = false) =>
     set((state) => {
       if (state.jobStatus === 'running' || state.isStartingJob) {
         return state;
       }
-      if (state.outputPath === outputPath && state.autoRenamedFrom === autoRenamedFrom) {
+      if (
+        state.outputPath === outputPath &&
+        state.autoRenamedFrom === autoRenamedFrom &&
+        state.outputExists === outputExists
+      ) {
         return state;
       }
       const pathChanged = state.outputPath !== outputPath;
       if (!pathChanged) {
-        return { autoRenamedFrom };
+        return { autoRenamedFrom, outputExists };
       }
       const hadActiveState =
         state.validatedInputKey !== null ||
@@ -493,6 +519,8 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
       return {
         outputPath,
         autoRenamedFrom,
+        outputExists,
+        overwriteApprovedPath: null,
         importRevision: state.importRevision + 1,
         ...idleInputReset(state.validationRevision),
       };

@@ -180,6 +180,51 @@ public sealed class InteractiveHandlersTests
     }
 
     [Fact]
+    public async Task OverridesFollowCadSetWhenOutputPathChangesAndMigrateLegacyProjectFile()
+    {
+        using var fixture = new Fixture();
+        using var store = new OverrideStore(fixture.Guard, fixture.State);
+        var token = TestContext.Current.CancellationToken;
+        var tier1 = new Tier1Override("entity", "layer", true, "Walls", "Wall", "Level 1", 2800, 0);
+        var tier2 = new Tier2Override("", true, true, true, true, 30, 450, 1);
+        await store.SetTier1Async(fixture.Request, tier1, token);
+        await store.SetTier2Async(fixture.Request, tier2, token);
+
+        var renamed = fixture.Request with { OutputPath = Path.Combine(Path.GetDirectoryName(fixture.Request.OutputPath)!, "plan_reviteer_6.rvt") };
+        var loaded = await store.LoadAsync(renamed, token);
+        Assert.Equal(tier1, Assert.Single(loaded.Tier1));
+        Assert.Equal(tier2, loaded.Tier2);
+
+        // Legacy file keyed by the output path (pre-fix layout) is migrated on first load.
+        using var legacyStore = new OverrideStore(fixture.Guard, Path.Combine(fixture.State, "legacy"));
+        var fileFor = typeof(OverrideStore).GetMethod("FileFor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var legacyFile = (string)fileFor.Invoke(legacyStore, ["project", fixture.Guard.Validate(fixture.Request.OutputPath, PipelineFileRole.Output)])!;
+        await File.WriteAllTextAsync(legacyFile, System.Text.Json.JsonSerializer.Serialize(tier2, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)), token);
+        Assert.Equal(tier2, (await legacyStore.LoadAsync(fixture.Request, token)).Tier2);
+        Assert.False(File.Exists(legacyFile));
+        Assert.Equal(tier2, (await legacyStore.LoadAsync(renamed, token)).Tier2);
+    }
+
+    [Fact]
+    public async Task OutputPathResolverKeepsStableNameUnlessSaveAsNewIsRequested()
+    {
+        using var fixture = new Fixture();
+        var dir = Path.GetDirectoryName(fixture.Request.CadPaths[0])!;
+        var existing = Path.Combine(dir, "plan.rvt");
+        await File.WriteAllTextAsync(existing, "x", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(dir, "plan_reviteer.rvt"), "x", TestContext.Current.CancellationToken);
+
+        var stable = OutputPathResolver.ResolveForCadPaths(fixture.Request.CadPaths, fixture.Guard);
+        Assert.Equal(existing, stable.OutputPath);
+        Assert.True(stable.DefaultOutputExists);
+        Assert.Null(stable.AutoRenamedFrom);
+
+        var fresh = OutputPathResolver.ResolveForCadPaths(fixture.Request.CadPaths, fixture.Guard, saveAsNew: true);
+        Assert.EndsWith("plan_reviteer_2.rvt", fresh.OutputPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(existing, fresh.AutoRenamedFrom);
+    }
+
+    [Fact]
     public async Task LayerRuleAndEntityExceptionAffectGeneratedModelAndPreflightSummary()
     {
         using var fixture = new Fixture();
