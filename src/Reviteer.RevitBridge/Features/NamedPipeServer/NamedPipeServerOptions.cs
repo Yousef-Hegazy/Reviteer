@@ -41,6 +41,21 @@ public sealed class NamedPipeServerOptions
     public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Directory for bridge log files. Defaults to %LOCALAPPDATA%\Reviteer\logs.
+    /// </summary>
+    public string LogDirectory { get; set; } = BridgeFileLoggerProvider.DefaultLogDirectory;
+
+    /// <summary>
+    /// Maximum time a connection may sit idle (or stall mid-frame) between reads before it is dropped.
+    /// </summary>
+    public TimeSpan IdleReadTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Initial delay before retrying after an accept-loop error; doubles up to 5 seconds.
+    /// </summary>
+    public TimeSpan AcceptRetryDelay { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
     /// Returns a process-scoped pipe name for hosting a dedicated Revit instance.
     /// </summary>
     public static string GetPipeNameForProcess(int processId)
@@ -69,6 +84,16 @@ public sealed class NamedPipeServerOptions
                 nameof(RequestTimeout),
                 RequestTimeout,
                 "RequestTimeout must be positive.");
+        }
+
+        if (IdleReadTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(IdleReadTimeout), IdleReadTimeout, "IdleReadTimeout must be positive.");
+        }
+
+        if (AcceptRetryDelay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(AcceptRetryDelay), AcceptRetryDelay, "AcceptRetryDelay cannot be negative.");
         }
 
         if (ShutdownTimeout < TimeSpan.Zero)

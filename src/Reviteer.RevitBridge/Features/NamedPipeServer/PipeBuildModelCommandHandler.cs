@@ -20,9 +20,6 @@ public sealed class PipeBuildModelCommandHandler(ModelBuilder.ModelBuilder build
         return new(request.Id, true, JsonSerializer.Serialize(result, ReviteerJsonContext.Default.BuildRevitModelResponse));
     }
 
-    private static void ValidatePath(string path, string extension)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !string.Equals(Path.GetExtension(path), extension, StringComparison.OrdinalIgnoreCase) || !string.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException($"A canonical absolute {extension} path is required.");
-    }
+    private static void ValidatePath(string path, string extension) =>
+        PipePathGuard.ValidateLocalPath(path, extension);
 }
