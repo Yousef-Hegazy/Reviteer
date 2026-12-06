@@ -37,20 +37,20 @@ public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy?
         if (!double.IsFinite(options.MinimumConfidence) || options.MinimumConfidence is < 0 or > 1)
             throw new ArgumentOutOfRangeException(nameof(options));
 
-        var input = await PdfTextExtractor.ExtractAsync(path, cancellationToken).ConfigureAwait(false);
-        reportProgress?.Invoke(0, input.Count);
-        var pages = new List<PdfImportPage>(input.Count);
+        var pageCount = await PdfTextExtractor.GetPageCountAsync(path, cancellationToken).ConfigureAwait(false);
+        reportProgress?.Invoke(0, pageCount);
+        var pages = new List<PdfImportPage>(pageCount);
         int? remaining = null;
         string? cloudJobId = null;
         try
         {
-            foreach (var page in input)
+            await foreach (var page in PdfTextExtractor.StreamPagesAsync(path, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!string.IsNullOrWhiteSpace(page.Text))
                 {
                     pages.Add(new(page.Number, PdfImportSource.Digital, page.Text, page.Rows, null, null));
-                    reportProgress?.Invoke(pages.Count, input.Count);
+                    reportProgress?.Invoke(pages.Count, pageCount);
                     continue;
                 }
 
@@ -88,7 +88,7 @@ public sealed class PdfStandardsImporter(IBenchmarkOcr localOcr, ICloudOcrProxy?
                 }
                 else if (degraded && limitation is null) limitation = "Local OCR confidence is below the threshold; the page requires review.";
                 pages.Add(new(page.Number, source, text, page.Rows, confidence, limitation));
-                reportProgress?.Invoke(pages.Count, input.Count);
+                reportProgress?.Invoke(pages.Count, pageCount);
             }
             return new(pages, remaining);
         }

@@ -42,9 +42,8 @@ public sealed class PdfOcrBenchmark(IBenchmarkOcr ocr)
     {
         ArgumentNullException.ThrowIfNull(references);
         var watch = Stopwatch.StartNew();
-        var input = await PdfTextExtractor.ExtractAsync(path, cancellationToken).ConfigureAwait(false);
-        var pages = new List<BenchmarkPage>(input.Count);
-        foreach (var page in input)
+        var pages = new List<BenchmarkPage>();
+        await foreach (var page in PdfTextExtractor.StreamPagesAsync(path, cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var text = page.Text;

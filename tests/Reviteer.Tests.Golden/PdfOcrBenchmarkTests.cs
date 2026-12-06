@@ -56,6 +56,39 @@ public sealed class PdfOcrBenchmarkTests
     }
 
     [Fact]
+    public async Task StreamsPagesOneAtATimeAndBucketsRowsByBottom()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        for (var i = 1; i <= 3; i++)
+        {
+            var page = builder.AddPage(300, 300);
+            page.AddText($"P{i}", 12, new PdfPoint(120, 250.4), font);
+            page.AddText("A", 12, new PdfPoint(20, 250), font);
+            page.AddText("LOW", 12, new PdfPoint(20, 100), font);
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pdf");
+        try
+        {
+            var token = TestContext.Current.CancellationToken;
+            await File.WriteAllBytesAsync(path, builder.Build(), token);
+            Assert.Equal(3, await PdfTextExtractor.GetPageCountAsync(path, token));
+            var numbers = new List<int>();
+            await foreach (var page in PdfTextExtractor.StreamPagesAsync(path, token))
+            {
+                numbers.Add(page.Number);
+                Assert.Equal(2, page.Rows.Count);
+                Assert.Equal(["A", $"P{page.Number}"], page.Rows[0]);
+                Assert.Equal(["LOW"], page.Rows[1]);
+                if (numbers.Count == 2) break; // early exit must not hang or leak the producer
+            }
+            Assert.Equal([1, 2], numbers);
+            Assert.Equal(3, (await PdfTextExtractor.ExtractAsync(path, token)).Count);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task EmbeddedScanUsesOcrAndScoresReference()
     {
         using var bitmap = new SKBitmap(20, 20);
