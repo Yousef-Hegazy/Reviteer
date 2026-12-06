@@ -1,0 +1,35 @@
+using System.Globalization;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class ConversionFingerprintTests
+{
+    private static ConversionFingerprintInput Input(double thickness) => new(
+        true, null, false,
+        [new FingerprintFileSignature("a.dxf", 10, 123)],
+        [new Tier1Override("e1", "L", false, "Walls", "F", "Level 1", 2800.5, 0)],
+        new Tier2Override("t.rte", true, false, true, false, 100, thickness, 5),
+        [], null, ["b", "a"]);
+
+    [Fact]
+    public void IsDeterministicAndSensitiveToInputs()
+    {
+        Assert.Equal(ConversionFingerprint.Compute(Input(400.5)), ConversionFingerprint.Compute(Input(400.5)));
+        Assert.NotEqual(ConversionFingerprint.Compute(Input(400.5)), ConversionFingerprint.Compute(Input(401)));
+    }
+
+    [Fact]
+    public void IsCultureInvariant()
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ar-SA");
+            var arabic = ConversionFingerprint.Compute(Input(400.5));
+            CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+            Assert.Equal(arabic, ConversionFingerprint.Compute(Input(400.5)));
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+    }
+}
