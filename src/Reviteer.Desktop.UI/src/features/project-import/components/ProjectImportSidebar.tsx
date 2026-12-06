@@ -171,7 +171,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
   return (
     <aside
       aria-label={t('projectImport.sidebarLabel')}
-      className="flex h-full min-h-0 w-[340px] shrink-0 flex-col overflow-x-hidden border-e border-border bg-card"
+      className="flex h-full min-h-0 w-full min-w-0 shrink-0 flex-col overflow-x-hidden border-e border-border bg-card"
     >
       <Tabs
         value={activeTab}

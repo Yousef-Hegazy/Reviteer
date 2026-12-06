@@ -1,9 +1,8 @@
 import { AccountSheet } from "@/features/account/components/AccountSheet";
 import { EnvironmentHealthAlert } from "@/features/environment-health/components/EnvironmentHealth";
-import { GuidedConversionPanel } from "@/features/guided-conversion/components/GuidedConversionPanel";
+import { GuidedSlot, SidebarSlot } from "@/features/health-shell/components/WorkspacePanes";
 import { useConversionMode } from "@/features/guided-conversion/store/useConversionMode";
 import { HealthShell } from "@/features/health-shell/components/HealthShell";
-import { ProjectImportSidebar } from "@/features/project-import/components/ProjectImportSidebar";
 import { QaReportView } from "@/features/qa-reports/components/QaReportView";
 import { SettingsView } from "@/features/settings/components/SettingsView";
 import { StandardsProfileManagerView } from "@/features/standards-profiles/components/StandardsProfileManagerView";
@@ -34,12 +33,12 @@ export function App() {
               aria-hidden={activeView !== "workspace"}
               className={cn("flex min-h-0 flex-1 overflow-hidden", activeView !== "workspace" && "hidden")}
             >
-              <ProjectImportSidebar backgroundOnly={mode === "simplified"} />
+              <SidebarSlot rtl={dir === "rtl"} backgroundOnly={mode === "simplified"} />
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 <EnvironmentHealthAlert />
                 <ViewportCanvas />
               </div>
-              {mode === "simplified" && <GuidedConversionPanel />}
+              {mode === "simplified" && <GuidedSlot rtl={dir === "rtl"} />}
             </div>
 
             {activeView === "standards" && <StandardsProfileManagerView />}

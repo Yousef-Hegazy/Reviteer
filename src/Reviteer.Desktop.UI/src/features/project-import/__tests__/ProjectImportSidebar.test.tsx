@@ -547,7 +547,7 @@ describe('ProjectImportSidebar', () => {
     expect(screen.queryByText(/pipe/i)).not.toBeInTheDocument();
   });
 
-  it('keeps sidebar 340px wide with wrapping inline banner and opens the Layer Mapper drawer from Review & Map', async () => {
+  it('fills its resizable pane with wrapping inline banner and opens the Layer Mapper drawer from Review & Map', async () => {
     const state = { mapped: false };
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
       layerMapperReply(method, payload, state, () => {}),
@@ -556,7 +556,7 @@ describe('ProjectImportSidebar', () => {
     renderSidebar(true);
 
     const sidebar = screen.getByLabelText('Project import');
-    expect(sidebar.className).toContain('w-[340px]');
+    expect(sidebar.className).toContain('w-full');
     expect(sidebar.className).toContain('shrink-0');
     expect(sidebar.className).toContain('overflow-x-hidden');
 

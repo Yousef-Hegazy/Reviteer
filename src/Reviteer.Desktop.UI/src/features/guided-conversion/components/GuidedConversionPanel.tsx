@@ -70,7 +70,7 @@ export function GuidedConversionPanel() {
   }
 
   return (
-    <aside className="flex min-h-0 w-full max-w-[560px] shrink-0 flex-col overflow-hidden border-s border-border bg-card lg:max-w-[600px] max-sm:max-w-[85vw]"
+    <aside className="flex min-h-0 w-full min-w-0 flex-col overflow-hidden border-s border-border bg-card"
       aria-labelledby="guided-title">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5" lang={language} dir={getLocaleDirection(language)}>
         <h2 id="guided-title" className="font-semibold">{t('guided.prepare')}</h2>
