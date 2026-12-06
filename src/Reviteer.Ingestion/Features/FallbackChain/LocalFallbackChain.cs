@@ -48,7 +48,7 @@ public sealed class LocalFallbackChain(LocalFallbackDetector detector, TimeSpan 
         }
         finally
         {
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            await WorkspaceCleanup.DeleteWithRetryAsync(root).ConfigureAwait(false);
         }
     }
 }

@@ -8,8 +8,12 @@ using CadLine = ACadSharp.Entities.Line;
 
 namespace Reviteer.Ingestion.Features.AcadSharpImport;
 
-public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
+public sealed class AcadSharpIngestionProvider(CadImportLimits limits) : ICadIngestionProvider
 {
+    private const int CurveSegments = 32;
+
+    public AcadSharpIngestionProvider() : this(CadImportLimits.Default) { }
+
     public Task<RawCadGraph> ImportAsync(string path, double? unitlessMillimetersPerUnit = null, CancellationToken cancellationToken = default) =>
         ImportAsync(path, unitlessMillimetersPerUnit, normalizeArabic: true, cancellationToken);
 
@@ -25,36 +29,58 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
         return Task.Run(() => ImportRaw(path, normalizeArabic, cancellationToken), cancellationToken);
     }
 
-    private static RawCadGraph Import(string path, double? overrideScale, bool normalizeArabic, CancellationToken token)
+    private RawCadGraph Import(string path, double? overrideScale, bool normalizeArabic, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var reader = CadReaderFactory.CreateReader(path);
-        var document = reader.Read();
-        token.ThrowIfCancellationRequested();
+        var document = ReadDocument(path, token);
         var scale = UnitScale((int)document.Header.InsUnits, overrideScale);
         var graph = BuildGraph(document, path, scale, unitsLabel: "mm", token);
         token.ThrowIfCancellationRequested();
         return CadNormalizer.Normalize(graph, 4, normalizeArabic: normalizeArabic).Graph;
     }
 
-    private static RawCadGraph ImportRaw(string path, bool normalizeArabic, CancellationToken token)
+    private RawCadGraph ImportRaw(string path, bool normalizeArabic, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var reader = CadReaderFactory.CreateReader(path);
-        var document = reader.Read();
-        token.ThrowIfCancellationRequested();
+        var document = ReadDocument(path, token);
         var graph = BuildGraph(document, path, scale: 1.0, unitsLabel: "raw", token);
         token.ThrowIfCancellationRequested();
         return CadNormalizer.NormalizeTextOnly(graph, normalizeArabic: normalizeArabic);
+    }
+
+    private CadDocument ReadDocument(string path, CancellationToken token)
+    {
+        var length = new FileInfo(path).Length;
+        if (length > limits.MaxFileBytes)
+            throw CadLimitExceeded.Create($"CAD file is {length / (1024 * 1024)} MB, which exceeds the {limits.MaxFileBytes / (1024 * 1024)} MB import limit.");
+        CadDocument document;
+        try
+        {
+            using var reader = CadReaderFactory.CreateReader(path);
+            document = reader.Read();
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw new DwgParseException($"Could not read CAD file '{Path.GetFileName(path)}': {error.Message}", error);
+        }
+        token.ThrowIfCancellationRequested();
+        var blockCount = document.BlockRecords.Count;
+        var entityCount = document.Entities.Count + document.BlockRecords.Sum(b => b.Entities.Count);
+        if (blockCount > limits.MaxBlocks)
+            throw CadLimitExceeded.Create($"CAD file has {blockCount} blocks, which exceeds the {limits.MaxBlocks} block import limit.");
+        if (entityCount > limits.MaxEntities)
+            throw CadLimitExceeded.Create($"CAD file has {entityCount} entities, which exceeds the {limits.MaxEntities} entity import limit.");
+        return document;
     }
 
     private static RawCadGraph BuildGraph(CadDocument document, string path, double scale, string unitsLabel, CancellationToken token)
     {
         var layers = document.Layers.Select(layer => new CadLayer(layer.Name, layer.Color.Index, layer.IsOn))
             .OrderBy(layer => layer.Name, StringComparer.Ordinal).ToArray();
-        var entities = ConvertEntities(document.Entities, scale, token);
+        var skipped = new Dictionary<(string Layer, string Type), int>();
+        var entities = ConvertEntities(document.Entities, scale, token, skipped);
         var blocks = document.BlockRecords.Where(b => !b.Name.StartsWith('*'))
-            .Select(b => new CadBlock(b.Name, ConvertEntities(b.Entities, scale, token), b.AttributeDefinitions.Select(a => new CadBlockTag(a.Tag, a.Value)).ToArray())
+            .Select(b => new CadBlock(b.Name, ConvertEntities(b.Entities, scale, token, skipped), b.AttributeDefinitions.Select(a => new CadBlockTag(a.Tag, a.Value)).ToArray())
             {
                 XrefPath = string.IsNullOrEmpty(b.BlockEntity.XRefPath) ? null : b.BlockEntity.XRefPath,
                 BasePoint = Point(b.BlockEntity.BasePoint.X, b.BlockEntity.BasePoint.Y, b.BlockEntity.BasePoint.Z, scale),
@@ -69,11 +95,13 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
             Origin = Point(insBase.X, insBase.Y, insBase.Z, scale),
             Layers = layers,
             Entities = entities,
-            Blocks = blocks
+            Blocks = blocks,
+            Diagnostics = skipped.OrderBy(k => k.Key.Layer, StringComparer.Ordinal).ThenBy(k => k.Key.Type, StringComparer.Ordinal)
+                .Select(k => new CadIngestDiagnostic("UNSUPPORTED_ENTITY", k.Key.Layer, k.Key.Type, k.Value)).ToArray()
         };
     }
 
-    private static CadEntity[] ConvertEntities(IEnumerable<Entity> entities, double scale, CancellationToken token)
+    private static CadEntity[] ConvertEntities(IEnumerable<Entity> entities, double scale, CancellationToken token, Dictionary<(string Layer, string Type), int> skipped)
     {
         var result = new List<CadEntity>();
         foreach (var entity in entities)
@@ -100,11 +128,25 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
                 MText text => CreateMTextEntity(id, layer, text, scale),
                 AttributeEntity attribute => CreateTextEntity(id, layer, "ATTRIB", attribute, scale),
                 TextEntity text => CreateTextEntity(id, layer, "TEXT", text, scale),
+                Spline spline => Tessellate(id, layer, spline.PolygonalVertexes(CurveSegments), spline.IsClosed, scale),
+                Ellipse ellipse => Tessellate(id, layer, ellipse.PolygonalVertexes(CurveSegments), false, scale),
                 _ => null,
             };
             if (converted is not null) result.Add(converted);
+            else
+            {
+                var key = (layer, entity.ObjectName);
+                skipped[key] = skipped.GetValueOrDefault(key) + 1;
+            }
         }
         return result.OrderBy(e => e.Id, StringComparer.Ordinal).ToArray();
+    }
+
+    private static CadEntity? Tessellate(string id, string layer, IEnumerable<CSMath.XYZ> vertices, bool closed, double scale)
+    {
+        var points = vertices.Select(v => Point(v.X, v.Y, v.Z, scale)).ToArray();
+        if (points.Length < 2) return null;
+        return new CadEntity(id, layer, "LWPOLYLINE", points) { IsClosed = closed, VertexBulges = new double[points.Length], Normal = new Point3(0, 0, 1) };
     }
 
     private static CadEntity CreateTextEntity(string id, string layer, string type, TextEntity text, double scale)
@@ -217,4 +259,27 @@ public sealed class AcadSharpIngestionProvider : ICadIngestionProvider
             : headerScale ?? throw new InvalidDataException($"Unsupported drawing units: {units}.");
         return double.IsFinite(scale) && scale > 0 ? scale : throw new ArgumentOutOfRangeException(nameof(unitlessScale));
     }
+}
+
+public sealed record CadImportLimits(long MaxFileBytes, int MaxEntities, int MaxBlocks)
+{
+    public static CadImportLimits Default { get; } = new(512L * 1024 * 1024, 2_000_000, 100_000);
+}
+
+/// <summary>Raised when the underlying CAD reader cannot parse a file; triggers the converter fallback for DWG.</summary>
+public sealed class DwgParseException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>Size/count cap failures. They are plain InvalidDataException (sealed type) tagged so converting is not attempted.</summary>
+public static class CadLimitExceeded
+{
+    private const string Marker = "Reviteer.CadLimitExceeded";
+
+    public static InvalidDataException Create(string message)
+    {
+        var error = new InvalidDataException(message);
+        error.Data[Marker] = true;
+        return error;
+    }
+
+    public static bool Is(Exception error) => error.Data.Contains(Marker);
 }

@@ -45,6 +45,7 @@ public sealed record CadBlockTag(string Tag, string Value)
     public string? SourceFileId { get; init; }
     public string? OriginalSourceId { get; init; }
 }
+public sealed record CadIngestDiagnostic(string Code, string Layer, string EntityType, int Count);
 public sealed record CadBlock(string Name, IReadOnlyList<CadEntity> Entities, IReadOnlyList<CadBlockTag> Attributes)
 {
     public string? XrefPath { get; init; }
@@ -64,4 +65,5 @@ public sealed record RawCadGraph
     public IReadOnlyList<CadLayer> Layers { get; init; } = [];
     public IReadOnlyList<CadEntity> Entities { get; init; } = [];
     public IReadOnlyList<CadBlock> Blocks { get; init; } = [];
+    public IReadOnlyList<CadIngestDiagnostic> Diagnostics { get; init; } = [];
 }

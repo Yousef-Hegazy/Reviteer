@@ -1,9 +1,12 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace Reviteer.Ingestion.Features.FallbackChain;
 
 public static class ConverterProcess
 {
+    internal static readonly TimeSpan PostKillWait = TimeSpan.FromSeconds(5);
+
     public static async Task<bool> RunAsync(ProcessStartInfo startInfo, TimeSpan timeout, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
@@ -15,8 +18,10 @@ public static class ConverterProcess
         try { await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false); }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            try { process.Kill(entireProcessTree: true); } catch (Exception killError) when (killError is InvalidOperationException or Win32Exception or NotSupportedException) { }
+            using var postKill = new CancellationTokenSource(PostKillWait);
+            try { await process.WaitForExitAsync(postKill.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { /* process is stuck; abandon it rather than hang the conversion */ }
             token.ThrowIfCancellationRequested();
             return false;
         }

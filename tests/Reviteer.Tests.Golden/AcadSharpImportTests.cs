@@ -59,6 +59,55 @@ public sealed class AcadSharpImportTests
     }
 
     [Fact]
+    public async Task SplinesAndEllipsesAreTessellatedAndUnsupportedEntitiesAreCounted()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dxf");
+        try
+        {
+            var document = new ACadSharp.CadDocument();
+            document.Header.InsUnits = ACadSharp.Types.Units.UnitsType.Millimeters;
+            var ellipse = new ACadSharp.Entities.Ellipse { Center = new(0, 0, 0), MajorAxisEndPoint = new(10, 0, 0), RadiusRatio = 0.5 };
+            var spline = new ACadSharp.Entities.Spline { Degree = 3 };
+            spline.ControlPoints.AddRange([new(0, 0, 0), new(5, 10, 0), new(10, -10, 0), new(15, 0, 0)]);
+            spline.Knots.AddRange([0, 0, 0, 0, 1, 1, 1, 1]);
+            document.Entities.Add(ellipse);
+            document.Entities.Add(spline);
+            document.Entities.Add(new ACadSharp.Entities.Hatch());
+            using (var writer = new DxfWriter(path, document, false)) writer.Write();
+            var graph = await new AcadSharpIngestionProvider().ImportAsync(path, 1, TestContext.Current.CancellationToken);
+            Assert.Equal(2, graph.Entities.Count(e => e.Type == "LWPOLYLINE" && e.Points.Count > 2));
+            var diagnostic = Assert.Single(graph.Diagnostics);
+            Assert.Equal("HATCH", diagnostic.EntityType);
+            Assert.Equal(1, diagnostic.Count);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task OversizedFilesAndEntityCountsFailWithClearErrors()
+    {
+        var path = Path.Combine(Path.GetDirectoryName(Fixture)!, "ingestion.dxf");
+        var tiny = new AcadSharpIngestionProvider(new CadImportLimits(10, 1000, 1000));
+        var size = await Assert.ThrowsAsync<InvalidDataException>(() => tiny.ImportAsync(path, 1, TestContext.Current.CancellationToken));
+        Assert.Contains("MB", size.Message);
+        var few = new AcadSharpIngestionProvider(new CadImportLimits(long.MaxValue, 1, 1000));
+        var count = await Assert.ThrowsAsync<InvalidDataException>(() => few.ImportAsync(path, 1, TestContext.Current.CancellationToken));
+        Assert.Contains("entities", count.Message);
+    }
+
+    [Fact]
+    public async Task UnreadableFileSurfacesAsDwgParseException()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dwg");
+        try
+        {
+            await File.WriteAllBytesAsync(path, new byte[64], TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<DwgParseException>(() => new AcadSharpIngestionProvider().ImportAsync(path, 1, TestContext.Current.CancellationToken));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Dwg_ExtractsSamePrimitives()
     {
         var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dwg");

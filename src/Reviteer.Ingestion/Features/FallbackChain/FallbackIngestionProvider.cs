@@ -25,7 +25,7 @@ public sealed partial class FallbackIngestionProvider(ICadIngestionProvider prim
                     LogConverter(logger, converter.Kind, path);
                     return converted with { SourceFileName = Path.GetFileName(path), SourceFilePath = Path.GetFullPath(path) };
                 }
-                catch (Exception parseError) when (parseError is InvalidDataException or EndOfStreamException or NotSupportedException)
+                catch (Exception parseError) when (parseError is InvalidDataException or EndOfStreamException or NotSupportedException or DwgParseException)
                 {
                     return null;
                 }
@@ -50,7 +50,7 @@ public sealed partial class FallbackIngestionProvider(ICadIngestionProvider prim
                     LogConverter(logger, converter.Kind, path);
                     return converted with { SourceFileName = Path.GetFileName(path), SourceFilePath = Path.GetFullPath(path) };
                 }
-                catch (Exception parseError) when (parseError is InvalidDataException or EndOfStreamException or NotSupportedException)
+                catch (Exception parseError) when (parseError is InvalidDataException or EndOfStreamException or NotSupportedException or DwgParseException)
                 {
                     return null;
                 }
@@ -64,6 +64,7 @@ public sealed partial class FallbackIngestionProvider(ICadIngestionProvider prim
 
     private static bool IsDwgParseFailure(string path, Exception error) =>
         string.Equals(Path.GetExtension(path), ".dwg", StringComparison.OrdinalIgnoreCase) &&
-        (error is NotSupportedException ||
+        error is not OperationCanceledException && !CadLimitExceeded.Is(error) &&
+        (error is DwgParseException or NotSupportedException ||
          (error is InvalidDataException or EndOfStreamException && error.StackTrace?.Contains("ACadSharp", StringComparison.Ordinal) == true));
 }
