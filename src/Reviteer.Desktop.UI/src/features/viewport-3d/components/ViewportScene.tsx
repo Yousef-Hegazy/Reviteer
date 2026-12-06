@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
@@ -7,22 +7,38 @@ import type { LabelCameraProjector } from '@/features/viewport-3d/components/Vie
 import { useViewportStore, type Highlight } from '@/features/viewport-3d/store/useViewportStore';
 import type { GeometryBatch, GeometryRange, GeometryResponse } from '@/features/viewport-3d/workers/geometryBuilder';
 import type { ViewportPreview } from '@/features/viewport-3d/api/previewFixture';
+import { buildMergedOverlay, findRangeId, hitOffset } from '@/features/viewport-3d/components/pickRanges';
+import { ViewportHoverController } from '@/features/viewport-3d/components/ViewportHoverController';
 
-function HighlightOverlay({geometry, range, lines, color}: {geometry: THREE.BufferGeometry; range: GeometryRange; lines: boolean; color: string}) {
-  const overlay = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', geometry.getAttribute('position'));
-    g.setIndex(geometry.getIndex());
-    g.setDrawRange(range.start, range.count);
-    return g;
-  }, [geometry, range]);
-  useEffect(() => () => overlay.dispose(), [overlay]);
-  return lines ? <lineSegments geometry={overlay} renderOrder={2}><lineBasicMaterial color={color} depthTest={false}/></lineSegments> : <mesh geometry={overlay} renderOrder={2}><meshBasicMaterial color={color} depthTest={false} side={THREE.DoubleSide}/></mesh>;
+const noRaycast = () => undefined;
+
+interface ViewportTokens {
+  selection: string; error: string; exception: string; cad: string; wall: string; gridMajor: string; gridMinor: string;
 }
 
-function Batch({
+/** Computed styles are read once per theme, never per hover/render. */
+function readViewportTokens(): ViewportTokens {
+  const style = getComputedStyle(document.documentElement);
+  const token = (name: string) => style.getPropertyValue(name).trim();
+  return {
+    selection: token('--viewport-selection'), error: token('--viewport-error'), exception: token('--viewport-exception'),
+    cad: token('cad'), wall: token('wall'),
+    gridMajor: token('--viewport-grid-major'), gridMinor: token('--viewport-grid-minor'),
+  };
+}
+
+function HighlightOverlay({geometry, ranges, lines, color}: {geometry: THREE.BufferGeometry; ranges: GeometryRange[]; lines: boolean; color: string}) {
+  const overlay = useMemo(() => buildMergedOverlay(geometry, ranges), [geometry, ranges]);
+  useEffect(() => () => overlay.dispose(), [overlay]);
+  return lines
+    ? <lineSegments geometry={overlay} renderOrder={2} raycast={noRaycast}><lineBasicMaterial color={color} depthTest={false}/></lineSegments>
+    : <mesh geometry={overlay} renderOrder={2} raycast={noRaycast}><meshBasicMaterial color={color} depthTest={false} side={THREE.DoubleSide}/></mesh>;
+}
+
+const Batch = memo(function Batch({
   batch,
   color,
+  tokens,
   lines = false,
   opacity = 1,
   isAmbiguous = false,
@@ -30,16 +46,17 @@ function Batch({
 }: {
   batch: GeometryBatch;
   color: string;
+  tokens: ViewportTokens;
   lines?: boolean;
   opacity?: number;
   isAmbiguous?: boolean;
   highlights: Record<string, Highlight>;
 }) {
-  const selected = useViewportStore(s => s.selected);
-  const hovered = useViewportStore(s => s.hovered);
+  const ids = useMemo(() => new Set(batch.ranges.map(r => r.id)), [batch]);
+  // Only the batch that owns the hovered/selected id re-renders on hover/selection changes.
+  const selected = useViewportStore(s => (s.selected !== null && ids.has(s.selected) ? s.selected : null));
+  const hovered = useViewportStore(s => (s.hovered !== null && ids.has(s.hovered) ? s.hovered : null));
   const select = useViewportStore(s => s.select);
-  const hover = useViewportStore(s => s.hover);
-  const theme = useShellStore(s => s.theme);
   const geometry = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(batch.positions, 3));
@@ -47,50 +64,41 @@ function Batch({
     return g;
   }, [batch]);
   useEffect(() => () => geometry.dispose(), [geometry]);
-  const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  void theme;
-  const handle = (event: ThreeEvent<PointerEvent>, action: (id: string | null) => void) => {
-    event.stopPropagation();
-    useViewportStore.getState().setCoords(event.point.x, event.point.z, event.point.y);
-    const offset = lines ? event.index ?? -1 : (event.faceIndex ?? -1) * 3;
-    action(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null);
-  };
-  const marked = batch.ranges.filter(r => r.id === selected || r.id === hovered);
-  const flagged = isAmbiguous
-    ? []
-    : batch.ranges.filter(r => r.id !== selected && r.id !== hovered && (highlights[r.id] === 'amber' || highlights[r.id] === 'red'));
-  const selectionColor = token('--viewport-selection');
-  const handlers = {
-    onClick: (e: ThreeEvent<MouseEvent>) => {
-      e.stopPropagation();
-      const offset = lines ? e.index ?? -1 : (e.faceIndex ?? -1) * 3;
-      select(batch.ranges.find(r => offset >= r.start && offset < r.start + r.count)?.id ?? null);
-    },
-    onPointerMove: (e: ThreeEvent<PointerEvent>) => handle(e, hover),
-    onPointerOut: () => hover(null),
+  const pick = useMemo(() => ({ ranges: batch.ranges, lines }), [batch, lines]);
+  const marked = useMemo(
+    () => (selected === null && hovered === null ? [] : batch.ranges.filter(r => r.id === selected || r.id === hovered)),
+    [batch, selected, hovered],
+  );
+  const { amber, red } = useMemo(() => {
+    const out = { amber: [] as GeometryRange[], red: [] as GeometryRange[] };
+    if (isAmbiguous) return out;
+    for (const r of batch.ranges) {
+      if (r.id === selected || r.id === hovered) continue;
+      const h = highlights[r.id];
+      if (h === 'amber') out.amber.push(r);
+      else if (h === 'red') out.red.push(r);
+    }
+    return out;
+  }, [batch, highlights, isAmbiguous, selected, hovered]);
+  const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    select(findRangeId(batch.ranges, hitOffset(e, lines)));
   };
   return <>
     {lines ? (
-      <lineSegments geometry={geometry} renderOrder={isAmbiguous ? 1 : 0} {...handlers}>
+      <lineSegments geometry={geometry} renderOrder={isAmbiguous ? 1 : 0} userData={{ pick }} onClick={handleClick}>
         <lineBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} depthTest={!isAmbiguous}/>
       </lineSegments>
     ) : (
-      <mesh geometry={geometry} {...handlers}>
+      <mesh geometry={geometry} userData={{ pick }} onClick={handleClick}>
         <meshBasicMaterial color={color} transparent={opacity < 1} opacity={opacity} side={THREE.DoubleSide}/>
       </mesh>
     )}
-    {flagged.map(range => (
-      <HighlightOverlay
-        key={`flag:${range.id}`}
-        geometry={geometry}
-        range={range}
-        lines={lines}
-        color={token(highlights[range.id] === 'red' ? '--viewport-error' : '--viewport-exception')}
-      />
-    ))}
-    {marked.map(range => <HighlightOverlay key={range.id} geometry={geometry} range={range} lines={lines} color={selectionColor}/>)}
+    {amber.length > 0 && <HighlightOverlay geometry={geometry} ranges={amber} lines={lines} color={tokens.exception}/>}
+    {red.length > 0 && <HighlightOverlay geometry={geometry} ranges={red} lines={lines} color={tokens.error}/>}
+    {marked.length > 0 && <HighlightOverlay geometry={geometry} ranges={marked} lines={lines} color={tokens.selection}/>}
   </>;
-}
+});
 
 export function ViewportScene({
   data,
@@ -117,35 +125,47 @@ export function ViewportScene({
   const b = focusBounds ?? data.bounds;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const extent = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 1000);
+  const tokens = useMemo(() => readViewportTokens(), [theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickRoot = useRef<THREE.Group>(null);
+  const applyZoom = useCallback((zoomPercent: number) => {
+    if (camera instanceof THREE.OrthographicCamera) camera.zoom = Math.min(size.width, size.height) / (extent * 1.4) * zoomPercent / 100;
+    if (camera instanceof THREE.PerspectiveCamera) camera.zoom = zoomPercent / 100;
+    camera.updateProjectionMatrix();
+  }, [camera, extent, size.width, size.height]);
+  // Fit/focus/mode: re-frames the camera. Deliberately NOT keyed on zoom so zooming keeps pan/orbit.
   useEffect(() => {
     camera.position.set(cx + (mode === '3d' ? extent : 0), extent * (mode === '3d' ? 1 : 2), cz + (mode === '3d' ? extent : 0));
     camera.up.set(0, 0, mode === '2d' ? -1 : 0);
     if (mode === '3d') camera.up.set(0, 1, 0);
     camera.lookAt(cx, 0, cz);
-    if (camera instanceof THREE.OrthographicCamera) camera.zoom = Math.min(size.width, size.height) / (extent * 1.4) * zoom / 100;
-    if (camera instanceof THREE.PerspectiveCamera) camera.zoom = zoom / 100;
-    camera.updateProjectionMatrix();
+    applyZoom(useViewportStore.getState().zoom);
     controls.current?.target.set(cx, 0, cz);
     controls.current?.update();
     labelProjectorRef?.current?.(camera, size.width, size.height);
     invalidate();
-  }, [camera, cx, cz, extent, fitVersion, focusVersion, invalidate, labelProjectorRef, mode, size.width, size.height, zoom]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, cx, cz, extent, fitVersion, focusVersion, invalidate, labelProjectorRef, mode]);
+  // Zoom / resize: only the projection changes; position, target and orbit are untouched.
+  useEffect(() => {
+    applyZoom(zoom);
+    labelProjectorRef?.current?.(camera, size.width, size.height);
+    invalidate();
+  }, [applyZoom, camera, invalidate, labelProjectorRef, size.width, size.height, zoom]);
   useEffect(() => { invalidate(); }, [hidden, grid, xref, theme, focusedLayer, ambiguousLayers, highlights, invalidate]);
-  const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const isAmbiguous = (layer: string) => ambiguousLayers.some(a => a.toLowerCase() === layer.toLowerCase());
   const isHidden = (layer: string) => !isAmbiguous(layer) && hidden.some(h => h.toLowerCase() === layer.toLowerCase());
   const isFocused = (layer: string) => Boolean(focusedLayer && focusedLayer.toLowerCase() === layer.toLowerCase());
-  const layerStyle = (layer: string, baseToken: string) => {
+  const layerStyle = (layer: string, baseToken: 'cad' | 'wall') => {
     const focused = isFocused(layer);
     const ambiguous = isAmbiguous(layer);
     return {
       opacity: focusedLayer && !focused ? (ambiguous ? 0.55 : 0.18) : 1,
-      color: token(focused ? '--viewport-selection' : ambiguous ? '--viewport-exception' : baseToken),
+      color: focused ? tokens.selection : ambiguous ? tokens.exception : tokens[baseToken],
       isAmbiguous: ambiguous && !focused,
     };
   };
   return <>
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -20, cz]} onPointerMove={e => { useViewportStore.getState().setCoords(e.point.x, e.point.z, e.point.y); }}><planeGeometry args={[extent * 10, extent * 10]}/><meshBasicMaterial visible={false} side={THREE.DoubleSide}/></mesh>
+    <ViewportHoverController pickRoot={pickRoot}/>
     {mode === '2d' ? <OrthographicCamera makeDefault near={0.1} far={extent * 10}/> : <PerspectiveCamera makeDefault near={1} far={extent * 10} fov={45}/>}
     <OrbitControls
       ref={controls}
@@ -153,18 +173,21 @@ export function ViewportScene({
       enableRotate={mode === '3d'}
       onChange={() => labelProjectorRef?.current?.(camera, size.width, size.height)}
     />
-    {grid && <gridHelper args={[extent * 2, 20, token('--viewport-grid-major'), token('--viewport-grid-minor')]} position={[cx, -10, cz]}/>}
+    {grid && <gridHelper args={[extent * 2, 20, tokens.gridMajor, tokens.gridMinor]} position={[cx, -10, cz]}/>}
+    <group ref={pickRoot}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -20, cz]}><planeGeometry args={[extent * 10, extent * 10]}/><meshBasicMaterial visible={false} side={THREE.DoubleSide}/></mesh>
     {Object.entries(data.cad).map(([layer, batch]) => {
       const baseLayer = layer.replace(/::xref$/, '');
       return !isHidden(baseLayer) && (!layer.endsWith('::xref') || xref) && (
-        <Batch key={`cad:${layer}`} batch={batch} lines highlights={highlights} {...layerStyle(baseLayer, '--viewport-cad')}/>
+        <Batch key={`cad:${layer}`} batch={batch} lines highlights={highlights} tokens={tokens} {...layerStyle(baseLayer, 'cad')}/>
       );
     })}
     {Object.entries(data.columns).map(([layer, batch]) => !isHidden(layer) && (
-      <Batch key={`col:${layer}`} batch={batch} highlights={highlights} {...layerStyle(layer, '--viewport-wall')}/>
+      <Batch key={`col:${layer}`} batch={batch} highlights={highlights} tokens={tokens} {...layerStyle(layer, 'wall')}/>
     ))}
     {Object.entries(data.walls).map(([layer, batch]) => !isHidden(layer) && (
-      <Batch key={`wall:${layer}`} batch={batch} highlights={highlights} {...layerStyle(layer, '--viewport-wall')}/>
+      <Batch key={`wall:${layer}`} batch={batch} highlights={highlights} tokens={tokens} {...layerStyle(layer, 'wall')}/>
     ))}
+    </group>
   </>;
 }
