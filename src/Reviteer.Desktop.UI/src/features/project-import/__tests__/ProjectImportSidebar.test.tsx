@@ -252,6 +252,112 @@ function dropDwgAndXref() {
   });
 }
 
+interface InvalidationCounters {
+  validationCalls: number;
+  previewCalls: number;
+  diagnosticsCalls: number;
+  clearPreviewCalls: number;
+  resetOverridesCalls: number;
+  mapped: boolean;
+}
+
+function newInvalidationCounters(): InvalidationCounters {
+  return {
+    validationCalls: 0,
+    previewCalls: 0,
+    diagnosticsCalls: 0,
+    clearPreviewCalls: 0,
+    resetOverridesCalls: 0,
+    mapped: false,
+  };
+}
+
+/** IPC fake that tracks validation, preview, and diagnostics calls for remove and re-add flows. */
+function invalidationReply(method: string, ctx: InvalidationCounters) {
+  if (method === 'profiles.list') {
+    throw new Error("No browser mock registered for IPC method 'profiles.list'.");
+  }
+  if (method === 'conversion.clearPreview') {
+    ctx.clearPreviewCalls += 1;
+    ctx.mapped = false;
+    return true;
+  }
+  if (method === 'preflight.resetOverrides') {
+    ctx.resetOverridesCalls += 1;
+    return true;
+  }
+  if (method === 'conversion.validate') {
+    ctx.validationCalls += 1;
+    return {
+      valid: true,
+      warnings: ctx.mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
+      errors: [],
+    };
+  }
+  if (method === 'conversion.getPreview') {
+    ctx.previewCalls += 1;
+    return previewFixture;
+  }
+  if (method === 'preflight.getDiagnostics') {
+    ctx.diagnosticsCalls += 1;
+    if (useProjectImportStore.getState().files.length === 0) {
+      return { readyCount: 0, amberCount: 0, redCount: 0, items: [] };
+    }
+    return ctx.mapped
+      ? {
+          readyCount: 1,
+          amberCount: 0,
+          redCount: 0,
+          items: [
+            {
+              id: 'w-1-0',
+              elementId: 'w-1',
+              cadLayer: 'A-WALL-TEMP',
+              severity: 'green',
+              reasonCode: 'READY',
+              suggestedCategory: 'Walls',
+              suggestedFamily: 'Basic Wall: Exterior 200mm',
+              levelName: 'Level 1',
+              defaultHeightMm: 3000,
+              defaultSillMm: 0,
+            },
+          ],
+        }
+      : {
+          readyCount: 0,
+          amberCount: 1,
+          redCount: 0,
+          items: [
+            {
+              id: 'w-1-0',
+              elementId: 'w-1',
+              cadLayer: 'A-WALL-TEMP',
+              severity: 'amber',
+              reasonCode: 'UNMAPPED_LAYER',
+              suggestedCategory: 'Walls',
+              suggestedFamily: '',
+              levelName: 'Level 1',
+              defaultHeightMm: 3000,
+              defaultSillMm: 0,
+            },
+          ],
+        };
+  }
+  if (method === 'preflight.applyOverrides') {
+    ctx.mapped = true;
+    return true;
+  }
+  return true;
+}
+
+function dropDrawingFile() {
+  fireEvent.drop(screen.getByTestId('cad-dropzone'), {
+    dataTransfer: {
+      files: [new File(['dwg'], 'Drawing-.dwg', { type: 'application/octet-stream' })],
+    },
+  });
+}
+
 describe('ProjectImportSidebar', () => {
   beforeEach(() => {
     usePreflightStore.getState().resetAll();
@@ -885,102 +991,12 @@ describe('ProjectImportSidebar', () => {
     expect(await screen.findByText('Revit build succeeded')).toBeInTheDocument();
   });
 
-  it('invalidates preview, diagnostics, selection, and temporary mappings on remove -> re-add same path without calling resetOverrides', async () => {
-    let validationCalls = 0;
-    let previewCalls = 0;
-    let diagnosticsCalls = 0;
-    let clearPreviewCalls = 0;
-    let resetOverridesCalls = 0;
-    let mapped = false;
-
-    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
-      if (method === 'profiles.list') {
-        throw new Error("No browser mock registered for IPC method 'profiles.list'.");
-      }
-      if (method === 'conversion.clearPreview') {
-        clearPreviewCalls += 1;
-        mapped = false;
-        return true;
-      }
-      if (method === 'preflight.resetOverrides') {
-        resetOverridesCalls += 1;
-        return true;
-      }
-      if (method === 'conversion.validate') {
-        validationCalls += 1;
-        return {
-          valid: true,
-          warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
-          errors: [],
-        };
-      }
-      if (method === 'conversion.getPreview') {
-        previewCalls += 1;
-        return previewFixture;
-      }
-      if (method === 'preflight.getDiagnostics') {
-        diagnosticsCalls += 1;
-        if (useProjectImportStore.getState().files.length === 0) {
-          return { readyCount: 0, amberCount: 0, redCount: 0, items: [] };
-        }
-        return mapped
-          ? {
-              readyCount: 1,
-              amberCount: 0,
-              redCount: 0,
-              items: [
-                {
-                  id: 'w-1-0',
-                  elementId: 'w-1',
-                  cadLayer: 'A-WALL-TEMP',
-                  severity: 'green',
-                  reasonCode: 'READY',
-                  suggestedCategory: 'Walls',
-                  suggestedFamily: 'Basic Wall: Exterior 200mm',
-                  levelName: 'Level 1',
-                  defaultHeightMm: 3000,
-                  defaultSillMm: 0,
-                },
-              ],
-            }
-          : {
-              readyCount: 0,
-              amberCount: 1,
-              redCount: 0,
-              items: [
-                {
-                  id: 'w-1-0',
-                  elementId: 'w-1',
-                  cadLayer: 'A-WALL-TEMP',
-                  severity: 'amber',
-                  reasonCode: 'UNMAPPED_LAYER',
-                  suggestedCategory: 'Walls',
-                  suggestedFamily: '',
-                  levelName: 'Level 1',
-                  defaultHeightMm: 3000,
-                  defaultSillMm: 0,
-                },
-              ],
-            };
-      }
-      if (method === 'preflight.applyOverrides') {
-        mapped = true;
-        return true;
-      }
-      return true;
-    });
+  it('clears temporary mappings, selection, and preview on remove without calling resetOverrides', async () => {
+    const ctx = newInvalidationCounters();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => invalidationReply(method, ctx));
 
     renderSidebar(true);
-
-    const dropFile = () => {
-      fireEvent.drop(screen.getByTestId('cad-dropzone'), {
-        dataTransfer: {
-          files: [new File(['dwg'], 'Drawing-.dwg', { type: 'application/octet-stream' })],
-        },
-      });
-    };
-
-    dropFile();
+    dropDrawingFile();
     expect(await screen.findByText('Drawing-.dwg')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
 
@@ -1012,8 +1028,8 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Drawing-.dwg' }));
     await waitFor(() => expect(screen.queryByText('Drawing-.dwg')).not.toBeInTheDocument());
 
-    expect(clearPreviewCalls).toBe(1);
-    expect(resetOverridesCalls).toBe(0);
+    expect(ctx.clearPreviewCalls).toBe(1);
+    expect(ctx.resetOverridesCalls).toBe(0);
     expect(screen.queryByText('Validation Status')).not.toBeInTheDocument();
     expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
     expect(useViewportStore.getState().selected).toBeNull();
@@ -1021,13 +1037,28 @@ describe('ProjectImportSidebar', () => {
     expect(usePreflightStore.getState().overridesByElementId).toEqual({});
     expect(usePreflightStore.getState().tier2Settings.gapHealingToleranceMm).toBe(40);
     expect(usePreflightStore.getState().duplicatedWallTypes).toHaveLength(1);
+  });
 
-    const prevValidationCalls = validationCalls;
-    const prevPreviewCalls = previewCalls;
-    const prevDiagnosticsCalls = diagnosticsCalls;
+  it('revalidates the same path from scratch when re-added after remove', async () => {
+    const ctx = newInvalidationCounters();
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => invalidationReply(method, ctx));
+
+    renderSidebar(true);
+    dropDrawingFile();
+    expect(await screen.findByText('Drawing-.dwg')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
+    expect(await screen.findByRole('button', { name: /1 Exceptions/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Drawing-.dwg' }));
+    await waitFor(() => expect(screen.queryByText('Drawing-.dwg')).not.toBeInTheDocument());
+
+    const prevValidationCalls = ctx.validationCalls;
+    const prevPreviewCalls = ctx.previewCalls;
+    const prevDiagnosticsCalls = ctx.diagnosticsCalls;
 
     // Re-add the exact same path and validate fresh
-    dropFile();
+    dropDrawingFile();
     expect(await screen.findByText('Drawing-.dwg')).toBeInTheDocument();
     expect(screen.getByText('Pending check')).toBeInTheDocument();
     expect(screen.getByTestId('viewport-probe')).toHaveTextContent('empty');
@@ -1036,9 +1067,10 @@ describe('ProjectImportSidebar', () => {
     expect(await screen.findByRole('button', { name: /1 Exceptions/i })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('viewport-probe')).toHaveTextContent('w1'));
 
-    expect(validationCalls).toBeGreaterThan(prevValidationCalls);
-    expect(previewCalls).toBeGreaterThan(prevPreviewCalls);
-    expect(diagnosticsCalls).toBeGreaterThan(prevDiagnosticsCalls);
+    expect(ctx.resetOverridesCalls).toBe(0);
+    expect(ctx.validationCalls).toBeGreaterThan(prevValidationCalls);
+    expect(ctx.previewCalls).toBeGreaterThan(prevPreviewCalls);
+    expect(ctx.diagnosticsCalls).toBeGreaterThan(prevDiagnosticsCalls);
   });
 
   it('invalidates prior state on replacement at the same path and ignores late Validate and override responses after removal', async () => {

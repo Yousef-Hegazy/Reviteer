@@ -13,5 +13,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/testSetup.ts'],
+    // Heavy jsdom suites (3D shell, sidebar flows) time out under the default
+    // worker count on 12-core dev machines; cap parallelism to keep the 5s budget.
+    maxWorkers: 6,
   },
 });
