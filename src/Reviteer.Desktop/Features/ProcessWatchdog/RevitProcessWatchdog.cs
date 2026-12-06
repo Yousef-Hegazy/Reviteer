@@ -14,14 +14,26 @@ public enum RevitRecoveryState
     ProcessExited
 }
 
-public sealed record RevitWatchdogSnapshot(RevitRecoveryState State, int ConsecutiveMisses);
+public sealed record RevitWatchdogSnapshot(RevitRecoveryState State, int ConsecutiveMisses)
+{
+    /// <summary>True while the bridge reports a model build in progress (a long build is not a hang).</summary>
+    public bool BuildInProgress { get; init; }
+}
+
+/// <summary>Heartbeat answer: whether the bridge replied, and the build state it reported.</summary>
+public sealed record HeartbeatReply(bool Responsive, bool Building = false, long Progress = 0);
 
 public sealed class RevitProcessWatchdog
 {
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HangThreshold = TimeSpan.FromMinutes(2);
-    private readonly Func<CancellationToken, Task<bool>> _probe;
+    // A build may legitimately sit in one Revit pass for a long time; only a build whose progress
+    // counter has not moved for this long is treated as hung.
+    private static readonly TimeSpan BuildStallThreshold = TimeSpan.FromMinutes(15);
+    private readonly Func<CancellationToken, Task<HeartbeatReply>> _probe;
+    private long? _lastProgressChange;
+    private long _lastProgress = -1;
     private readonly Func<bool> _isRevitRunning;
     private readonly TimeProvider _clock;
     private long? _firstMiss;
@@ -33,12 +45,17 @@ public sealed class RevitProcessWatchdog
             await using var client = new RevitIpcClient(options, logger);
             var pong = await client.SendAsync(new(Guid.NewGuid().ToString("N"), "heartbeat"), token)
                 .ConfigureAwait(false);
-            return pong.Ok && pong.PayloadJson is null;
+            return ParseReply(pong);
         }, IsRevitRunning, TimeProvider.System)
     {
     }
 
     public RevitProcessWatchdog(Func<CancellationToken, Task<bool>> probe, Func<bool> isRevitRunning, TimeProvider clock)
+        : this(async token => new HeartbeatReply(await probe(token).ConfigureAwait(false)), isRevitRunning, clock)
+    {
+    }
+
+    public RevitProcessWatchdog(Func<CancellationToken, Task<HeartbeatReply>> probe, Func<bool> isRevitRunning, TimeProvider clock)
     {
         _probe = probe;
         _isRevitRunning = isRevitRunning;
@@ -71,26 +88,44 @@ public sealed class RevitProcessWatchdog
         var sampleStarted = _clock.GetTimestamp();
         using var deadline = new CancellationTokenSource(ProbeTimeout, _clock);
         using var probeToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        bool responsive;
+        var reply = new HeartbeatReply(false);
         try
         {
-            responsive = await _probe(probeToken.Token).ConfigureAwait(false);
+            reply = await _probe(probeToken.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            responsive = false;
+            // Probe timed out: treated as a miss below.
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException
             or RevitIpcException or JsonException or InvalidDataException)
         {
-            responsive = false;
+            // Probe failed: treated as a miss below.
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (responsive)
+        if (reply.Responsive)
         {
+            var now = _clock.GetTimestamp();
+            if (!reply.Building)
+            {
+                _lastProgressChange = null;
+                _lastProgress = -1;
+            }
+            else if (_lastProgressChange is null || reply.Progress != _lastProgress)
+            {
+                _lastProgress = reply.Progress;
+                _lastProgressChange = now;
+            }
+
+            // Answered on the pipe thread: the process is alive. A build is only a hang once its progress stalls.
+            var stalled = reply.Building && _lastProgressChange is { } changed
+                && _clock.GetElapsedTime(changed, now) >= BuildStallThreshold;
             _firstMiss = null;
-            Volatile.Write(ref _snapshot, new(RevitRecoveryState.Responsive, 0));
+            Volatile.Write(ref _snapshot, new(stalled ? RevitRecoveryState.HeartbeatTimedOut : RevitRecoveryState.Responsive, 0)
+            {
+                BuildInProgress = reply.Building
+            });
             return;
         }
 
@@ -100,12 +135,33 @@ public sealed class RevitProcessWatchdog
         }
 
         _firstMiss ??= sampleStarted;
+        // While a build is running, missed probes are tolerated for as long as a stalled build would be.
+        var threshold = previous.BuildInProgress ? BuildStallThreshold : HangThreshold;
         var state = !_isRevitRunning()
             ? RevitRecoveryState.ProcessExited
-            : _clock.GetElapsedTime(_firstMiss.Value) >= HangThreshold
+            : _clock.GetElapsedTime(_firstMiss.Value) >= threshold
                 ? RevitRecoveryState.HeartbeatTimedOut
                 : previous.State;
-        Volatile.Write(ref _snapshot, new(state, previous.ConsecutiveMisses + 1));
+        Volatile.Write(ref _snapshot, new(state, previous.ConsecutiveMisses + 1) { BuildInProgress = previous.BuildInProgress });
+    }
+
+    private static HeartbeatReply ParseReply(IpcResponseEnvelope pong)
+    {
+        if (!pong.Ok)
+        {
+            return new(false);
+        }
+
+        if (pong.PayloadJson is null)
+        {
+            return new(true);
+        }
+
+        using var doc = JsonDocument.Parse(pong.PayloadJson);
+        var root = doc.RootElement;
+        var building = root.TryGetProperty("building", out var b) && b.ValueKind == JsonValueKind.True;
+        var progress = root.TryGetProperty("progress", out var p) && p.TryGetInt64(out var value) ? value : 0;
+        return new(true, building, progress);
     }
 
     private static bool IsRevitRunning()

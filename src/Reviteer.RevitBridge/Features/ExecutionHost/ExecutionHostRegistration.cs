@@ -34,6 +34,7 @@ public static class ExecutionHostRegistration
         services.TryAddSingleton<DeferredExternalEventSignal>();
         services.TryAddSingleton<RevitRuntimeMetadata>();
         services.TryAddSingleton<IExternalEventSignal>(sp => sp.GetRequiredService<DeferredExternalEventSignal>());
+        services.TryAddSingleton<BuildActivity>();
         services.TryAddSingleton<RevitCommandDispatcher>();
         services.TryAddSingleton<IRevitCommandDispatcher>(sp => sp.GetRequiredService<RevitCommandDispatcher>());
         services.TryAddTransient<RevitFailureProcessor>();
