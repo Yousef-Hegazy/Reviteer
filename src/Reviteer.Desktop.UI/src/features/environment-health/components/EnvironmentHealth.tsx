@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEnvironmentHealth } from '@/features/environment-health/api/useEnvironmentHealth';
+import { useConverterBannerStore } from '@/features/environment-health/store/useConverterBannerStore';
+import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
+import { useShellStore } from '@/shared/stores/useShellStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -16,10 +19,13 @@ import {
 
 export function EnvironmentHealthAlert() {
   const { t } = useTranslation();
-  const [dismissed, setDismissed] = useState(false);
+  const dismissed = useConverterBannerStore((s) => s.dismissed);
+  const dismiss = useConverterBannerStore((s) => s.dismiss);
+  const needsDwg = useProjectImportStore((s) => s.files.some((f) => f.kind === 'dwg'));
+  const setActiveView = useShellStore((s) => s.setActiveView);
   const { current } = useEnvironmentHealth();
 
-  if (!current || current.autoCad || current.oda || dismissed) {
+  if (!current || current.autoCad || current.oda || dismissed || !needsDwg) {
     return null;
   }
 
@@ -28,9 +34,14 @@ export function EnvironmentHealthAlert() {
       <Alert>
         <AlertDescription className="flex items-center justify-between gap-2">
           <span>{t('environmentHealth.missing')}</span>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setDismissed(true)}>
-            {t('environmentHealth.dismiss')}
-          </Button>
+          <span className="flex shrink-0 items-center gap-1">
+            <Button type="button" size="sm" onClick={() => setActiveView('settings')}>
+              {t('environmentHealth.installConverter')}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={dismiss}>
+              {t('environmentHealth.dismiss')}
+            </Button>
+          </span>
         </AlertDescription>
       </Alert>
     </div>
