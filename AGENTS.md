@@ -18,6 +18,7 @@ Never read full files in `docs/`, full JSON fixtures, or full `generated.ts`. Th
 
 Every GitHub story and `AGENT_QUEUE.md` entry lists exact `Requirements:` (FR-xx, NFR-xx, SEC-xx) and a surgical `Grep Command:` (`rg -n "..." docs/`). Run only the story's `rg -n` command (or symbol search in `src/`) and read only narrow matched ranges (`-C 5` or targeted line slices).
 
+- Token tools on this machine: prefix noisy commands with `rtk` (`rtk dotnet build`, `rtk dotnet test`, `rtk pnpm …`, `rtk git …`, `rtk gh …`, `rtk err <cmd>`); search with `rg -n` or `ast-grep`. Audit fixes run through `/reviteer-fix-orchestrator` (`docs/audit/`).
 - For AI review failures such as `Provider returned invalid conversion questions`, start with [AI response diagnostics](docs/ai-response-diagnostics.md#inspect-a-failed-review). Match the real local response by `jobId` and `attemptId` before changing the parser. Read only the relevant trace entries.
 
 # Vertical Slice Architecture (VSA) & Parallel 2-Agent Safety

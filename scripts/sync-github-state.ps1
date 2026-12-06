@@ -19,7 +19,7 @@ function Sprint($issue) { if ($null -ne $issue.milestone) { return $issue.milest
 function Labels($issue) { return @($issue.labels | ForEach-Object { $_.name }) }
 function Meta($issue) {
     $labels = @(Labels $issue)
-    $model = if ($labels -match '^model:gemini') { 'Gemini' } elseif ($labels -match '^model:codex') { 'Codex' } else { '—' }
+    $model = if ($labels -match '^model:gemini') { 'Gemini' } elseif ($labels -match '^model:codex') { 'Codex' } elseif ($labels -match '^model:sonnet') { 'Sonnet' } elseif ($labels -match '^model:haiku') { 'Haiku' } else { '—' }
     $reason = @($labels | Where-Object { $_ -like 'reasoning:*' } | Select-Object -First 1)
     $level = if ($reason.Count) { switch ($reason[0]) { 'reasoning:medium' { 'Med' } 'reasoning:high' { 'High' } 'reasoning:low' { 'Low' } default { ($reason[0] -replace '^reasoning:','') } } } else { '' }
     return "$model · $level".Trim(' ', '·')
