@@ -81,6 +81,7 @@ export function GuidedReview({
   const resumeSend = useAccountSheetStore((s) => s.resumeSend);
   const clearResumeSend = useAccountSheetStore((s) => s.clearResumeSend);
   const jobId = useProjectImportStore((s) => s.jobId);
+  const importRevision = useProjectImportStore((s) => s.importRevision);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const [note, setNote] = useState('');
   const [prepareError, setPrepareError] = useState<string | null>(null);
@@ -103,6 +104,17 @@ export function GuidedReview({
       setPermissionOpen(true);
     }
   }, [resumeSend, connected, provider, intent, account.data?.signedIn, clearResumeSend]);
+
+  const seenImportRevision = useRef(importRevision);
+  const resetReview = mutation.mutate;
+  useEffect(() => {
+    if (seenImportRevision.current === importRevision) return;
+    seenImportRevision.current = importRevision;
+    if (!useGuidedSession.getState().intent) return;
+    resetReview({ kind: 'reset' }, {
+      onSettled: () => useGuidedSession.getState().setIntent(null),
+    });
+  }, [importRevision, resetReview]);
 
   const snapshot = hostSnapshot.data;
   const loaded = Boolean(snapshot);
