@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { useId } from 'react';
+import { useId, type Ref } from 'react';
 import type { ConversionQuestion } from '@/shared/contracts/generated';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -15,9 +15,14 @@ interface QuestionCardProps {
   t: TFunction;
   onSelect: (option: string) => void;
   onSubmit: (option: string) => void;
+  focusHeading?: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
+  submitRef?: Ref<HTMLButtonElement>;
 }
 
-export function QuestionCard({ question, selected, answer, disabled, t, onSelect, onSubmit }: QuestionCardProps) {
+export function QuestionCard({
+  question, selected, answer, disabled, t, onSelect, onSubmit, focusHeading, headingRef, submitRef,
+}: QuestionCardProps) {
   const id = useId();
   const canSubmit = !disabled && !answer && question.options.some((option) => option.id === selected);
   const orderedOptions = [...question.options].sort((a, b) => {
@@ -29,7 +34,10 @@ export function QuestionCard({ question, selected, answer, disabled, t, onSelect
   return (
     <Card className="min-w-0 py-3">
       <CardContent className="space-y-3 px-3">
-        <h3 id={id} className="font-semibold break-words"><bdi>{question.prompt}</bdi></h3>
+        <h3 id={id} ref={headingRef} tabIndex={focusHeading ? -1 : undefined}
+          className="font-semibold break-words focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <bdi>{question.prompt}</bdi>
+        </h3>
         {(question.evidenceIds.length > 0 || question.uncertainty) && (
           <div className="space-y-1 text-sm text-muted-foreground">
             <div className="flex flex-wrap gap-1">
@@ -58,7 +66,7 @@ export function QuestionCard({ question, selected, answer, disabled, t, onSelect
             );
           })}
         </RadioGroup>
-        {!answer && <Button type="button" disabled={!canSubmit} onClick={() => {
+        {!answer && <Button ref={submitRef} type="button" disabled={!canSubmit} onClick={() => {
           if (canSubmit && selected) onSubmit(selected);
         }}>{t('guided.submitAnswer')}</Button>}
       </CardContent>

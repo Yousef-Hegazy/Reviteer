@@ -2,7 +2,7 @@ import '@/shared/i18n/i18n';
 import i18n from '@/shared/i18n/i18n';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { AccountSheet } from '@/features/account/components/AccountSheet';
@@ -26,7 +26,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  useAccountSheetStore.getState().setOpen(false);
+  act(() => useAccountSheetStore.getState().setOpen(false));
   vi.restoreAllMocks();
 });
 
@@ -122,7 +122,7 @@ it('renders Arabic RTL direction and localized labels', async () => {
 
   const dialog = await screen.findByRole('dialog');
   expect(dialog).toHaveAttribute('dir', 'rtl');
-  expect(screen.getByLabelText('البريد الإلكتروني')).toBeInTheDocument();
+  expect(await screen.findByLabelText('البريد الإلكتروني')).toBeInTheDocument();
 });
 
 it('auto-closes when opened from Send and sign-in succeeds with an active plan', async () => {
@@ -144,4 +144,45 @@ it('auto-closes when opened from Send and sign-in succeeds with an active plan',
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
   await waitFor(() => expect(useAccountSheetStore.getState().open).toBe(false));
+});
+
+it('shows an account status outage with retry instead of presenting sign-in as the status', async () => {
+  let statusCalls = 0;
+  const signedOut: AccountSessionStatus = {
+    signedIn: false,
+    entitled: false,
+    deviceHashPrefix: 'a1b2c3d4e5f6',
+  };
+  const invoke = vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method !== 'auth.status') throw new Error(`Unexpected method: ${method}`);
+    statusCalls += 1;
+    if (statusCalls === 1) throw new Error('temporary auth outage');
+    return signedOut;
+  });
+
+  renderAccountSheet();
+
+  expect(await screen.findByText(
+    'Account status is temporarily unavailable. Check the connection and retry.',
+  )).toBeInTheDocument();
+  expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry account status' }));
+
+  expect(await screen.findByLabelText('Email')).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+it('localizes the account status recovery action in Arabic RTL', async () => {
+  await i18n.changeLanguage('ar');
+  vi.spyOn(photinoBridge, 'invoke').mockRejectedValue(new Error('temporary auth outage'));
+
+  renderAccountSheet('rtl');
+
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog).toHaveAttribute('dir', 'rtl');
+  expect(await screen.findByText(
+    'تعذّر الوصول إلى حالة الحساب مؤقتًا. تحقّق من الاتصال ثم أعد المحاولة.',
+  )).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'إعادة التحقق من حالة الحساب' })).toBeInTheDocument();
 });

@@ -56,6 +56,9 @@ export function useAccountSession() {
   return {
     data: statusQuery.data,
     isLoading: statusQuery.isLoading,
+    isFetchingStatus: statusQuery.isFetching,
+    statusError: statusQuery.error,
+    refetchStatus: statusQuery.refetch,
     signIn: signInMutation,
     signOut: signOutMutation,
   };
