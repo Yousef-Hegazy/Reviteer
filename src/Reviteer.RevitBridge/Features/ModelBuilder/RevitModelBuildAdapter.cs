@@ -264,7 +264,7 @@ internal sealed partial class LiveModelBuildDocument : IModelBuildDocument
         var fullOutputPath = Path.GetFullPath(outputPath);
         if (!overwriteExisting && File.Exists(fullOutputPath))
         {
-            throw new InvalidOperationException($"Refusing to overwrite existing Revit file '{fullOutputPath}'.");
+            throw new InvalidOperationException($"OUTPUT_FILE_EXISTS: Refusing to overwrite existing Revit file '{fullOutputPath}'.");
         }
 
         RevitSharedCoordinatesHelper.ApplySharedCoordinates(_doc, _projectInfo, _warnings);
