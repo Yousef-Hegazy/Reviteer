@@ -66,7 +66,7 @@ export function GuidedReview({
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
   const { hostSnapshot, mutation, answer, runNeedsRefresh, refreshSnapshot } = useGuidedQuestions(intent);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const submitRef = useRef<HTMLButtonElement | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLParagraphElement | null>(null);
   const recoveryRef = useRef<HTMLDivElement | null>(null);
   const retryRef = useRef<HTMLButtonElement | null>(null);
@@ -126,7 +126,7 @@ export function GuidedReview({
       retryRef.current?.scrollIntoView?.(nearest);
     } else if (stage === 'question') {
       headingRef.current?.focus({ preventScroll: true });
-      submitRef.current?.scrollIntoView?.(nearest);
+      actionsRef.current?.scrollIntoView?.(nearest);
     } else if (stage === 'ready') {
       reviewRef.current?.focus({ preventScroll: true });
       reviewRef.current?.scrollIntoView?.(nearest);
@@ -313,7 +313,7 @@ export function GuidedReview({
                   </p>
                 )}
                 <QuestionCard question={active.question} selected={selections[active.question.id]}
-                  disabled={!connected || answer.isPending} focusHeading headingRef={headingRef} submitRef={submitRef}
+                  disabled={!connected || answer.isPending} focusHeading headingRef={headingRef} actionsRef={actionsRef}
                   t={t} onSelect={(option) => select(active.question.id, option)}
                   onSubmit={(optionId) => submitAnswer(active.question.id, optionId)} />
               </div>
@@ -379,9 +379,14 @@ export function GuidedReview({
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2">
-          {intent && <Button type="button" variant="outline" disabled={busy}
-            onClick={() => mutation.mutate({ kind: 'reset' })}>{t('guided.restart')}</Button>}
+        <div className="flex flex-wrap items-center gap-2">
+          {intent && (
+            <>
+              <Button type="button" variant="outline" disabled={busy} aria-describedby="guided-restart-hint"
+                onClick={() => mutation.mutate({ kind: 'reset' })}>{t('guided.restart')}</Button>
+              <p id="guided-restart-hint" className="min-w-0 flex-1 text-xs text-muted-foreground">{t('guided.restartHint')}</p>
+            </>
+          )}
           {stage !== 'ready' && (
             <Button ref={handoffRef} type="button" variant="link" size="sm" disabled={busy} onClick={() => void handoff()}>
               {t('guided.handoff')}

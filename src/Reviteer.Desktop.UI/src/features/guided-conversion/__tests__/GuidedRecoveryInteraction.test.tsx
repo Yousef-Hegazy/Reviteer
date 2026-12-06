@@ -118,7 +118,6 @@ it('shows validated partial scope separately from answered history and review ap
   expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
   expect(screen.queryByText(/allowPartialExport\s*:/i)).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Answered questions (1)' }));
 
   expect(await screen.findByText('Question 1?')).toBeInTheDocument();
   expect(screen.getByText('Verify A-WALL layer mapping')).toBeInTheDocument();

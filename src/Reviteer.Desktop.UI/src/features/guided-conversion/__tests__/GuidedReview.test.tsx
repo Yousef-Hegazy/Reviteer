@@ -1,7 +1,7 @@
 import '@/shared/i18n/i18n';
 import i18n from '@/shared/i18n/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
@@ -250,8 +250,7 @@ it('makes a complete streamed question actionable before the turn ends', async (
   }));
 
   expect(await screen.findByText('Confirm wall height for A-WALL?')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('radio', { name: /Use 3200 mm/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(screen.getByRole('button', { name: /Use 3200 mm/ }));
 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith(
     'ai.guidedQuestions',
@@ -318,7 +317,7 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   );
 
   expect(await screen.findByText('Recommended')).toBeInTheDocument();
-  const radio = screen.getByRole('radio', { name: /900 mm/ });
+  const radio = screen.getByRole('button', { name: /900 mm/ });
   fireEvent.click(radio);
   expect(useGuidedSession.getState().selections['q-lang-1']).toBe('verify');
 
@@ -330,13 +329,14 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   );
 
   expect(screen.getByText('موصى به')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /900 mm/ })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'لماذا أُسأل؟' }));
   expect(screen.getByText('Door_Family-01')).toBeInTheDocument();
   expect(useGuidedSession.getState().selections['q-lang-1']).toBe('verify');
   expect(useGuidedSession.getState().intent?.id).toBe('intent-lang-1');
 });
 
-it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit submit in EN LTR and AR RTL across themes', async () => {
+it('exposes accessible Recommended rationale, mixed-direction bdi, and one-click chips in EN LTR and AR RTL across themes', async () => {
   const intentId = 'intent-a11y-1';
   const question = {
     ...makeQuestion(1),
@@ -375,14 +375,14 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit 
     </div>,
   );
 
-  const radioGroup = await screen.findByRole('radiogroup', { name: /Verify A-WALL thickness 200 mm/ });
+  const radioGroup = await screen.findByRole('group', { name: /Verify A-WALL thickness 200 mm/ });
   expect(radioGroup).toBeInTheDocument();
-  const recommendedRadio = screen.getByRole('radio', { name: /Use 200 mm/ });
-  const describedById = recommendedRadio.getAttribute('aria-describedby');
-  expect(describedById).toBeTruthy();
-  expect(document.getElementById(describedById!)).toHaveTextContent('Matches SBC-1101 wall profile.');
+  const recommendedRadio = screen.getByRole('button', { name: /Use 200 mm/ });
+  expect(recommendedRadio).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: /Submit answer/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Why am I asked?' }));
+  expect(screen.getByText('Matches SBC-1101 wall profile.')).toBeInTheDocument();
   expect(screen.getByText('A-WALL').tagName.toLowerCase()).toBe('bdi');
-  expect(screen.getByRole('button', { name: 'Submit answer' })).toBeDisabled();
 
   rerender(
     <div dir="rtl" lang="ar">
@@ -393,9 +393,9 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and explicit 
     </div>,
   );
 
-  expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeDisabled();
-  fireEvent.click(screen.getByRole('radio', { name: /Use 200 mm/ }));
-  expect(screen.getByRole('button', { name: 'إرسال الإجابة' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /Use 200 mm/ })).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(screen.getByRole('button', { name: /Use 200 mm/ }));
+  expect(screen.getByRole('button', { name: /Use 200 mm/ })).toHaveAttribute('aria-pressed', 'true');
   document.documentElement.classList.remove('dark');
 });
 
@@ -542,8 +542,8 @@ it('renders the recommended option first regardless of API option order', async 
 
   renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
 
-  const radios = await screen.findAllByRole('radio');
-  expect(radios[0]).toHaveAttribute('value', 'verify');
-  expect(radios[1]).toHaveAttribute('value', 'opt-alt');
-  expect(radios[2]).toHaveAttribute('value', 'defer');
+  const group = await screen.findByRole('group', { name: /./ });
+  const chips = within(group).getAllByRole('button');
+  expect(chips).toHaveLength(3);
+  expect(chips[0]).toHaveTextContent('Recommended');
 });

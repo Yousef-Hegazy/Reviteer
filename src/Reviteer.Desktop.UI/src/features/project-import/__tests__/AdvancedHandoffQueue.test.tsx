@@ -130,10 +130,10 @@ describe('Advanced handoff queue', () => {
 
     const review = await screen.findByRole('button', { name: /Review decision: Confirm the floor-height evidence/i });
     expect(review).toBeEnabled();
-    expect(screen.getAllByText('section-1')).toHaveLength(2);
-    const savedVerification = screen.getByRole('radio', { name: /Verify from the section/ });
-    expect(savedVerification).toBeChecked();
-    expect(savedVerification).toBeDisabled();
+    expect(screen.getAllByText('section-1')).toHaveLength(1);
+    const savedVerification = screen.getByRole('button', { name: /Verify from the section/ });
+    expect(savedVerification).toHaveAttribute('aria-pressed', 'true');
+    expect(savedVerification).toHaveAttribute('aria-disabled', 'true');
 
     const history = screen.getByRole('button', { name: 'Completed history (1)' });
     expect(history).toHaveAttribute('aria-expanded', 'false');
@@ -187,8 +187,7 @@ describe('Advanced handoff queue', () => {
     });
 
     renderClarifications();
-    fireEvent.click(await screen.findByRole('radio', { name: /Use 3,600 mm/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Use 3,600 mm/ }));
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining({
       operation: 'answer',

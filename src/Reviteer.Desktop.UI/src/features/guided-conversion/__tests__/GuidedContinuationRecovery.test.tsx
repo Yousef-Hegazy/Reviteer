@@ -89,8 +89,7 @@ it('continues polling after one accepted answer until the next eligible question
 
   renderReview();
 
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
 
   expect(await screen.findByText(/Checking the answers against the current drawing/i)).toBeInTheDocument();
   await waitFor(() => expect(continuationSnapshots).toBeGreaterThan(0));
@@ -98,7 +97,7 @@ it('continues polling after one accepted answer until the next eligible question
     .toBeInTheDocument();
   expect(answerCalls).toBe(1);
   expect(continuationSnapshots).toBeGreaterThanOrEqual(2);
-  expect(screen.getAllByRole('button', { name: 'Submit answer' })).toHaveLength(1);
+  expect(screen.getByRole('group', { name: /Question 2\?/ })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'run' }), expect.any(Number));
@@ -156,14 +155,13 @@ it('refreshes a Checking snapshot after answer failure and preserves the selecte
 
   renderReview();
 
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
   expect(await screen.findByText(/Checking the answers against the current drawing/i)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'Check status' }));
 
-  const retryChoice = await screen.findByRole('radio', { name: /Verify/ });
-  expect(retryChoice).toBeChecked();
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  const retryChoice = await screen.findByRole('button', { name: /Verify/ });
+  expect(retryChoice).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(retryChoice);
   expect(await screen.findByText(/Checking the answers against the current drawing/i)).toBeInTheDocument();
   expect(answerPayloads).toHaveLength(2);
   expect(answerPayloads[1].operationId).toBe(answerPayloads[0].operationId);

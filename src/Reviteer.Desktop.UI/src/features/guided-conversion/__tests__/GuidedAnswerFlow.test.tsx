@@ -97,8 +97,7 @@ it('keeps dependent questions hidden until the host accepts their prerequisite a
 
   expect(await screen.findByRole('heading', { name: 'Question 1?' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Question 2?' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(screen.getByRole('button', { name: /Verify/ }));
   expect(await screen.findByRole('heading', { name: 'Question 2?' })).toBeInTheDocument();
 });
 
@@ -142,9 +141,8 @@ it('advances a four-question batch one submit at a time, then shows recovery wit
   for (let index = 1; index <= 4; index += 1) {
     const questionHeading = await screen.findByRole('heading', { name: `Question ${index}?` });
     expect(questionHeading).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { name: /^Question \d+\?$/ })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('radio', { name: /Verify/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+    expect(screen.getAllByRole('heading', { level: 3, name: /^Question \d+\?$/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: /Verify/ }));
     if (index < 4) {
       expect(await screen.findByRole('heading', { name: `Question ${index + 1}?` })).toBeInTheDocument();
     }
@@ -171,7 +169,7 @@ it('renders the host-normalized label for a verified mapping effect verbatim', a
 
   renderReview();
 
-  expect(await screen.findByRole('radio', { name: new RegExp(verifiedLabel) })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: new RegExp(verifiedLabel) })).toBeInTheDocument();
 });
 
 it('moves a host-accepted answer into read-only history and replaces the active card', async () => {
@@ -194,16 +192,14 @@ it('moves a host-accepted answer into read-only history and replaces the active 
   setIntent();
 
   renderReview();
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
 
-  fireEvent.click(await screen.findByRole('button', { name: /Answered questions/ }));
   const history = await screen.findByRole('region', { name: /Answered questions/ });
   expect(within(history).getByText('Question 1?')).toBeInTheDocument();
   expect(within(history).getByText('Verify')).toBeInTheDocument();
-  expect(within(history).queryByRole('radio')).not.toBeInTheDocument();
+  expect(within(history).queryByRole('button')).not.toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: 'Question 2?' })).toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Submit answer' })).toHaveLength(1);
+  expect(screen.getByRole('group', { name: /Question 2\?/ })).toBeInTheDocument();
 });
 
 it('focuses the next eligible question and scrolls its next action into view', async () => {
@@ -227,10 +223,9 @@ it('focuses the next eligible question and scrolls its next action into view', a
 
   renderReview();
 
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
   const nextQuestion = await screen.findByRole('heading', { name: 'Question 2?' });
-  const nextAction = screen.getByRole('button', { name: 'Submit answer' });
+  const nextAction = screen.getByRole('group', { name: /Question 2\?/ });
   await waitFor(() => expect(document.activeElement).toBe(nextQuestion));
   expect(scrolledElements.has(nextAction)).toBe(true);
 });
@@ -256,10 +251,9 @@ it('scrolls the next eligible answer action into view after host state loads', a
 
   renderReview();
 
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
   const nextQuestion = await screen.findByRole('heading', { name: 'Question 2?' });
-  const nextAction = screen.getByRole('button', { name: 'Submit answer' });
+  const nextAction = screen.getByRole('group', { name: /Question 2\?/ });
   await waitFor(() => expect(scrolledElements.has(nextAction)).toBe(true));
   expect(nextQuestion).toBeInTheDocument();
 });
@@ -281,13 +275,12 @@ it('preserves the selected option and allows retry when answer submission fails'
 
   renderReview();
 
-  const selected = await screen.findByRole('radio', { name: /Verify/ });
+  const selected = await screen.findByRole('button', { name: /Verify/ });
   fireEvent.click(selected);
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent(/could not/i);
-  expect(selected).toBeChecked();
-  expect(screen.getByRole('button', { name: 'Submit answer' })).toBeEnabled();
+  expect(selected).toHaveAttribute('aria-pressed', 'true');
+  expect(selected).not.toHaveAttribute('aria-disabled');
 });
 
 it('reuses the answer operation id when retrying after an ambiguous transport failure', async () => {
@@ -318,12 +311,11 @@ it('reuses the answer operation id when retrying after an ambiguous transport fa
 
   renderReview();
 
-  fireEvent.click(await screen.findByRole('radio', { name: /Verify/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Verify/ }));
   expect(await screen.findByRole('alert')).toBeInTheDocument();
-  expect(screen.getByRole('radio', { name: /Verify/ })).toBeChecked();
+  expect(screen.getByRole('button', { name: /Verify/ })).toHaveAttribute('aria-pressed', 'true');
 
-  fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
+  fireEvent.click(screen.getByRole('button', { name: /Verify/ }));
   expect(await screen.findByRole('status')).toHaveTextContent(/checking/i);
   expect(answerPayloads).toHaveLength(2);
   expect(answerPayloads[0].operationId).toBeTruthy();

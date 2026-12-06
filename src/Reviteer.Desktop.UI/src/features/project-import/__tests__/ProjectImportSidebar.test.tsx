@@ -443,7 +443,7 @@ describe('ProjectImportSidebar', () => {
 
     const action = await screen.findByRole('button', { name: /Convert & Build/i });
     expect(await screen.findByRole('button', { name: /Completed history \(4\)/i })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getAllByRole('radiogroup')).toHaveLength(1);
+    expect(screen.getAllByRole('group', { name: /Clarification/ })).toHaveLength(1);
     const dock = screen.getByTestId('project-import-action-dock');
     const scrollBody = screen.getByTestId('project-import-scroll-body');
     expect(dock).toContainElement(action);
