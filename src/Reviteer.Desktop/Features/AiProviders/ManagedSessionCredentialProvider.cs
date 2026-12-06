@@ -90,7 +90,39 @@ public sealed class DefaultManagedSessionCredentialProvider(string? sessionPath 
             new StoredSession(sessionToken, hardwareFingerprintHash, expiresAtUtc, email, displayName),
             SessionJson);
         var protectedBytes = OcrSessionTokenProtection.Protect(payload);
-        await File.WriteAllBytesAsync(path, protectedBytes, cancellationToken).ConfigureAwait(false);
+
+        // Write-then-replace so a crash mid-save leaves the previous session file intact.
+        var temporaryPath = Path.Combine(directory ?? Path.GetTempPath(), $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var stream = new FileStream(
+                temporaryPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                4096,
+                FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await stream.WriteAsync(protectedBytes, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup of an abandoned temp file.
+                }
+            }
+        }
     }
 
     public void ClearSession()
