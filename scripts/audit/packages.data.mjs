@@ -36,6 +36,16 @@ export const packages = [
     paths: ['src/Reviteer.Desktop.UI/package.json', 'src/Reviteer.Desktop.UI/pnpm-lock.yaml', 'src/Reviteer.Desktop.UI/src/features/project-import/__tests__/', 'src/Reviteer.Desktop.UI/src/shared/i18n/__tests__/', 'reviteer-managed-ai-gateway/package.json', 'reviteer-managed-ai-gateway/.dev.vars.example'],
     reqs: 'NFR-08', deps: [] },
 
+  { id: 'WP32', wave: 1, model: 'sonnet', title: 'Apply guided answers to the conversion and finish the flow in Simplified',
+    paths: ['src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionSession', 'src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService', 'src/Reviteer.Desktop/Features/ConversionPipeline/LocalBuildAuthorityService', 'src/Reviteer.Desktop.UI/src/features/guided-conversion/api/'],
+    reqs: 'FR-17, FR-18, FR-20, NFR-13', deps: ['WP07', 'WP08'] },
+  { id: 'WP33', wave: 1, model: 'sonnet', title: 'Give the AI a plan phase: proposals, post-answer summary, build status',
+    paths: ['src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionContext.cs', 'src/Reviteer.Desktop/Features/AiProviders/AiToolCallingOrchestrator.Questions.cs', 'src/Reviteer.Desktop/Features/ScopedMcp/', 'src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService.Run.cs'],
+    reqs: 'FR-18, FR-19, FR-20, NFR-12, NFR-14', deps: ['WP32', 'WP04'] },
+  { id: 'WP34', wave: 1, model: 'sonnet', title: 'Guided recovery: real next actions instead of "Continue in Advanced"',
+    paths: ['src/Reviteer.Desktop.UI/src/features/guided-conversion/components/', 'src/Reviteer.Desktop.UI/src/features/project-import/api/useBuildAuthority.ts'],
+    reqs: 'FR-17, FR-18, FR-20', deps: ['WP32'] },
+
   // ---------- Wave 2: host, Revit bridge, core engine ----------
   { id: 'WP11', wave: 2, model: 'sonnet', title: 'Harden the Revit named-pipe server and add bridge logging',
     paths: ['src/Reviteer.RevitBridge/Features/NamedPipeServer/', 'src/Reviteer.RevitBridge/ReviteerApplication.cs'],
@@ -85,7 +95,7 @@ export const packages = [
     reqs: 'FR-17, NFR-01, NFR-09', deps: ['WP00', 'WP10'] },
   { id: 'WP25', wave: 3, model: 'sonnet', designGate: true, title: 'Guided mode becomes a real chat: transcript, composer, empty state, Model tab',
     paths: ['src/Reviteer.Desktop.UI/src/features/guided-conversion/', 'src/Reviteer.Desktop.UI/src/features/viewport-3d/components/ViewportCanvas.tsx'],
-    reqs: 'FR-17, FR-20, FR-22, FR-24, NFR-09, NFR-11', deps: ['WP00', 'WP24', 'WP07', 'WP23'] },
+    reqs: 'FR-17, FR-20, FR-22, FR-24, NFR-09, NFR-11', deps: ['WP00', 'WP24', 'WP07', 'WP23', 'WP33', 'WP34'] },
   { id: 'WP26', wave: 3, model: 'sonnet', designGate: true, title: 'Clarification questions as one-click chat cards with clear reasons',
     paths: ['src/Reviteer.Desktop.UI/src/features/guided-conversion/components/'],
     reqs: 'FR-20, NFR-11', deps: ['WP25'] },

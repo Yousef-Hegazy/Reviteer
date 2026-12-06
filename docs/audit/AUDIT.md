@@ -1,7 +1,7 @@
 # Reviteer audit — December 2026
 
-157 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
-Critical **8** · High **38** · Medium **73** · Low **38**.
+170 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
+Critical **10** · High **44** · Medium **77** · Low **39**.
 
 ## Why the AI "does not work"
 
@@ -9,8 +9,9 @@ Critical **8** · High **38** · Medium **73** · Low **38**.
 2. **When it does get asked, the answer is cut off (AI-03).** Managed AI replies are limited to 1,024 tokens, too short for a batch of questions, so the reply is rejected as "invalid conversion questions".
 3. **Drawings with many warnings crash the request before sending (AI-02).** More than 32 pieces of evidence makes the app throw.
 4. **The admin account can never chat (AI-05),** and Managed mode offers a model the server refuses (AI-06).
+5. **Even when questions worked, nothing happened afterwards (FLOW-01/02/04/06).** Your answers were recorded but never applied, the AI was only allowed to read (never propose a plan), it was never called again after the questions, and the leftover warnings dropped you into a recovery state the screen cannot show, so "Continue in Advanced" was the only way out. WP32–WP34 make answers change the conversion, add an AI plan/summary phase, and keep you in Guided with real next actions.
 
-Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guided review should reach real questions.
+Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guided review reaches real questions; after WP32–WP34 it carries through to an approved build without leaving Guided.
 
 ## How the fixes are organised
 
@@ -40,6 +41,9 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | WP08 | 1 | sonnet | 4 | Release AI budget reservations correctly and never wedge a job | WP07 |
 | WP09 | 1 | sonnet | 7 | Harden the managed AI gateway (rate limits, pooling, validation, deploy config) | WP05, WP06, WP08 |
 | WP10 | 1 | haiku | 6 | Green the toolchain: vulnerable deps, flaky UI tests, analyzer warnings | — |
+| WP32 | 1 | sonnet | 6 | Apply guided answers to the conversion and finish the flow in Simplified | WP07, WP08 |
+| WP33 | 1 | sonnet | 4 | Give the AI a plan phase: proposals, post-answer summary, build status | WP32, WP04 |
+| WP34 | 1 | sonnet | 2 | Guided recovery: real next actions instead of "Continue in Advanced" | WP32 |
 | WP11 | 2 | sonnet | 6 | Harden the Revit named-pipe server and add bridge logging | — |
 | WP12 | 2 | sonnet | 5 | Fix long Revit builds: heartbeat, timeouts, duplicate builds, cancel | WP11 |
 | WP13 | 2 | sonnet | 5 | Make Revit transactions and documentation passes safe and complete | WP12 |
@@ -55,7 +59,7 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | WP23 | 2 | sonnet | 9 | Keep the 2D/3D viewport at 60 fps on large drawings | — |
 | WP00 | 0 | manual | 1 | Redesign via Stitch -> Figma (developer step) | — |
 | WP24 | 3 | sonnet | 5 | New app shell: calm header, status popover, mode switch, responsive panes | WP00, WP10 |
-| WP25 | 3 | sonnet | 8 | Guided mode becomes a real chat: transcript, composer, empty state, Model tab | WP00, WP24, WP07, WP23 |
+| WP25 | 3 | sonnet | 9 | Guided mode becomes a real chat: transcript, composer, empty state, Model tab | WP00, WP24, WP07, WP23, WP33, WP34 |
 | WP26 | 3 | sonnet | 4 | Clarification questions as one-click chat cards with clear reasons | WP25 |
 | WP27 | 3 | haiku | 7 | Advanced mode quick fixes: disabled reasons, fake layers, friendly errors, drop | WP17, WP23 |
 | WP28 | 3 | sonnet | 4 | Advanced mode layout: warnings summary, viewport chrome, coordination card | WP00, WP27, WP25, WP19 |
@@ -165,6 +169,33 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | TOOL-04 | medium | **Gateway policy tests cannot run without a private .dev.vars file.** Gateway tests never run on a fresh machine or CI. | Add .dev.vars.example with dummy values and make test:policy fall back to it. | #136 |
 | TOOL-05 | low | **17 analyzer warnings in the .NET build.** Warnings hide new real problems. | Fix CA1859 in product code; suppress CA1707 for test projects via .editorconfig. | #137 |
 | TOOL-06 | low | **Uncommitted Vite devDependency change in the working tree.** package.json and the lockfile have an uncommitted change, so builds differ between machines. | Verify vite is required as a direct devDependency, keep it, regenerate lock, commit. | #138 |
+
+### WP32 — Apply guided answers to the conversion and finish the flow in Simplified
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| FLOW-01 | critical | **Your answers to the AI are never applied to the conversion.** You answer "use wall type X" or "exclude this layer", but nothing changes in the conversion, so the same problems remain and the flow dead-ends. | After a ChangeMapping/Exclude answer, build a validated mapping proposal, apply it via LocalBuildAuthorityService.ApplyReviewedMappingsAsync (user already confirmed by answering), then revalidate the preview. | #245 |
+| FLOW-02 | critical | **The post-answer check can never pass because answers do not change the warnings it counts.** After the last question the app re-counts the same unresolved warnings and always falls into recovery. | Count a decision resolved only when its override is applied; recompute the preview after apply; then publish ReadyForApproval when clean. | #246 |
+| FLOW-07 | high | **Choosing "decide later" forces you into Advanced automatically.** A "defer" answer throws you out of the guided flow without asking, which the spec forbids. | Treat defer as a parked decision inside Simplified (excluded or defaulted with a visible note); Advanced only on explicit user click. | #247 |
+| FLOW-08 | high | **The app never asks the host to re-check after changes ("revalidate" never sent).** Even fixes made elsewhere are never picked up by the guided review. | Send the revalidate op after preview/override changes so LocalReviewRequired items resolve and the plan recomputes. | #248 |
+| FLOW-11 | medium | **"Verify" answers stay pending unless you type a note.** Picking "I will verify" leaves the decision stuck forever if you do not write anything. | Allow resolution via a local recheck; optional note field plus a Recheck action. | #249 |
+| FLOW-12 | medium | **Only drawing-warning evidence can be reconciled; standards-mapping evidence stays stuck.** Questions about firm standards mappings can never be marked resolved. | Reconcile profile-map-* evidence once the matching override is applied. | #250 |
+
+### WP33 — Give the AI a plan phase: proposals, post-answer summary, build status
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| FLOW-04 | high | **The AI is only allowed to read, never to propose a plan or help build.** The AI asks questions and then has no way to do anything with the answers, so it "breaks down". | Add a host-mediated plan phase: model proposes mappings via mapping.propose; host binds them to the intent and shows an approval card. Build/apply stay host-executed after user approval (keep the no-direct-build safety rule). | #251 |
+| FLOW-05 | high | **The AI's mapping proposals are thrown away.** Even when the AI proposes good mappings, they never reach you or the conversion. | Capture valid proposals from tool traces into the Intent and surface them as the approvable mapping plan. | #252 |
+| FLOW-06 | high | **After the last question the AI is never called again.** There is no summary of what will be built or why, just a silent switch to local checks. | Add a post-answer AI turn (no new questions allowed) that explains the plan, assumptions and any blockers in the chat language. | #253 |
+| FLOW-10 | medium | **The AI cannot see build progress or QA results.** After building, the AI cannot report what was built or what was skipped. | Expose read-only build.status and QA summary tools in a post-build phase. | #254 |
+
+### WP34 — Guided recovery: real next actions instead of "Continue in Advanced"
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| FLOW-14 | low | **Partial export consent is not reachable from the guided flow.** When only part of the drawing can be built, Guided cannot offer "build what is ready". | Show a partial-export approval card in Simplified recovery that calls consent, then the review/build. | #255 |
+| FLOW-15 | high | **"Continue in Advanced" is the only button in every dead end.** Every problem ends with being sent to the expert screen. | Primary action comes from nextAction (ResolveLocalBlocker, ReviewPartialExport, Recheck, Build); Advanced stays a secondary link. | #256 |
 
 ### WP11 — Harden the Revit named-pipe server and add bridge logging
 
@@ -325,6 +356,7 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | FE-16 | high | **Empty viewer has no call to action.** The biggest area of the screen says "No preview loaded" and offers nothing to click. | Large drop zone / "Add drawing" button; in Guided the chat is the entry point. | #216 |
 | FE-39 | medium | **Guided session is lost when switching modes or reloading.** Switching to Advanced and back wipes the conversation. | Persist the transcript per project in the store; keep panes mounted and hide instead of unmount. | #217 |
 | FE-44 | low | **Separate "Chat language" picker above the fold.** An extra decision nobody needs to make up front. | Default to app language; move to the composer settings popover. | #218 |
+| FLOW-09 | medium | **Approve, build, progress and QA live in a side drawer, outside the chat.** To actually build, Guided users are sent into the Advanced exception drawer. | Inline Ready-to-build, progress and result cards in the chat (design S4), reusing useBuildAuthority hooks. | #257 |
 | FE-34 | medium | **GuidedReview is a tangle of ~25 booleans and 8 refs.** Hard-to-follow logic is why states like "stale" go wrong. | Extract useGuidedStage() state machine and per-stage components. | #219 |
 
 ### WP26 — Clarification questions as one-click chat cards with clear reasons

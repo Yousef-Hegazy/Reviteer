@@ -158,7 +158,20 @@
     "FE-31": 241,
     "FE-32": 242,
     "FE-33": 243,
-    "FE-41": 244
+    "FE-41": 244,
+    "FLOW-01": 245,
+    "FLOW-02": 246,
+    "FLOW-07": 247,
+    "FLOW-08": 248,
+    "FLOW-11": 249,
+    "FLOW-12": 250,
+    "FLOW-04": 251,
+    "FLOW-05": 252,
+    "FLOW-06": 253,
+    "FLOW-10": 254,
+    "FLOW-14": 255,
+    "FLOW-15": 256,
+    "FLOW-09": 257
   },
   "packages": [
     {
@@ -418,6 +431,84 @@
         "TOOL-04",
         "TOOL-05",
         "TOOL-06"
+      ]
+    },
+    {
+      "id": "WP32",
+      "wave": 1,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Apply guided answers to the conversion and finish the flow in Simplified",
+      "deps": [
+        "WP07",
+        "WP08"
+      ],
+      "paths": [
+        "src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionSession",
+        "src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService",
+        "src/Reviteer.Desktop/Features/ConversionPipeline/LocalBuildAuthorityService",
+        "src/Reviteer.Desktop.UI/src/features/guided-conversion/api/"
+      ],
+      "reqs": "FR-17, FR-18, FR-20, NFR-13",
+      "severity": "critical",
+      "prompt": "docs/audit/prompts/WP32.md",
+      "items": [
+        "FLOW-01",
+        "FLOW-02",
+        "FLOW-07",
+        "FLOW-08",
+        "FLOW-11",
+        "FLOW-12"
+      ]
+    },
+    {
+      "id": "WP33",
+      "wave": 1,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Give the AI a plan phase: proposals, post-answer summary, build status",
+      "deps": [
+        "WP32",
+        "WP04"
+      ],
+      "paths": [
+        "src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionContext.cs",
+        "src/Reviteer.Desktop/Features/AiProviders/AiToolCallingOrchestrator.Questions.cs",
+        "src/Reviteer.Desktop/Features/ScopedMcp/",
+        "src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService.Run.cs"
+      ],
+      "reqs": "FR-18, FR-19, FR-20, NFR-12, NFR-14",
+      "severity": "high",
+      "prompt": "docs/audit/prompts/WP33.md",
+      "items": [
+        "FLOW-04",
+        "FLOW-05",
+        "FLOW-06",
+        "FLOW-10"
+      ]
+    },
+    {
+      "id": "WP34",
+      "wave": 1,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Guided recovery: real next actions instead of \"Continue in Advanced\"",
+      "deps": [
+        "WP32"
+      ],
+      "paths": [
+        "src/Reviteer.Desktop.UI/src/features/guided-conversion/components/",
+        "src/Reviteer.Desktop.UI/src/features/project-import/api/useBuildAuthority.ts"
+      ],
+      "reqs": "FR-17, FR-18, FR-20",
+      "severity": "high",
+      "prompt": "docs/audit/prompts/WP34.md",
+      "items": [
+        "FLOW-14",
+        "FLOW-15"
       ]
     },
     {
@@ -807,7 +898,9 @@
         "WP00",
         "WP24",
         "WP07",
-        "WP23"
+        "WP23",
+        "WP33",
+        "WP34"
       ],
       "paths": [
         "src/Reviteer.Desktop.UI/src/features/guided-conversion/",
@@ -824,6 +917,7 @@
         "FE-16",
         "FE-39",
         "FE-44",
+        "FLOW-09",
         "FE-34"
       ]
     },
