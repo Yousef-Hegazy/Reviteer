@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Index.Strtree;
 using Reviteer.Contracts;
 
 namespace Reviteer.GeometryEngine.Features.SingleFloorModel;
@@ -73,6 +74,10 @@ public static partial class RoomLabelMatcher
 
         var factory = new GeometryFactory();
         var polygons = rooms.Select(room => (Room: room, Polygon: BuildPolygon(factory, room.Boundary))).ToArray();
+        var roomIndex = new STRtree<int>();
+        for (var r = 0; r < polygons.Length; r++)
+            if (polygons[r].Polygon is { } polygon) roomIndex.Insert(polygon.EnvelopeInternal, r);
+        roomIndex.Build();
 
         var orderedCandidates = candidates
             .Where(c => !string.IsNullOrWhiteSpace(c.Text))
@@ -119,11 +124,13 @@ public static partial class RoomLabelMatcher
             }
 
             var pt = factory.CreatePoint(new Coordinate(candidate.Position.X, candidate.Position.Y));
-            var containingRooms = polygons
+            var hits = roomIndex.Query(new Envelope(pt.Coordinate)).ToArray();
+            Array.Sort(hits);
+            var containingRooms = hits
+                .Select(r => polygons[r])
                 .Where(entry =>
                     (candidate.LevelId is null || string.Equals(entry.Room.LevelId, candidate.LevelId, StringComparison.Ordinal)) &&
-                    entry.Polygon is not null &&
-                    entry.Polygon.Covers(pt))
+                    entry.Polygon!.Covers(pt))
                 .Select(entry => entry.Room)
                 .ToArray();
 
