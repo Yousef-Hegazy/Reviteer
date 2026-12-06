@@ -16,6 +16,7 @@ public sealed class ReviteerApplication : IExternalApplication
 
     public Result OnStartup(UIControlledApplication application)
     {
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         try
         {
             var registrations = new ServiceCollection();
