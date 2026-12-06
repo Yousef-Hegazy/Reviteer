@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using Clipper2Lib;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using Reviteer.Contracts;
@@ -97,6 +96,13 @@ public sealed class WallCenterlineSolver
         .ToArray();
 
         var consumed = new bool[items.Length];
+        var itemIndex = new STRtree<int>();
+        for (var k = 0; k < items.Length; k++)
+        {
+            var l = items[k].Line;
+            itemIndex.Insert(new Envelope(l.Start.X, l.End.X, l.Start.Y, l.End.Y), k);
+        }
+        itemIndex.Build();
         var coalesced = new List<WallCenterline>(items.Length);
 
         for (var i = 0; i < items.Length; i++)
@@ -118,7 +124,13 @@ public sealed class WallCenterlineSolver
             do
             {
                 mergedInPass = false;
-                for (var j = 0; j < items.Length; j++)
+                // Candidates lie within the perpendicular tolerance of the anchor line and overlap its extent,
+                // so they must intersect the extent's envelope expanded by that tolerance.
+                var extent = new Envelope(ox + ux * minT, ox + ux * maxT, oy + uy * minT, oy + uy * maxT);
+                extent.ExpandBy(CoalescePerpendicularToleranceMm * 1.5);
+                var nearby = itemIndex.Query(extent).ToArray();
+                Array.Sort(nearby);
+                foreach (var j in nearby)
                 {
                     token.ThrowIfCancellationRequested();
                     if (consumed[j]) continue;
@@ -179,11 +191,9 @@ public sealed class WallCenterlineSolver
         var p0 = (b.Start.X - a.Start.X) * a.Ux + (b.Start.Y - a.Start.Y) * a.Uy;
         var p1 = (b.End.X - a.Start.X) * a.Ux + (b.End.Y - a.Start.Y) * a.Uy;
         // Intersect projected face extents at millimetre precision, avoiding false overlap at a shared endpoint.
-        var overlap = Clipper.Intersect(Rectangle(0, a.Length), Rectangle(Math.Min(p0, p1), Math.Max(p0, p1)), FillRule.NonZero, 3);
-        if (overlap.Count == 0) return null;
-        var min = overlap.SelectMany(path => path).Min(point => point.x);
-        var max = overlap.SelectMany(path => path).Max(point => point.x);
-        if (max - min < options.MinOverlapMm) return null;
+        var min = Math.Round(Math.Max(0, Math.Min(p0, p1)), 3);
+        var max = Math.Round(Math.Min(a.Length, Math.Max(p0, p1)), 3);
+        if (max <= min || max - min < options.MinOverlapMm) return null;
         if (HasInterveningFace(i, j, a, d0, d1, min, max, segments, localCandidates, options, sineTolerance)) return null;
         Point2 Middle(double t)
         {
@@ -223,9 +233,6 @@ public sealed class WallCenterlineSolver
         }
         return false;
     }
-
-    private static PathsD Rectangle(double min, double max) =>
-        [new PathD { new(min, 0), new(max, 0), new(max, 1), new(min, 1) }];
 
     private sealed record Segment(Point2 Start, Point2 End, double Length, double Ux, double Uy, Envelope Bounds)
     {

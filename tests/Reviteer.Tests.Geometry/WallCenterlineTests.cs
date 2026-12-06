@@ -101,5 +101,24 @@ public sealed class WallCenterlineTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new WallCenterlineSolver().SolveAsync([], cancellationToken: source.Token));
     }
 
+    [Fact]
+    public async Task LargeGridOfWalls_SolvesQuicklyAndMergesCollinearRuns()
+    {
+        // 300 separate horizontal walls, each split in two collinear halves (overlapping by 10 mm).
+        var faces = new List<WallFace>();
+        for (var row = 0; row < 300; row++)
+        {
+            var y = row * 1000.0;
+            faces.Add(Face(0, y, 3010, y)); faces.Add(Face(3010, y + 200, 0, y + 200));
+            faces.Add(Face(2990, y, 6000, y)); faces.Add(Face(6000, y + 200, 2990, y + 200));
+        }
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await new WallCenterlineSolver().SolveAsync(faces, cancellationToken: TestContext.Current.CancellationToken);
+        stopwatch.Stop();
+        Assert.Equal(300, result.Count);
+        Assert.All(result, w => Assert.Equal(6000, w.End.X - w.Start.X, 6));
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10), $"took {stopwatch.Elapsed}");
+    }
+
     private static WallFace Face(double x1, double y1, double x2, double y2) => new(new Point2(x1, y1), new Point2(x2, y2));
 }
