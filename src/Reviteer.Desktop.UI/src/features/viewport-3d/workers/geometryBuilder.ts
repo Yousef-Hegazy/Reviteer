@@ -49,14 +49,34 @@ export interface GeometryResponse {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
-interface MutableBatch { positions: number[]; indices: number[]; ranges: GeometryRange[] }
-const batch = (): MutableBatch => ({ positions: [], indices: [], ranges: [] });
-const freeze = (b: MutableBatch): GeometryBatch => ({ positions: new Float32Array(b.positions), indices: new Uint32Array(b.indices), ranges: b.ranges });
+/**
+ * Growable typed-array batch: amortised doubling avoids boxed `number[]` growth and the
+ * full array-to-typed-array copy of the old builder. `vc`/`ic` are the used lengths.
+ */
+interface MutableBatch { positions: Float32Array; indices: Uint32Array; vc: number; ic: number; ranges: GeometryRange[] }
+const batch = (): MutableBatch => ({ positions: new Float32Array(256), indices: new Uint32Array(128), vc: 0, ic: 0, ranges: [] });
+const freeze = (b: MutableBatch): GeometryBatch => ({ positions: b.positions.slice(0, b.vc), indices: b.indices.slice(0, b.ic), ranges: b.ranges });
+
+function reserve(b: MutableBatch, floats: number, ints: number) {
+  if (b.vc + floats > b.positions.length) {
+    const next = new Float32Array(Math.max(b.positions.length * 2, b.vc + floats));
+    next.set(b.positions.subarray(0, b.vc));
+    b.positions = next;
+  }
+  if (b.ic + ints > b.indices.length) {
+    const next = new Uint32Array(Math.max(b.indices.length * 2, b.ic + ints));
+    next.set(b.indices.subarray(0, b.ic));
+    b.indices = next;
+  }
+}
 
 function line(b: MutableBatch, ax: number, ay: number, az: number, cx: number, cy: number, cz: number) {
-  const i = b.positions.length / 3;
-  b.positions.push(ax, ay, az, cx, cy, cz);
-  b.indices.push(i, i + 1);
+  reserve(b, 6, 2);
+  const i = b.vc / 3;
+  const p = b.positions;
+  p[b.vc++] = ax; p[b.vc++] = ay; p[b.vc++] = az;
+  p[b.vc++] = cx; p[b.vc++] = cy; p[b.vc++] = cz;
+  b.indices[b.ic++] = i; b.indices[b.ic++] = i + 1;
 }
 
 interface Affine2D { a: number; b: number; c: number; d: number; tx: number; ty: number }
@@ -158,9 +178,11 @@ function wallGeometry(b: MutableBatch, wall: ViewportWallElement, openings: read
   const solid = (i: number, j: number) => i >= 0 && j >= 0 && i < xs.length - 1 && j < ys.length - 1 && !cuts.some(c => (xs[i] + xs[i + 1]) / 2 > c.left && (xs[i] + xs[i + 1]) / 2 < c.right && (ys[j] + ys[j + 1]) / 2 > c.bottom && (ys[j] + ys[j + 1]) / 2 < c.top);
   const vertex = (x: number, y: number, side: number) => [wall.start.x + ux * x - uz * side, elevation + y, wall.start.y + uz * x + ux * side];
   const quad = (a: number[], c: number[], d: number[], e: number[]) => {
-    const i = b.positions.length / 3;
-    b.positions.push(...a, ...c, ...d, ...e);
-    b.indices.push(i, i + 2, i + 1, i, i + 3, i + 2);
+    reserve(b, 12, 6);
+    const i = b.vc / 3;
+    for (const v of [a, c, d, e]) { b.positions[b.vc++] = v[0]; b.positions[b.vc++] = v[1]; b.positions[b.vc++] = v[2]; }
+    const ix = b.indices;
+    ix[b.ic++] = i; ix[b.ic++] = i + 2; ix[b.ic++] = i + 1; ix[b.ic++] = i; ix[b.ic++] = i + 3; ix[b.ic++] = i + 2;
   };
   for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
     if (!solid(i, j)) continue;
@@ -182,20 +204,20 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
     const layerName = entity.xrefPath ? `${entity.layer}::xref` : entity.layer;
     let layer = layers.get(layerName);
     if (!layer) { layer = batch(); layers.set(layerName, layer); }
-    const start = layer.indices.length;
+    const start = layer.ic;
     cadEntity(layer, entity, blocks);
-    layer.ranges.push({ id: entity.id, start, count: layer.indices.length - start });
+    layer.ranges.push({ id: entity.id, start, count: layer.ic - start });
   }
   const elevations = new Map(request.levels.map(level => [level.id, level.elevationMm]));
   const addOutline = (layerName: string, id: string, pts: readonly {x: number; y: number}[], yElev = 10) => {
     let target = layers.get(layerName);
     if (!target) { target = batch(); layers.set(layerName, target); }
-    const start = target.indices.length;
+    const start = target.ic;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i], b = pts[(i + 1) % pts.length];
       line(target, a.x, yElev, a.y, b.x, yElev, b.y);
     }
-    target.ranges.push({id, start, count: target.indices.length - start});
+    target.ranges.push({id, start, count: target.ic - start});
   };
   for (const slab of request.slabs ?? []) {
     const y = (slab.levelId ? (elevations.get(slab.levelId) ?? 0) : 0) + (slab.heightOffsetMm ?? 0) + 10;
@@ -240,22 +262,22 @@ export function buildGeometry(request: GeometryRequest): GeometryResponse {
   const walls = new Map<string, MutableBatch>();
   for (const wall of request.walls) {
     const target = getOrCreate(walls, wall.sourceLayer || 'A-WALL');
-    const start = target.indices.length;
+    const start = target.ic;
     wallGeometry(target, wall, openingsByWall.get(wall.id) ?? [], elevations.get(wall.levelId) ?? 0);
-    target.ranges.push({ id: wall.id, start, count: target.indices.length - start });
+    target.ranges.push({ id: wall.id, start, count: target.ic - start });
   }
   const columns = new Map<string, MutableBatch>();
   for (const column of request.columns ?? []) {
     const target = getOrCreate(columns, column.sourceLayer || 'S-COLUMN');
-    const start = target.indices.length;
+    const start = target.ic;
     const angle = column.rotationDeg * Math.PI / 180, dx = Math.cos(angle) * column.widthMm / 2, dy = Math.sin(angle) * column.widthMm / 2;
     wallGeometry(target, {id: column.id, levelId: column.levelId, start: {x: column.position.x-dx, y: column.position.y-dy}, end: {x: column.position.x+dx, y: column.position.y+dy}, thicknessMm: column.depthMm, heightMm: column.heightMm}, [], elevations.get(column.levelId) ?? 0);
-    target.ranges.push({id: column.id, start, count: target.indices.length - start});
+    target.ranges.push({id: column.id, start, count: target.ic - start});
   }
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const map of [layers, walls, columns]) {
     for (const b of map.values()) {
-      for (let i = 0; i < b.positions.length; i += 3) {
+      for (let i = 0; i < b.vc; i += 3) {
         if (b.positions[i] < minX) minX = b.positions[i];
         if (b.positions[i] > maxX) maxX = b.positions[i];
         if (b.positions[i + 2] < minZ) minZ = b.positions[i + 2];

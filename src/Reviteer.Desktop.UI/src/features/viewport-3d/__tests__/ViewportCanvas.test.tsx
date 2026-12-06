@@ -227,6 +227,26 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
     expect(screen.getByTestId('viewport-scene')).toHaveAttribute('data-geometry-id', thirdWorker.posted[0].id);
   });
 
+  it('re-runs the worker instead of sticking on the spinner when a result arrives for a stale revision', async () => {
+    renderViewport();
+    await waitFor(() => expect(MockWorker.instances).toHaveLength(1));
+    const first = MockWorker.instances[0];
+    const firstId = first.posted[0].id;
+
+    // Inputs change while the worker is busy, then the (now stale) result arrives.
+    useProjectImportStore.setState({ importRevision: useProjectImportStore.getState().importRevision + 1 });
+    await act(async () => {
+      first.emitResponse(makeGeometryResponse(firstId));
+    });
+
+    await waitFor(() => expect(MockWorker.instances.length).toBeGreaterThan(1));
+    const next = MockWorker.instances[MockWorker.instances.length - 1];
+    await act(async () => {
+      next.emitResponse(makeGeometryResponse(next.posted[0].id));
+    });
+    expect(await screen.findByTestId('viewport-state-ready')).toBeInTheDocument();
+  });
+
   it('ignores stale worker responses from superseded preview requests', async () => {
     renderViewport();
     await waitFor(() => expect(MockWorker.instances).toHaveLength(1));

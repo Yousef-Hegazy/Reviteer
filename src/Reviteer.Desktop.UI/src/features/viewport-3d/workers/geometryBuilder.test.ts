@@ -22,6 +22,17 @@ describe('geometry builder', () => {
     expect([...result.cad.A.indices]).toEqual([0, 1, 2, 3, 4, 5]);
     expect(result.cad.B.indices.length).toBe(4);
   });
+  it('grows typed buffers past their initial capacity without losing data', () => {
+    const entities: ViewportCadEntity[] = Array.from({ length: 2000 }, (_, i) => ({
+      id: `e${i}`, layer: 'A', type: 'LINE', isClosed: false, points: [{ x: i, y: 0, z: 0 }, { x: i, y: 10, z: 0 }],
+    }));
+    const batch = buildGeometry(request({ entities })).cad.A;
+    expect(batch.positions).toBeInstanceOf(Float32Array);
+    expect(batch.positions.length).toBe(2000 * 6);
+    expect(batch.indices.length).toBe(2000 * 2);
+    expect([...batch.positions.slice(-6)]).toEqual([1999, 0, 0, 1999, 0, 10]);
+    expect(batch.ranges[1999]).toEqual({ id: 'e1999', start: 3998, count: 2 });
+  });
   it('extrudes outward-facing triangles at the level elevation', () => {
     const result = buildGeometry(request({ walls: [wall], levels: [{ id: 'l', name: 'First', elevationMm: 20 }] })).walls['A-WALL'];
     expect(result.positions.length / 3).toBe(24);

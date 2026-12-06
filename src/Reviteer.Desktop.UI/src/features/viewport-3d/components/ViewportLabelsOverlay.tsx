@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { ViewportTextLabel } from '@/shared/contracts/generated';
@@ -13,6 +13,8 @@ interface ViewportLabelsOverlayProps {
 }
 
 const TEMP_VEC = new THREE.Vector3();
+/** Above this many labels only the on-screen ones (capped) are mounted as DOM nodes. */
+export const MAX_RENDERED_LABELS = 300;
 
 function getTranslation(hAlign: string, vAlign: string): string {
   const tx =
@@ -53,33 +55,66 @@ export function ViewportLabelsOverlay({
     });
   }, [labels, hiddenLayers, xref]);
 
+  const culling = visibleLabels.length > MAX_RENDERED_LABELS;
+  const [windowIds, setWindowIds] = useState<ReadonlySet<string> | null>(null);
+  const windowKeyRef = useRef('');
+
   useEffect(() => {
-    const projectAll = (camera: THREE.Camera, width: number, height: number) => {
-      lastCameraRef.current = { camera, width, height };
-      if (!(camera instanceof THREE.OrthographicCamera) || width <= 0 || height <= 0) {
-        return;
-      }
+    windowKeyRef.current = '';
+    setWindowIds(null);
+  }, [visibleLabels]);
 
+  useEffect(() => {
+    let raf = 0;
+    const place = (camera: THREE.OrthographicCamera, width: number, height: number) => {
       const pixelsPerMm = camera.zoom;
+      const onScreen: string[] = [];
       for (const label of visibleLabels) {
-        const el = itemRefs.current.get(label.id);
-        if (!el) continue;
-
         TEMP_VEC.set(label.position.x, 0, label.position.y).project(camera);
         const sx = (TEMP_VEC.x * 0.5 + 0.5) * width;
         const sy = (-TEMP_VEC.y * 0.5 + 0.5) * height;
-
-        if (sx < -120 || sx > width + 120 || sy < -60 || sy > height + 60) {
+        const inView = !(sx < -120 || sx > width + 120 || sy < -60 || sy > height + 60);
+        if (culling) {
+          if (inView && onScreen.length < MAX_RENDERED_LABELS) onScreen.push(label.id);
+          else if (!inView) continue;
+        }
+        const el = itemRefs.current.get(label.id);
+        if (!el) continue;
+        if (!inView) {
           el.style.display = 'none';
           continue;
         }
-
         const fontPx = Math.max(10, Math.min(24, (label.heightMm || 250) * pixelsPerMm));
         el.style.display = 'inline-flex';
         el.style.left = `${sx.toFixed(1)}px`;
         el.style.top = `${sy.toFixed(1)}px`;
         el.style.fontSize = `${fontPx.toFixed(1)}px`;
       }
+      if (culling) {
+        const key = onScreen.join('|');
+        if (key !== windowKeyRef.current) {
+          windowKeyRef.current = key;
+          setWindowIds(new Set(onScreen));
+        }
+      }
+    };
+
+    const projectAll = (camera: THREE.Camera, width: number, height: number) => {
+      lastCameraRef.current = { camera, width, height };
+      if (!(camera instanceof THREE.OrthographicCamera) || width <= 0 || height <= 0) {
+        return;
+      }
+      if (!culling) {
+        place(camera, width, height);
+        return;
+      }
+      // Large drawings: coalesce camera events to one projection pass per frame.
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const last = lastCameraRef.current;
+        if (last && last.camera instanceof THREE.OrthographicCamera) place(last.camera, last.width, last.height);
+      });
     };
 
     projectorRef.current = projectAll;
@@ -88,11 +123,23 @@ export function ViewportLabelsOverlay({
     }
 
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       if (projectorRef.current === projectAll) {
         projectorRef.current = null;
       }
     };
-  }, [visibleLabels, projectorRef]);
+  }, [visibleLabels, projectorRef, culling]);
+
+  // Newly mounted (culled-in) labels need their projected position immediately.
+  useLayoutEffect(() => {
+    const last = lastCameraRef.current;
+    if (culling && windowIds && last) projectorRef.current?.(last.camera, last.width, last.height);
+  }, [culling, windowIds, projectorRef]);
+
+  const renderedLabels = useMemo(
+    () => (culling ? visibleLabels.filter((l) => windowIds?.has(l.id)) : visibleLabels),
+    [culling, visibleLabels, windowIds],
+  );
 
   if (visibleLabels.length === 0) {
     return null;
@@ -106,7 +153,7 @@ export function ViewportLabelsOverlay({
       data-testid="viewport-labels-overlay"
       className="pointer-events-none absolute inset-0 z-[5] overflow-hidden select-none"
     >
-      {visibleLabels.map((label) => {
+      {renderedLabels.map((label) => {
         const isSelected = selected === label.sourceEntityId || selected === label.id;
         const isFlagged = Boolean(label.diagnosticCode);
         const isExportedOrRoom = label.disposition === 'ExportTextNote' || label.disposition === 'RoomLabel';
@@ -123,6 +170,7 @@ export function ViewportLabelsOverlay({
               else itemRefs.current.delete(label.id);
             }}
             type="button"
+            tabIndex={-1}
             dir="auto"
             data-testid={`viewport-label-${label.id}`}
             data-disposition={label.disposition}
