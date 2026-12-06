@@ -68,7 +68,7 @@ public sealed class AiResponseTraceTests : IDisposable
     [Fact]
     public async Task GuidedTurnCapturesTheResponseEvenWhenQuestionParsingFails()
     {
-        const string malformed = "{\"version\":1,\"questions\":[]}\n\n<think>{commentary}</think>";
+        const string malformed = "{\"version\":1,\"questions\":[}\n\n<think>{commentary}</think>";
         var token = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Combine(directory, "enabled"), "", token);

@@ -574,6 +574,51 @@ public sealed class AiProvidersTests
     }
 
     [Theory]
+    [InlineData("prettyFenced")]
+    [InlineData("empty")]
+    public async Task QuestionStreamToleratesFormattingAndEmptyAnswers(string shape)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var token = TestContext.Current.CancellationToken;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var store = new ProviderProfileStore(Path.Combine(folder.FullName, "profiles.json"));
+            var profile = await store.SavePersonalProfileAsync(
+                new SavePersonalProviderProfileRequest(null, "Test", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), token);
+            const string question = """{"version":1,"id":"door-width","decisionId":"door-width","order":1,"dependencyIds":[],"prompt":"Check D?","options":[{"id":"resolve","label":"Use standard","action":"resolve"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm width"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":null}""";
+            var pretty = "```json\n" + JsonSerializer.Serialize(JsonDocument.Parse(question).RootElement, new JsonSerializerOptions { WriteIndented = true }) + "\n```\n";
+            var text = shape == "empty" ? "" : pretty;
+            using var handler = new StubHttpMessageHandler((_, _, _) =>
+            {
+                var part = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = text } } } });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("data: " + part + "\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":2,\"total_tokens\":10}}\n\ndata: [DONE]\n\n",
+                        Encoding.UTF8, "text/event-stream")
+                };
+            });
+            using var client = new OpenAiCompatibleProviderClient(handler);
+            var orchestrator = new AiToolCallingOrchestrator(store, new AiJobPinRegistry(store), [client], new DefaultManagedSessionCredentialProvider());
+            var context = new ConversionQuestionContext("en",
+                [new("A-WALL", Reviteer.Enrichment.Features.ConversionSkills.ConversionDecision.Openings, "D? missing width")], [], new(),
+                PreferStreaming: true);
+            var request = new AiOrchestrationRequest("intent-2", AiProviderKind.PersonalDeepSeek, profile.ProfileId,
+                "deepseek-chat", [], ConversionQuestions: context);
+
+            var result = await orchestrator.ExecuteAsync(request, token);
+
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            if (shape == "empty") Assert.Empty(result.Questions!);
+            else Assert.Equal("door-width", Assert.Single(result.Questions!).Id);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ConversionQuestionsRoundTripThroughProvider(bool stream)

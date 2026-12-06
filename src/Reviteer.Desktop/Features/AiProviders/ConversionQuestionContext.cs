@@ -68,6 +68,7 @@ public sealed record ConversionQuestionContext(
             mcpScope = McpScope,
             uniqueQuestionCount = Session.GetHistory().Count,
             maxUniqueQuestions = ConversionQuestionSession.QuestionLimit,
+            remainingQuestionSlots = Math.Max(0, ConversionQuestionSession.QuestionLimit - Session.GetHistory().Count),
             evidence,
             approvedRules = rules,
             previousDecisions = Session.GetQuestionRecords().Select(record => new

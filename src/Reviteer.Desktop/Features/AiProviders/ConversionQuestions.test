@@ -24,12 +24,54 @@ public sealed class ConversionQuestionsTests
     }
 
     [Fact]
-    public void InvalidBatchDoesNotPublishEarlierQuestions()
+    public void InvalidQuestionIsSkippedAndValidQuestionsAreKept()
     {
         var intent = new ConversionQuestionSession();
+        var kept = intent.Accept($$"""{"version":1,"questions":[{{Question(1)}},{}]}""", incremental: false, EvidenceIds);
+        Assert.Equal("decision-1", Assert.Single(kept).Id);
+        Assert.Contains(intent.DrainDiagnostics(), note => note.Contains("#2", StringComparison.Ordinal));
         Assert.Throws<System.Text.Json.JsonException>(() =>
-            intent.Accept($$"""{"version":1,"questions":[{{Question(1)}},{}]}""", incremental: false));
-        Assert.Single(intent.Accept(Question(1), incremental: true, EvidenceIds));
+            new ConversionQuestionSession().Accept("""{"version":1,"questions":[{}]}""", incremental: false));
+    }
+
+    [Fact]
+    public void MissingArraysDefaultToEmptyAndUnknownEvidenceIsDropped()
+    {
+        var intent = new ConversionQuestionSession();
+        var payload = Question(1)
+            .Replace("\"dependencyIds\":[],", "", StringComparison.Ordinal)
+            .Replace("\"evidenceIds\":[\"A-WALL\"]", "\"evidenceIds\":[\"A-WALL\",\"made-up\"]", StringComparison.Ordinal);
+
+        var accepted = Assert.Single(intent.Accept($$"""{"version":1,"questions":[{{payload}}]}""", incremental: false, EvidenceIds));
+
+        Assert.Empty(accepted.DependencyIds);
+        Assert.Equal(["A-WALL"], accepted.EvidenceIds);
+        Assert.Contains(intent.DrainDiagnostics(), note => note.Contains("unknown evidence", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TrailingTextAndCodeFencesAreIgnoredAroundTheJsonObject()
+    {
+        var batch = $$"""{"version":1,"questions":[{{Question(1)}}]}""";
+        foreach (var wrapped in new[]
+        {
+            batch + "\nHope this helps! {not json}",
+            "Here you go:\n```json\n" + batch + "\n```\nLet me know.",
+        })
+        {
+            Assert.Single(new ConversionQuestionSession().Accept(wrapped, incremental: false, EvidenceIds));
+        }
+    }
+
+    [Fact]
+    public void OverflowBeyondTheLimitIsTraced()
+    {
+        var session = new ConversionQuestionSession();
+        var payload = $$"""{"version":1,"questions":[{{SimpleQuestion(1)}},{{SimpleQuestion(2)}},{{SimpleQuestion(3)}},{{SimpleQuestion(4)}},{{SimpleQuestion(5)}},{{SimpleQuestion(6)}}]}""";
+
+        Assert.Equal(5, session.Accept(payload, incremental: false, EvidenceIds).Count);
+        Assert.Contains(session.DrainDiagnostics(), note => note.Contains("'q6'", StringComparison.Ordinal) && note.Contains("limit", StringComparison.Ordinal));
+        Assert.Empty(session.DrainDiagnostics());
     }
 
     [Fact]
@@ -87,11 +129,9 @@ public sealed class ConversionQuestionsTests
         Assert.Throws<System.Text.Json.JsonException>(() => session.Accept(dangling, incremental: true, EvidenceIds));
 
         var reordered = $$"""{"version":1,"questions":[{{Question(1, "decision-2")}},{{Question(2)}}]}""";
-        Assert.Throws<System.Text.Json.JsonException>(() => session.Accept(reordered, incremental: false, EvidenceIds));
-
-        var unauthorizedEvidence = Question(3).Replace("A-WALL", "not-in-snapshot", StringComparison.Ordinal);
-        Assert.Throws<System.Text.Json.JsonException>(() => session.Accept(unauthorizedEvidence, incremental: true, EvidenceIds));
-        Assert.Empty(session.GetHistory());
+        // Batch mode skips only the question whose dependency is out of order; the valid one is kept.
+        Assert.Equal("decision-2", Assert.Single(session.Accept(reordered, incremental: false, EvidenceIds)).Id);
+        Assert.Single(session.GetHistory());
     }
 
     [Fact]

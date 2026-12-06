@@ -101,6 +101,7 @@ public sealed partial class AiToolCallingOrchestrator(
                     .ConfigureAwait(false);
                 if (responseTrace is not null && request.ConversionQuestions is not null)
                     await responseTrace.RecordAsync(completionRequest, context, completion, cancellationToken).ConfigureAwait(false);
+                await RecordQuestionDiagnosticsAsync(request.JobId, attemptId, questions, cancellationToken).ConfigureAwait(false);
 
                 questions?.Session.CompleteDispatch(
                     questions.Locale,
@@ -155,8 +156,8 @@ public sealed partial class AiToolCallingOrchestrator(
                 var calls = completion.Message.ToolCalls;
                 if (calls is null || calls.Count == 0)
                 {
-                    if (completion.FinishReason.Equals("tool_calls", StringComparison.OrdinalIgnoreCase) ||
-                        (questions is not null && string.IsNullOrWhiteSpace(completion.Message.Content)))
+                    // An empty guided answer is the model's valid "no new questions" result, not a failure.
+                    if (completion.FinishReason.Equals("tool_calls", StringComparison.OrdinalIgnoreCase))
                     {
                         stopwatch.Stop();
                         return BuildFailedOrchestration(

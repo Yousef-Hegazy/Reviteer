@@ -6,6 +6,18 @@ namespace Reviteer.Desktop.Features.AiProviders;
 public sealed partial class ConversionQuestionSession
 {
     private const int QuestionPayloadLimit = 65536;
+    private readonly List<string> parseDiagnostics = [];
+
+    /// <summary>Returns and clears notes about question content dropped during <see cref="Accept"/> (for the response trace).</summary>
+    public IReadOnlyList<string> DrainDiagnostics()
+    {
+        lock (sync)
+        {
+            var notes = parseDiagnostics.ToArray();
+            parseDiagnostics.Clear();
+            return notes;
+        }
+    }
 
     public IReadOnlyList<ConversionQuestion> Accept(
         string json,
@@ -19,11 +31,19 @@ public sealed partial class ConversionQuestionSession
             throw new JsonException("Question locale is unsupported.");
 
         var normalized = ExtractBatchJson(json);
-        var parsedQuestions = ParseQuestions(normalized, incremental, locale);
+        var dropped = new List<string>();
+        var parsedQuestions = ParseQuestions(normalized, incremental, locale, dropped);
         var allowedEvidence = evidenceIds ?? new HashSet<string>(StringComparer.Ordinal);
 
-        if (parsedQuestions.Any(question => question.EvidenceIds.Any(evidenceId => !allowedEvidence.Contains(evidenceId))))
-            throw new JsonException("Question payload references evidence outside the current snapshot.");
+        for (var index = 0; index < parsedQuestions.Count; index++)
+        {
+            var question = parsedQuestions[index];
+            var known = question.EvidenceIds.Where(allowedEvidence.Contains).ToArray();
+            if (known.Length == question.EvidenceIds.Count)
+                continue;
+            dropped.Add($"question '{question.Id}': dropped {question.EvidenceIds.Count - known.Length} unknown evidence id(s)");
+            parsedQuestions[index] = question with { EvidenceIds = known };
+        }
 
         lock (sync)
         {
@@ -57,7 +77,15 @@ public sealed partial class ConversionQuestionSession
                 var assignedOrder = isRevalidation
                     ? stagedQuestions[rawQuestion.Id].Order
                     : rawQuestion.Order > lastOrder ? rawQuestion.Order : lastOrder + 1;
-                ValidateDependencies(rawQuestion, assignedOrder, stagedQuestions, stagedDecisionIds, incomingByDecisionId);
+                try
+                {
+                    ValidateDependencies(rawQuestion, assignedOrder, stagedQuestions, stagedDecisionIds, incomingByDecisionId);
+                }
+                catch (JsonException ex) when (!incremental)
+                {
+                    dropped.Add($"question '{rawQuestion.Id}': {ex.Message}");
+                    continue;
+                }
 
                 if (isRevalidation)
                 {
@@ -78,6 +106,7 @@ public sealed partial class ConversionQuestionSession
                 if (stagedDecisionIds.Count >= 5)
                 {
                     overflow = true;
+                    dropped.Add($"question '{rawQuestion.Id}': dropped, over the {QuestionLimit}-question limit");
                     continue;
                 }
 
@@ -104,6 +133,9 @@ public sealed partial class ConversionQuestionSession
             requiresRevalidation.Clear();
             requiresRevalidation.UnionWith(stagedRevalidation);
             questionLimitExceeded |= overflow;
+            parseDiagnostics.AddRange(dropped);
+            if (parseDiagnostics.Count > 64)
+                parseDiagnostics.RemoveRange(0, parseDiagnostics.Count - 64);
 
             return added.Where(question =>
                     statuses[question.Id] == GuidedDecisionStatus.Open &&
@@ -140,7 +172,7 @@ public sealed partial class ConversionQuestionSession
         }
     }
 
-    private static List<ConversionQuestion> ParseQuestions(string json, bool incremental, string locale)
+    private static List<ConversionQuestion> ParseQuestions(string json, bool incremental, string locale, List<string> dropped)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -163,8 +195,24 @@ public sealed partial class ConversionQuestionSession
             throw new JsonException("Question batch exceeds the accepted item bound.");
 
         var questions = new List<ConversionQuestion>(questionsElement.GetArrayLength());
+        var index = 0;
+        string? firstError = null;
         foreach (var item in questionsElement.EnumerateArray())
-            questions.Add(ParseQuestion(item, locale));
+        {
+            index++;
+            try
+            {
+                questions.Add(ParseQuestion(item, locale));
+            }
+            catch (JsonException ex)
+            {
+                firstError ??= ex.Message;
+                dropped.Add($"question #{index}: invalid, skipped ({ex.Message})");
+            }
+        }
+
+        if (questions.Count == 0 && firstError is not null)
+            throw new JsonException($"No valid questions in batch: {firstError}");
         return questions;
     }
 
@@ -358,6 +406,8 @@ public sealed partial class ConversionQuestionSession
 
     private static string[] ReadStringArray(JsonElement element, string name, int maxCount)
     {
+        if (!element.TryGetProperty(name, out var present) || present.ValueKind == JsonValueKind.Null)
+            return [];
         var values = ReadArray(element, name);
         if (values.GetArrayLength() > maxCount)
             throw new JsonException($"Question {name} exceeds its item bound.");
@@ -410,13 +460,42 @@ public sealed partial class ConversionQuestionSession
                 trimmed = trimmed[(firstNewline + 1)..lastFence].Trim();
         }
 
-        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
-            return trimmed;
+        if (TryExtractFirstJsonObject(trimmed, out var json, out _))
+            return json;
 
         var firstBrace = trimmed.IndexOf('{');
         var lastBrace = trimmed.LastIndexOf('}');
         return firstBrace >= 0 && lastBrace > firstBrace
             ? trimmed[firstBrace..(lastBrace + 1)]
             : trimmed;
+    }
+
+    /// <summary>
+    /// Reads the first complete JSON object that starts at the first '{' and ignores any text before or after it.
+    /// Returns false while the object is still incomplete (used to buffer streamed pretty-printed JSON).
+    /// </summary>
+    internal static bool TryExtractFirstJsonObject(string text, out string json, out int consumedChars)
+    {
+        json = "";
+        consumedChars = 0;
+        var start = text.IndexOf('{');
+        if (start < 0) return false;
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text[start..]);
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+        try
+        {
+            if (!reader.Read() || !reader.TrySkip())
+                return false;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        var end = checked((int)reader.BytesConsumed);
+        json = System.Text.Encoding.UTF8.GetString(bytes, 0, end);
+        consumedChars = start + json.Length;
+        return true;
     }
 }
