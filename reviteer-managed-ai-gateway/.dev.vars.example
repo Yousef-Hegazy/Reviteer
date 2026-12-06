@@ -1,6 +1,8 @@
 DATABASE_URL=postgres://reviteer_dev:reviteer_dev@127.0.0.1:55481/reviteer_dev
 BETTER_AUTH_URL=http://127.0.0.1:8787
-BETTER_AUTH_SECRET=
+# Dummy values for local tests only. Copy to the ignored .dev.vars and replace
+# BETTER_AUTH_SECRET with a random value of at least 32 characters for real use.
+BETTER_AUTH_SECRET=local-test-placeholder-secret-do-not-use-in-production
 MANAGED_AI_LIVE_ENABLED=0
 DEEPSEEK_API_KEY=
 MANAGED_AI_RATE='{"version":"local-test-v1","model":"deepseek-chat","input":1000000,"output":2000000,"ocr":225}'
