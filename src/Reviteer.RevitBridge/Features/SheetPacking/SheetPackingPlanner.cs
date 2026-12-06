@@ -127,7 +127,7 @@ public sealed class SheetPackingPlanner : ISheetPackingPlanner
             }
 
             var sheetNumber = $"A-{100 + sheetIndex}";
-            var sheetName = BuildSheetName(currentViewports, sheetIndex);
+            var sheetName = BuildSheetName(currentViewports[0], sheetIndex);
             sheets.Add(new PackedSheet(sheetNumber, sheetName, titleblock, currentViewports.ToArray()));
             currentViewports.Clear();
             sheetIndex++;
@@ -183,9 +183,9 @@ public sealed class SheetPackingPlanner : ISheetPackingPlanner
         return new SheetViewportCandidate(view.ViewId, view.Name, kind, w, h);
     }
 
-    private static string BuildSheetName(IReadOnlyList<PackedViewport> viewports, int sheetIndex)
+    private static string BuildSheetName(PackedViewport primaryViewport, int sheetIndex)
     {
-        var primaryKind = viewports[0].Kind;
+        var primaryKind = primaryViewport.Kind;
         return primaryKind switch
         {
             SheetViewportItemKind.FloorPlan => $"Floor Plans - Sheet {sheetIndex}",

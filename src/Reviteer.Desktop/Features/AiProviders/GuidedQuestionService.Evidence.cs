@@ -11,7 +11,7 @@ public sealed partial class GuidedQuestionService
         ConversionEvidence Evidence,
         IReadOnlyList<string> SourceElementIds);
 
-    private static IReadOnlyList<GuidedPreflightEvidence> BuildGuidedPreflightEvidence(ConversionPreview current)
+    private static List<GuidedPreflightEvidence> BuildGuidedPreflightEvidence(ConversionPreview current)
     {
         var entityLayers = current.RawCadGraph.Entities
             .GroupBy(entity => entity.Id, StringComparer.Ordinal)

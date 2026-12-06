@@ -498,8 +498,8 @@ public sealed class MultiStoryStackingTests
         Assert.Equal("1f", shaft.TopLevelId);
     }
 
-    private static BoundarySegment[] RingEdges(IReadOnlyList<Point2> ring) =>
-        Enumerable.Range(0, ring.Count)
-            .Select(i => new BoundarySegment(ring[i], ring[(i + 1) % ring.Count]))
+    private static BoundarySegment[] RingEdges(Point2[] ring) =>
+        Enumerable.Range(0, ring.Length)
+            .Select(i => new BoundarySegment(ring[i], ring[(i + 1) % ring.Length]))
             .ToArray();
 }

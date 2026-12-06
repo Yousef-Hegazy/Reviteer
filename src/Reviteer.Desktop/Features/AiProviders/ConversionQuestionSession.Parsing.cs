@@ -117,9 +117,9 @@ public sealed partial class ConversionQuestionSession
     private static void ValidateDependencies(
         ConversionQuestion question,
         int assignedOrder,
-        IReadOnlyDictionary<string, ConversionQuestion> existingQuestions,
-        IReadOnlyDictionary<string, string> existingDecisionIds,
-        IReadOnlyDictionary<string, ConversionQuestion> incomingQuestions)
+        Dictionary<string, ConversionQuestion> existingQuestions,
+        Dictionary<string, string> existingDecisionIds,
+        Dictionary<string, ConversionQuestion> incomingQuestions)
     {
         foreach (var dependencyId in question.DependencyIds)
         {

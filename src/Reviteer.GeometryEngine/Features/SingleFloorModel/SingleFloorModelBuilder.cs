@@ -83,6 +83,7 @@ public sealed class SingleFloorModelBuilder
         };
     }
 
-    private static IReadOnlyList<T> Freeze<T>(IEnumerable<T> items) => Array.AsReadOnly(items.ToArray());
+    private static System.Collections.ObjectModel.ReadOnlyCollection<T> Freeze<T>(IEnumerable<T> items) =>
+        Array.AsReadOnly(items.ToArray());
 
 }
