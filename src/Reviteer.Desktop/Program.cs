@@ -22,6 +22,8 @@ public static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         var crashLog = new CrashLog(CrashLog.DefaultDirectory);
         RegisterCrashHandlers(crashLog);
         using var serviceProvider = BuildServiceProvider();

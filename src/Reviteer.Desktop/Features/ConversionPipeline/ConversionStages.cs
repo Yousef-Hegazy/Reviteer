@@ -147,10 +147,21 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             .Concat(allEntities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase));
         var categories = mappings.ToDictionary(item => item.Layer, item => item.Category, StringComparer.OrdinalIgnoreCase);
         bool IsExcluded(CadEntity e) => settings.ExcludedElementIds?.Contains(e.Id) == true;
-        Tier1Override? Remap(CadEntity e) =>
-            settings.Tier1.LastOrDefault(x => !x.ApplyToLayer && x.ElementId == e.Id)
-            ?? settings.Tier1.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, e.Layer, StringComparison.OrdinalIgnoreCase));
-        string Category(CadEntity e) => IsExcluded(e) ? "Ignore" : Remap(e)?.Category switch { "Walls" => "WallsInterior", "Floors" => "Slabs", var category when category is not null => category, _ => categories.GetValueOrDefault(e.Layer, "Unmapped") };
+        var tier1ByElement = new Dictionary<string, Tier1Override>(StringComparer.Ordinal);
+        var tier1ByLayer = new Dictionary<string, Tier1Override>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in settings.Tier1)
+        {
+            if (!item.ApplyToLayer) { if (item.ElementId is not null) tier1ByElement[item.ElementId] = item; }
+            else if (item.CadLayer is not null) tier1ByLayer[item.CadLayer] = item;
+        }
+        var familyByLayer = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in mappings) familyByLayer.TryAdd(m.Layer, m.Family);
+        var remapCache = new System.Collections.Concurrent.ConcurrentDictionary<CadEntity, Tier1Override?>(ReferenceEqualityComparer.Instance);
+        var categoryCache = new System.Collections.Concurrent.ConcurrentDictionary<CadEntity, string>(ReferenceEqualityComparer.Instance);
+        Tier1Override? Remap(CadEntity e) => remapCache.GetOrAdd(e, entity =>
+            tier1ByElement.GetValueOrDefault(entity.Id)
+            ?? (entity.Layer is not null ? tier1ByLayer.GetValueOrDefault(entity.Layer) : null));
+        string Category(CadEntity e) => categoryCache.GetOrAdd(e, entity => IsExcluded(entity) ? "Ignore" : Remap(entity)?.Category switch { "Walls" => "WallsInterior", "Floors" => "Slabs", var category when category is not null => category, _ => categories.GetValueOrDefault(entity.Layer, "Unmapped") });
 
         var planResolution = MultiStoryPlanResolver.Resolve(graphs, coordinationDecision, coordinationOverrides, profile.Defaults);
         var combinedBlocks = graphs.SelectMany(g => g.Blocks)
@@ -238,9 +249,9 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var wallElements = joined.Walls.Select(w =>
             {
                 var midpoint = new Point2((w.Start.X + w.End.X) / 2, (w.Start.Y + w.End.Y) / 2);
-                var source = wallSources.OrderBy(x => DistanceToSegment(midpoint, x.Segment)).ThenBy(x => x.Entity.Id, StringComparer.Ordinal).FirstOrDefault();
+                var source = NearestWallSource(wallSources, midpoint);
                 var remap = source.Entity is null ? null : Remap(source.Entity);
-                var family = remap?.Family ?? (source.Entity is null ? null : mappings.First(m => m.Layer.Equals(source.Entity.Layer, StringComparison.OrdinalIgnoreCase)).Family);
+                var family = remap?.Family ?? (source.Entity is null ? null : familyByLayer.GetValueOrDefault(source.Entity.Layer));
                 var rule = settings.Tier3.FirstOrDefault(x => string.Equals(x.SourceWallType, family, StringComparison.OrdinalIgnoreCase));
                 var hasExplicitHeight = remap is { HeightMm: > 0 };
                 return new WallElement(w.Id, level.Id, w.Start, w.End, rule?.ThicknessMm ?? w.ThicknessMm, hasExplicitHeight ? remap!.HeightMm : storyHeight.HeightMm)
@@ -364,10 +375,42 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
                 ColumnHeightMm = storyHeight.HeightMm
             }, token).ConfigureAwait(false);
 
-            Tier1Override? NearestOverride(Point2 position, string category, double maxDistance) => sliceEntities
-                .Where(e => Category(e) == category && e.Points.Count > 0 && Remap(e) is not null && e.Points.Min(p => Math.Pow(p.X - position.X, 2) + Math.Pow(p.Y - position.Y, 2)) <= maxDistance * maxDistance)
-                .OrderBy(e => e.Points.Min(p => Math.Pow(p.X - position.X, 2) + Math.Pow(p.Y - position.Y, 2)))
-                .ThenBy(e => e.Id, StringComparer.Ordinal).Select(Remap).FirstOrDefault();
+            var overrideCandidates = new Dictionary<string, (CadEntity Entity, Tier1Override Remap)[]>(StringComparer.Ordinal);
+            (CadEntity Entity, Tier1Override Remap)[] OverridesFor(string category)
+            {
+                if (overrideCandidates.TryGetValue(category, out var cached)) return cached;
+                var list = settings.Tier1.Count == 0
+                    ? []
+                    : sliceEntities.Where(e => e.Points.Count > 0 && Category(e) == category)
+                        .Select(e => (Entity: e, Remap: Remap(e)))
+                        .Where(x => x.Remap is not null)
+                        .Select(x => (x.Entity, x.Remap!)).ToArray();
+                return overrideCandidates[category] = list;
+            }
+            Tier1Override? NearestOverride(Point2 position, string category, double maxDistance)
+            {
+                Tier1Override? best = null;
+                string? bestId = null;
+                var bestDist = double.PositiveInfinity;
+                var limit = maxDistance * maxDistance;
+                foreach (var (entity, remap) in OverridesFor(category))
+                {
+                    var d = double.PositiveInfinity;
+                    foreach (var p in entity.Points)
+                    {
+                        var dx = p.X - position.X;
+                        var dy = p.Y - position.Y;
+                        var v = dx * dx + dy * dy;
+                        if (v < d) d = v;
+                    }
+                    if (d > limit) continue;
+                    if (d < bestDist || (d == bestDist && string.CompareOrdinal(entity.Id, bestId) < 0))
+                    {
+                        best = remap; bestDist = d; bestId = entity.Id;
+                    }
+                }
+                return best;
+            }
 
             var columns = floorModel.Columns.Select(column =>
             {
@@ -555,7 +598,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         BuildRevitAsync(model, templatePath, output, settings, overwriteExisting, jobId: null, token);
 
     public async Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, string? jobId, CancellationToken token) =>
-        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, JobId: jobId, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: model.Stairs.Count > 0 ? 1 : 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations), OverwriteExisting: overwriteExisting),
+        await bridge.SendCommandAsync("buildModel", new BuildRevitModelRequest(model, templatePath, output, JobId: jobId, DocumentOptions: settings.Tier2 is null ? new DocumentGenerationOptions(GenerateFloorPlans: true, GenerateElevations: false, GenerateSchedules: false, GenerateAnnotations: false, GenerateRoofPlan: false, GenerateSections: model.Stairs.Count > 0 ? 1 : 0) : new DocumentGenerationOptions(settings.Tier2.GenerateFloorPlans, settings.Tier2.GenerateElevations, settings.Tier2.GenerateSchedules, settings.Tier2.GenerateAnnotations, GenerateRoofPlan: true, GenerateSections: 2, GenerateSheets: false), OverwriteExisting: overwriteExisting),
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 
@@ -567,6 +610,22 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
 
     private static IEnumerable<BoundarySegment> Segments(CadEntity entity) =>
         CadCurveTessellator.ExtractSegments(entity).Select(s => new BoundarySegment(s.Start, s.End));
+
+    private static (CadEntity Entity, BoundarySegment Segment) NearestWallSource(
+        IReadOnlyList<(CadEntity Entity, BoundarySegment Segment)> sources, Point2 midpoint)
+    {
+        (CadEntity Entity, BoundarySegment Segment) best = default;
+        var bestDist = double.PositiveInfinity;
+        foreach (var candidate in sources)
+        {
+            var d = DistanceToSegment(midpoint, candidate.Segment);
+            if (best.Entity is null || d < bestDist || (d == bestDist && string.CompareOrdinal(candidate.Entity.Id, best.Entity.Id) < 0))
+            {
+                best = candidate; bestDist = d;
+            }
+        }
+        return best;
+    }
 
     private static double DistanceToSegment(Point2 point, BoundarySegment segment)
     {
