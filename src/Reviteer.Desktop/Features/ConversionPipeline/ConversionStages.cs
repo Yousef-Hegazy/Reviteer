@@ -559,6 +559,12 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             ReviteerJsonContext.Default.BuildRevitModelRequest, ReviteerJsonContext.Default.BuildRevitModelResponse, token).ConfigureAwait(false)
         ?? throw new InvalidDataException("RevitBridge returned an empty response.");
 
+    public async Task<bool> RequestBuildCancelAsync(CancellationToken token)
+    {
+        var reply = await bridge.SendAsync(new(Guid.NewGuid().ToString("N"), "cancelBuild"), token).ConfigureAwait(false);
+        return reply.Ok && string.Equals(reply.PayloadJson, "true", StringComparison.Ordinal);
+    }
+
     private static IEnumerable<BoundarySegment> Segments(CadEntity entity) =>
         CadCurveTessellator.ExtractSegments(entity).Select(s => new BoundarySegment(s.Start, s.End));
 

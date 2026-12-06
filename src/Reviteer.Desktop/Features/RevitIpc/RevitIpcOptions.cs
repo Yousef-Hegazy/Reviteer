@@ -31,6 +31,12 @@ public sealed class RevitIpcOptions
     public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
+    /// Round-trip timeout for <c>buildModel</c>, which runs on its own connection. The bridge's build
+    /// timeouts are longer so the bridge never gives up before the desktop does.
+    /// </summary>
+    public TimeSpan BuildRequestTimeout { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
     /// Maximum allowed UTF-8 JSON payload size in bytes for outgoing and incoming frames.
     /// </summary>
     public int MaxPayloadBytes { get; set; } = DefaultMaxPayloadBytes;
@@ -53,6 +59,14 @@ public sealed class RevitIpcOptions
                 nameof(RequestTimeout),
                 RequestTimeout,
                 "RequestTimeout must be positive.");
+        }
+
+        if (BuildRequestTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(BuildRequestTimeout),
+                BuildRequestTimeout,
+                "BuildRequestTimeout must be positive.");
         }
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxPayloadBytes);

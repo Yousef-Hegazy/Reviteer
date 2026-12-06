@@ -320,11 +320,21 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
-        timeoutCts.CancelAfter(_options.RequestTimeout);
+        var requestTimeout = string.Equals(request.Method, "buildModel", StringComparison.Ordinal)
+            ? _options.BuildRequestTimeout
+            : _options.RequestTimeout;
+        timeoutCts.CancelAfter(requestTimeout);
 
         try
         {
             return await handler.HandleAsync(request, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex) when (ex.Message.StartsWith("OUTCOME_UNKNOWN", StringComparison.Ordinal))
+        {
+            return new IpcResponseEnvelope(
+                Id: request.Id,
+                Ok: false,
+                Error: "IPC_OUTCOME_UNKNOWN: Revit is still working on this request; its result is unknown. Check Revit before retrying.");
         }
         catch (OperationCanceledException) when (serverToken.IsCancellationRequested)
         {
@@ -335,7 +345,7 @@ public sealed partial class RevitNamedPipeServer : IAsyncDisposable
             return new IpcResponseEnvelope(
                 Id: request.Id,
                 Ok: false,
-                Error: $"{ErrorCodes.Timeout}: IPC method '{request.Method}' timed out after {_options.RequestTimeout.TotalSeconds:F1}s.");
+                Error: $"{ErrorCodes.Timeout}: IPC method '{request.Method}' timed out after {requestTimeout.TotalSeconds:F1}s.");
         }
         catch (Exception ex)
         {

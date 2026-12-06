@@ -18,11 +18,25 @@ public sealed partial class RevitCommandDispatcher : IRevitCommandDispatcher
     private long _totalExecutedCount;
     private long _totalFailedCount;
 
+    private readonly BuildActivity _activity;
+
     public RevitCommandDispatcher(
         IExternalEventSignal signal,
         ExecutionHostOptions options,
         ILogger<RevitCommandDispatcher> logger)
+        : this(signal, options, logger, new BuildActivity())
     {
+    }
+
+    [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
+    public RevitCommandDispatcher(
+        IExternalEventSignal signal,
+        ExecutionHostOptions options,
+        ILogger<RevitCommandDispatcher> logger,
+        BuildActivity activity)
+    {
+        ArgumentNullException.ThrowIfNull(activity);
+        _activity = activity;
         ArgumentNullException.ThrowIfNull(signal);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
@@ -82,19 +96,55 @@ public sealed partial class RevitCommandDispatcher : IRevitCommandDispatcher
 
         try
         {
-            return await item.Task.WaitAsync(_options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+            return await WaitForCompletionAsync(item, commandName, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-            CancelPendingItem(item);
-            LogCommandTimedOut(_logger, commandName, _options.CommandTimeout.TotalSeconds);
-            throw new TimeoutException(
-                $"Revit UI command '{commandName}' timed out after {_options.CommandTimeout.TotalSeconds:F1}s.");
+            // A queued item is cancelled; an item already running on the UI thread cannot be stopped,
+            // so the caller is told the outcome is unknown instead of being told it did not happen.
+            var wasRunning = !item.TryCancel();
+            if (!wasRunning)
+            {
+                Interlocked.Decrement(ref _pendingCount);
+            }
+
+            var timeout = IsBuildCommand(commandName) ? _options.BuildIdleTimeout : _options.CommandTimeout;
+            LogCommandTimedOut(_logger, commandName, timeout.TotalSeconds);
+            throw new TimeoutException(wasRunning
+                ? $"OUTCOME_UNKNOWN: Revit UI command '{commandName}' is still running after {timeout.TotalSeconds:F1}s without progress."
+                : $"Revit UI command '{commandName}' timed out after {timeout.TotalSeconds:F1}s.");
         }
         catch (OperationCanceledException)
         {
             CancelPendingItem(item);
             throw;
+        }
+    }
+
+    private static bool IsBuildCommand(string commandName) =>
+        string.Equals(commandName, "buildModel", StringComparison.Ordinal);
+
+    // Build commands use an idle timeout that is extended while the build reports progress;
+    // every other command keeps the short absolute timeout.
+    private async Task<TResult> WaitForCompletionAsync<TResult>(
+        QueuedCommand<TResult> item, string commandName, CancellationToken cancellationToken)
+    {
+        if (!IsBuildCommand(commandName))
+        {
+            return await item.Task.WaitAsync(_options.CommandTimeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        var lastTick = _activity.ProgressTick;
+        while (true)
+        {
+            try
+            {
+                return await item.Task.WaitAsync(_options.BuildIdleTimeout, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (_activity.ProgressTick != lastTick)
+            {
+                lastTick = _activity.ProgressTick;
+            }
         }
     }
 

@@ -34,11 +34,21 @@ public sealed class ModelBuildJobLedger
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Queue<string> _order = new();
 
+    public ModelBuildJobLedger() : this(new BuildActivity())
+    {
+    }
+
+    public ModelBuildJobLedger(BuildActivity activity) => Activity = activity;
+
+    /// <summary>Shared build-progress/cancel state, also read by the heartbeat and cancel handlers.</summary>
+    public BuildActivity Activity { get; }
+
     private sealed class Entry(string outputRvtPath)
     {
         public string OutputRvtPath { get; } = outputRvtPath;
         public Task<BuildRevitModelResponse>? Task { get; set; }
         public int State; // 0 = running, 1 = succeeded, 2 = failed
+        public int ExecutionActive; // 1 while the work item is on Revit's UI thread, even if the caller gave up
     }
 
     public Task<BuildRevitModelResponse> GetOrStart(
@@ -48,7 +58,7 @@ public sealed class ModelBuildJobLedger
     {
         if (string.IsNullOrWhiteSpace(jobId))
         {
-            return startFactory();
+            return Activity.IsBuilding ? Task.FromResult(InProgressResponse()) : startFactory();
         }
 
         lock (_gate)
@@ -65,7 +75,18 @@ public sealed class ModelBuildJobLedger
                     return existing.Task;
                 }
 
+                // The caller gave up (timeout) but Revit is still building into the same file.
+                if (Volatile.Read(ref existing.ExecutionActive) != 0)
+                {
+                    return Task.FromResult(InProgressResponse());
+                }
+
                 _entries.Remove(jobId);
+            }
+
+            if (Activity.IsBuilding)
+            {
+                return Task.FromResult(InProgressResponse());
             }
 
             var entry = new Entry(outputRvtPath);
@@ -86,6 +107,28 @@ public sealed class ModelBuildJobLedger
             return entry.Task;
         }
     }
+
+    /// <summary>Marks the work item for <paramref name="jobId"/> as running/finished on Revit's UI thread.</summary>
+    public void MarkExecution(string? jobId, bool active)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(jobId, out var entry))
+            {
+                Volatile.Write(ref entry.ExecutionActive, active ? 1 : 0);
+            }
+        }
+    }
+
+    public const string InProgressError = "BUILD_IN_PROGRESS: A Revit build is already running. Wait for it to finish or cancel it before retrying.";
+
+    private static BuildRevitModelResponse InProgressResponse() =>
+        new(false, null, [], [], [InProgressError], 0);
 
     private static async Task<BuildRevitModelResponse> RunTrackedAsync(
         Entry entry,
@@ -138,7 +181,39 @@ public sealed class ModelBuilder
         return ledger.GetOrStart(
             request.JobId,
             request.OutputRvtPath,
-            () => dispatcher.EnqueueAsync("buildModel", context => Execute(request, () => adapter.Open(context, request), plan, progress, cancellationToken), cancellationToken));
+            () => dispatcher.EnqueueAsync("buildModel", context => ExecuteTracked(request, context, plan, progress, cancellationToken), cancellationToken));
+    }
+
+    private BuildRevitModelResponse ExecuteTracked(BuildRevitModelRequest request, IRevitExecutionContext context,
+        IReadOnlyList<PlannedModelPass> plan, IProgress<RevitBuildPassProgress>? progress, CancellationToken callerToken)
+    {
+        var activity = ledger.Activity;
+        var cancelToken = activity.Begin();
+        ledger.MarkExecution(request.JobId, true);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(callerToken, cancelToken);
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            return Execute(request, () => adapter.Open(context, request), plan, new SyncProgress(p =>
+            {
+                activity.ReportProgress();
+                progress?.Report(p);
+            }), linked.Token);
+        }
+        catch (OperationCanceledException) when (cancelToken.IsCancellationRequested && !callerToken.IsCancellationRequested)
+        {
+            return new(false, null, [], [], ["BUILD_CANCELLED: The build was cancelled between passes; no RVT was saved."], watch.ElapsedMilliseconds, BuildOutcome.Failed);
+        }
+        finally
+        {
+            ledger.MarkExecution(request.JobId, false);
+            activity.End();
+        }
+    }
+
+    private sealed class SyncProgress(Action<RevitBuildPassProgress> report) : IProgress<RevitBuildPassProgress>
+    {
+        public void Report(RevitBuildPassProgress value) => report(value);
     }
 
     private static BuildRevitModelResponse Execute(BuildRevitModelRequest request, Func<IModelBuildDocument> documentFactory,

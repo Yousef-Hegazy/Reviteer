@@ -12,6 +12,12 @@ public sealed class ExecutionHostOptions
     public static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromMinutes(2);
 
     /// <summary>
+    /// Default idle timeout for <c>buildModel</c>: the build may run indefinitely while it keeps reporting
+    /// progress, and only times out after this long without any. Must stay at or above the desktop wait.
+    /// </summary>
+    public static readonly TimeSpan DefaultBuildIdleTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>
     /// Default maximum number of pending commands buffered in the execution queue.
     /// </summary>
     public const int DefaultMaxQueuedCommands = 256;
@@ -35,6 +41,11 @@ public sealed class ExecutionHostOptions
     /// Maximum duration a caller waits for a queued command to complete.
     /// </summary>
     public TimeSpan CommandTimeout { get; set; } = DefaultCommandTimeout;
+
+    /// <summary>
+    /// Maximum time <c>buildModel</c> may go without reporting progress before the caller stops waiting.
+    /// </summary>
+    public TimeSpan BuildIdleTimeout { get; set; } = DefaultBuildIdleTimeout;
 
     /// <summary>
     /// Maximum number of non-completed commands allowed in the queue concurrently.
@@ -79,6 +90,11 @@ public sealed class ExecutionHostOptions
                 nameof(CommandTimeout),
                 CommandTimeout,
                 "CommandTimeout must be positive.");
+        }
+
+        if (BuildIdleTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(BuildIdleTimeout), BuildIdleTimeout, "BuildIdleTimeout must be positive.");
         }
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxQueuedCommands);

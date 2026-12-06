@@ -87,6 +87,8 @@ public interface IConversionStages
         BuildRevitAsync(model, templatePath, output, settings, token);
     Task<BuildRevitModelResponse> BuildRevitAsync(SemanticBuildingModel model, string? templatePath, string output, ConversionOverrides settings, bool overwriteExisting, string? jobId, CancellationToken token) =>
         BuildRevitAsync(model, templatePath, output, settings, overwriteExisting, token);
+    /// <summary>Asks Revit to stop the running build between passes. Returns false when nothing was cancelled.</summary>
+    Task<bool> RequestBuildCancelAsync(CancellationToken token) => Task.FromResult(false);
 }
 
 public sealed record ConversionPreview(
@@ -175,9 +177,19 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
                 var advisories = await EvaluateAdvisoriesAsync(profile, model, cancellationToken).ConfigureAwait(false);
                 var currentSettings = overrides is null ? ConversionOverrides.Empty : await overrides.LoadAsync(request, cancellationToken).ConfigureAwait(false);
                 RequireFingerprint(buildFingerprint, Fingerprint(coordinatedRequest, profile, ResolveTemplate(reviewedTemplate, currentSettings), currentSettings));
-                // The existing pipe protocol cannot cancel an already dispatched Revit transaction.
-                // Keep waiting for its actual outcome rather than reporting a false cancellation.
+                // Cancel is a separate pipe command honoured between passes; keep waiting for the build's
+                // real outcome so a transaction that already committed is never reported as cancelled.
+                using var cancelRegistration = cancellationToken.Register(static state =>
+                {
+                    var (owner, writer) = ((ConversionPipelineFacade, ChannelWriter<ConversionProgress>))state!;
+                    writer.TryWrite(new("Cancelling", 75));
+                    _ = owner.RequestBuildCancelSafeAsync();
+                }, (this, channel.Writer));
+                cancellationToken.ThrowIfCancellationRequested();
                 var result = await stages.BuildRevitAsync(model, template, output, settings, request.OverwriteExisting, request.JobId, CancellationToken.None).ConfigureAwait(false);
+                if (!result.Succeeded && cancellationToken.IsCancellationRequested
+                    && result.Errors.Any(e => e.StartsWith("BUILD_CANCELLED", StringComparison.Ordinal)))
+                    throw new OperationCanceledException(cancellationToken);
                 if (result.Succeeded)
                 {
                     var hasUnresolvedSourceContent =
@@ -209,6 +221,19 @@ public sealed class ConversionPipelineFacade(TrustedPathGuard paths, IConversion
         {
             channel.Writer.TryComplete();
             await reader.ConfigureAwait(false);
+        }
+    }
+
+    private async Task RequestBuildCancelSafeAsync()
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await stages.RequestBuildCancelAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Best effort: the build keeps running and its real outcome is still awaited.
         }
     }
 

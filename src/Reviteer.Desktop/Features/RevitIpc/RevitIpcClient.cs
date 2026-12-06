@@ -14,10 +14,21 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
 {
     private readonly RevitIpcOptions _options;
     private readonly ILogger<RevitIpcClient> _logger;
-    private readonly SemaphoreSlim _ioLock = new(1, 1);
 
-    private NamedPipeClientStream? _stream;
+    // Long-running commands (build) get their own connection so status checks, pings and
+    // cancel requests never queue behind a build on a shared lock.
+    private readonly Lane _control = new();
+    private readonly Lane _build = new();
     private bool _disposed;
+
+    private sealed class Lane
+    {
+        public SemaphoreSlim IoLock { get; } = new(1, 1);
+        public NamedPipeClientStream? Stream { get; set; }
+    }
+
+    private static bool IsBuildMethod(string method) =>
+        string.Equals(method, "buildModel", StringComparison.Ordinal);
 
     public RevitIpcClient(RevitIpcOptions options, ILogger<RevitIpcClient> logger)
     {
@@ -39,30 +50,33 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Method);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        await _ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var isBuild = IsBuildMethod(request.Method);
+        var lane = isBuild ? _build : _control;
+        var timeout = isBuild ? _options.BuildRequestTimeout : _options.RequestTimeout;
+        await lane.IoLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
 
-            var wasReused = _stream is { IsConnected: true };
-            var stream = await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+            var wasReused = lane.Stream is { IsConnected: true };
+            var stream = await EnsureConnectedAsync(lane, cancellationToken).ConfigureAwait(false);
 
             try
             {
-                return await SendOnStreamAsync(stream, request, cancellationToken).ConfigureAwait(false);
+                return await SendOnStreamAsync(lane, stream, request, timeout, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (wasReused && ex is IOException or EndOfStreamException && !RevitIpcFailureClassifier.IsOutcomeUnknownFailure(ex))
             {
                 LogReconnectingStalePipe(_logger, ex, _options.PipeName);
-                await ResetConnectionAsync().ConfigureAwait(false);
+                await ResetConnectionAsync(lane).ConfigureAwait(false);
 
-                stream = await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
-                return await SendOnStreamAsync(stream, request, cancellationToken).ConfigureAwait(false);
+                stream = await EnsureConnectedAsync(lane, cancellationToken).ConfigureAwait(false);
+                return await SendOnStreamAsync(lane, stream, request, timeout, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
         {
-            _ioLock.Release();
+            lane.IoLock.Release();
         }
     }
 
@@ -126,26 +140,29 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         }
 
         _disposed = true;
-        await _ioLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-        try
+        foreach (var lane in new[] { _control, _build })
         {
-            await ResetConnectionAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            _ioLock.Release();
-            _ioLock.Dispose();
+            await lane.IoLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await ResetConnectionAsync(lane).ConfigureAwait(false);
+            }
+            finally
+            {
+                lane.IoLock.Release();
+                lane.IoLock.Dispose();
+            }
         }
     }
 
-    private async Task<NamedPipeClientStream> EnsureConnectedAsync(CancellationToken cancellationToken)
+    private async Task<NamedPipeClientStream> EnsureConnectedAsync(Lane lane, CancellationToken cancellationToken)
     {
-        if (_stream is { IsConnected: true })
+        if (lane.Stream is { IsConnected: true } existing)
         {
-            return _stream;
+            return existing;
         }
 
-        await ResetConnectionAsync().ConfigureAwait(false);
+        await ResetConnectionAsync(lane).ConfigureAwait(false);
 
         var clientStream = new NamedPipeClientStream(
             serverName: ".",
@@ -160,7 +177,7 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         {
             await clientStream.ConnectAsync(connectCts.Token).ConfigureAwait(false);
             ValidateServerPipeOwnership(clientStream);
-            _stream = clientStream;
+            lane.Stream = clientStream;
             LogConnected(_logger, _options.PipeName);
             return clientStream;
         }
@@ -185,12 +202,14 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
     }
 
     private async Task<IpcResponseEnvelope> SendOnStreamAsync(
+        Lane lane,
         NamedPipeClientStream stream,
         IpcRequestEnvelope request,
+        TimeSpan requestTimeout,
         CancellationToken cancellationToken)
     {
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        requestCts.CancelAfter(_options.RequestTimeout);
+        requestCts.CancelAfter(requestTimeout);
         var requestDispatched = false;
 
         try
@@ -219,9 +238,9 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            await ResetConnectionAsync().ConfigureAwait(false);
+            await ResetConnectionAsync(lane).ConfigureAwait(false);
             var timeout = new TimeoutException(
-                $"IPC request '{request.Method}' timed out after {_options.RequestTimeout.TotalSeconds:F1}s.");
+                $"IPC request '{request.Method}' timed out after {requestTimeout.TotalSeconds:F1}s.");
             if (requestDispatched)
             {
                 RevitIpcFailureClassifier.MarkAfterDispatchFailure(timeout);
@@ -231,7 +250,7 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            await ResetConnectionAsync().ConfigureAwait(false);
+            await ResetConnectionAsync(lane).ConfigureAwait(false);
             if (requestDispatched && ex is not OperationCanceledException)
             {
                 RevitIpcFailureClassifier.MarkAfterDispatchFailure(ex);
@@ -256,12 +275,12 @@ public sealed partial class RevitIpcClient : IRevitIpcClient, IAsyncDisposable
         }
     }
 
-    private async Task ResetConnectionAsync()
+    private static async Task ResetConnectionAsync(Lane lane)
     {
-        if (_stream is not null)
+        if (lane.Stream is not null)
         {
-            await _stream.DisposeAsync().ConfigureAwait(false);
-            _stream = null;
+            await lane.Stream.DisposeAsync().ConfigureAwait(false);
+            lane.Stream = null;
         }
     }
 
