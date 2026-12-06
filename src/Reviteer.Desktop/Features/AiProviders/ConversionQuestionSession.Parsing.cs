@@ -104,7 +104,6 @@ public sealed partial class ConversionQuestionSession
             requiresRevalidation.Clear();
             requiresRevalidation.UnionWith(stagedRevalidation);
             questionLimitExceeded |= overflow;
-            requiresAdvancedReview |= overflow;
 
             return added.Where(question =>
                     statuses[question.Id] == GuidedDecisionStatus.Open &&
@@ -260,6 +259,8 @@ public sealed partial class ConversionQuestionSession
             return optionId switch
             {
                 "verify" => GuidedQuestionAction.Verify,
+                "wait" or "opt-wait" => GuidedQuestionAction.Wait,
+                "partial" or "partial-export" or "allow-partial-export" => GuidedQuestionAction.ProposePartialExport,
                 "defer" => GuidedQuestionAction.Defer,
                 _ => GuidedQuestionAction.Resolve
             };

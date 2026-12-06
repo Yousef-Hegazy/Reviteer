@@ -595,11 +595,13 @@ export interface GuidedBuildPlanSummary {
   readonly verifiedOverrideMappingCount: number;
 }
 
-export type GuidedDecisionStatus = 'Open' | 'VerificationPending' | 'Resolved' | 'Deferred' | 'Blocked';
+export type GuidedBuildScopeState = 'FullBuildRequired' | 'PartialExportProposed' | 'PartialExportApproved';
+
+export type GuidedDecisionStatus = 'Open' | 'VerificationPending' | 'LocalReviewRequired' | 'Resolved' | 'Deferred' | 'Blocked';
 
 export type GuidedDeliveryMode = 'NativeEvents' | 'AppManagedBatch';
 
-export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable' | 'MappingReviewRequired';
+export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable' | 'MappingReviewRequired' | 'PartialExportApprovalRequired';
 
 export interface GuidedIntentSnapshot {
   readonly version: number;
@@ -619,15 +621,27 @@ export interface GuidedIntentSnapshot {
   readonly retryable: boolean;
   readonly buildPlan?: GuidedBuildPlanSummary | null;
   readonly budget?: GuidedBudgetSnapshot | null;
+  readonly simplifiedRecovery?: GuidedSimplifiedRecovery | null;
 }
 
-export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';
+export type GuidedIntentState = 'Preparing' | 'AwaitingAnswer' | 'Checking' | 'SimplifiedRecovery' | 'ReadyForApproval' | 'AdvancedRequired' | 'Building' | 'Completed' | 'Retryable' | 'Failed' | 'Cancelled';
 
 export type GuidedMappingSource = 'Unknown' | 'ExistingProfileRules' | 'ReviewedLocalOverrides' | 'ExistingProfileRulesAndReviewedOverrides';
 
-export type GuidedNextAction = 'None' | 'AnswerQuestion' | 'ContinueCheck' | 'ReviewInAdvanced' | 'ApproveBuild' | 'MonitorBuild' | 'Retry';
+export type GuidedNextAction = 'None' | 'AnswerQuestion' | 'ContinueCheck' | 'ResolveLocalBlocker' | 'ReviewPartialExport' | 'ReviewInAdvanced' | 'ApproveBuild' | 'MonitorBuild' | 'Retry';
 
-export type GuidedQuestionAction = 'Resolve' | 'Verify' | 'Defer';
+export interface GuidedPartialExportProposal {
+  readonly previewRevision: number;
+  readonly buildableGeometryCount: number;
+  readonly builtCategories: ReadonlyArray<string>;
+  readonly excludedElementCount: number;
+  readonly excludedCadLayerNames: ReadonlyArray<string>;
+  readonly hasPartialContent: boolean;
+  readonly requiresExplicitApproval: boolean;
+  readonly approved: boolean;
+}
+
+export type GuidedQuestionAction = 'Resolve' | 'Verify' | 'Wait' | 'ProposePartialExport' | 'Defer';
 
 export interface GuidedQuestionAnswerRequest {
   readonly intentId: string;
@@ -678,6 +692,27 @@ export interface GuidedQuestionRecord {
 export interface GuidedQuestionSnapshotRequest {
   readonly intentId: string;
   readonly sinceSequence: number;
+}
+
+export type GuidedRecoveryAction = 'ConfirmMapping' | 'ProvideVerifiedInformation' | 'RecheckDrawing';
+
+export interface GuidedRecoveryBlocker {
+  readonly kind: GuidedRecoveryBlockerKind;
+  readonly cadLayerName?: string | null;
+  readonly sourceElementIds: ReadonlyArray<string>;
+  readonly suggestedCategory?: string | null;
+  readonly verificationTask?: string | null;
+  readonly nextAction: GuidedRecoveryAction;
+}
+
+export type GuidedRecoveryBlockerKind = 'NoBuildableGeometry' | 'MissingMapping' | 'MissingEvidence' | 'VerificationPending' | 'MappingReview' | 'ExcludedContent' | 'BuildPlanUnavailable' | 'PreviewChanged';
+
+export interface GuidedSimplifiedRecovery {
+  readonly questionLimitReached: boolean;
+  readonly fullBuildRequired: boolean;
+  readonly buildScope: GuidedBuildScopeState;
+  readonly firstBlocker?: GuidedRecoveryBlocker | null;
+  readonly partialExportProposal?: GuidedPartialExportProposal | null;
 }
 
 export interface GuidedUnresolvedDecision {

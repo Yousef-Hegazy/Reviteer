@@ -77,7 +77,8 @@ public sealed partial class GuidedQuestionService
         ErrorCode: intent.ErrorCode,
         Retryable: intent.Retryable,
         BuildPlan: intent.BuildPlan,
-        Budget: intent.Budget);
+        Budget: intent.Budget,
+        SimplifiedRecovery: intent.SimplifiedRecovery);
 
     private GuidedIntentSnapshot EmptySnapshot(
         string intentId,

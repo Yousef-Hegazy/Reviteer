@@ -23,7 +23,7 @@ public sealed partial class GuidedQuestionService(
 {
     internal const int OutputLimit = 4096;
     internal const int AttemptLimit = 16;
-    private const int SnapshotVersion = 3;
+    private const int SnapshotVersion = 4;
     private const int CachedOperationLimit = 64;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -38,6 +38,7 @@ public sealed partial class GuidedQuestionService(
         GuidedQuestionProviderSelection provider,
         ConversionQuestionSession session,
         GuidedBudgetSnapshot? budget,
+        ConversionRequest request,
         string? fileScopeId,
         GuidedDeliveryMode deliveryMode)
     {
@@ -47,10 +48,13 @@ public sealed partial class GuidedQuestionService(
         public GuidedQuestionProviderSelection Provider { get; } = provider;
         public ConversionQuestionSession Session { get; } = session;
         public GuidedBudgetSnapshot? Budget { get; set; } = budget;
-        public string? FileScopeId { get; } = fileScopeId;
+        public ConversionRequest Request { get; set; } = request;
+        public string? FileScopeId { get; set; } = fileScopeId;
         public GuidedDeliveryMode DeliveryMode { get; } = deliveryMode;
         public string? AcceptedBuildJobId { get; set; }
         public GuidedBuildPlanSummary? BuildPlan { get; set; }
+        public GuidedSimplifiedRecovery? SimplifiedRecovery { get; set; }
+        public GuidedBuildScopeState BuildScope { get; set; } = GuidedBuildScopeState.FullBuildRequired;
         public object Sync { get; } = new();
         public long Sequence { get; set; } = 1;
         public GuidedIntentState State { get; set; } = GuidedIntentState.Preparing;
@@ -84,12 +88,13 @@ public sealed partial class GuidedQuestionService(
             if (!IsPreviewCurrent(intent) && intent.AcceptedBuildJobId is null &&
                 intent.State is not (GuidedIntentState.Failed or GuidedIntentState.Cancelled))
             {
-                intent.State = GuidedIntentState.Failed;
+                intent.State = GuidedIntentState.SimplifiedRecovery;
                 intent.Reason = GuidedIntentReason.PreviewChanged;
-                intent.NextAction = GuidedNextAction.Retry;
-                intent.ErrorCode = AiProviderErrorCode.ValidationError;
+                intent.NextAction = GuidedNextAction.ContinueCheck;
+                intent.ErrorCode = AiProviderErrorCode.None;
                 intent.Retryable = false;
                 intent.BuildPlan = null;
+                intent.SimplifiedRecovery = CreatePreviewChangedRecovery(intent);
                 intent.Sequence++;
             }
             return CreateSnapshot(intent, sinceSequence, IsPreviewCurrent(intent));
@@ -113,7 +118,8 @@ public sealed partial class GuidedQuestionService(
                 return await PrepareAsync(payload, progress, token).ConfigureAwait(false);
 
             var intent = Volatile.Read(ref active);
-            if (!IsCurrent(intent, payload.IntentId))
+            if (intent is null || intent.Id != payload.IntentId ||
+                (payload.Operation != "revalidate" && !IsPreviewCurrent(intent)))
                 return EmptySnapshot(payload.IntentId, payload.SinceSequence ?? 0, GuidedIntentReason.PreviewChanged, AiProviderErrorCode.ValidationError);
             if (payload.Operation == "reset")
             {
@@ -128,7 +134,7 @@ public sealed partial class GuidedQuestionService(
                 return PublishState(intent!, GuidedIntentState.AdvancedRequired, reason, GuidedNextAction.ReviewInAdvanced,
                     progress, AiProviderErrorCode.None, retryable: false);
             }
-            if (payload.Operation is not ("run" or "answer"))
+            if (payload.Operation is not ("run" or "answer" or "revalidate"))
                 return PublishState(intent!, GuidedIntentState.Failed, GuidedIntentReason.InvalidProviderResponse,
                     GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
             if (intent!.Suspended)
@@ -153,17 +159,6 @@ public sealed partial class GuidedQuestionService(
                 if (receipt is { Response: GuidedQuestionAnswerResponse answer })
                     return answer with { Duplicate = true, Snapshot = Snapshot(intent.Id, payload.SinceSequence ?? 0) };
                 return Snapshot(intent.Id, payload.SinceSequence ?? 0);
-            }
-
-            if (intent.Provider.ProviderKind == AiProviderKind.ManagedDeepSeek &&
-                intent.Budget?.Status == GuidedBudgetStatus.Refused)
-            {
-                object refusedResponse = payload.Operation == "answer"
-                    ? new GuidedQuestionAnswerResponse(false, false, operationId, Snapshot(intent.Id), GuidedIntentReason.BudgetExhausted)
-                    : PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.BudgetExhausted,
-                        GuidedNextAction.Retry, progress, AiProviderErrorCode.QuotaExhausted, retryable: true);
-                CacheOperation(intent, operationId, signature, refusedResponse);
-                return refusedResponse;
             }
 
             object response;
@@ -217,12 +212,12 @@ public sealed partial class GuidedQuestionService(
             await CloseAsync(previous, token).ConfigureAwait(false);
 
         var revision = preview.CurrentRevision;
+        var request = preview.ActiveRequest;
         string? fileScopeId = null;
         if (scopeRegistry is not null)
         {
             try
             {
-                var request = preview.ActiveRequest;
                 fileScopeId = scopeRegistry.AuthorizeFileScope(request, payload.IntentId).FileScopeId;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -241,7 +236,7 @@ public sealed partial class GuidedQuestionService(
                 quote.Summary.RemainingJobs,
                 quote.Succeeded ? null : quote.Summary.Reason ?? "managed_budget_refused");
             var delivery = DeliveryMode(provider.ProviderKind, scopeRegistry is not null);
-            var intent = new Intent(payload.IntentId, fingerprint, revision, provider, new(), budget, fileScopeId, delivery);
+            var intent = new Intent(payload.IntentId, fingerprint, revision, provider, new(), budget, request, fileScopeId, delivery);
             Volatile.Write(ref active, intent);
             if (!quote.Succeeded)
                 return PublishState(intent, GuidedIntentState.Retryable, GuidedIntentReason.BudgetExhausted,
@@ -249,7 +244,7 @@ public sealed partial class GuidedQuestionService(
             return Snapshot(intent.Id);
         }
 
-        var personalIntent = new Intent(payload.IntentId, fingerprint, revision, provider, new(), budget, fileScopeId,
+        var personalIntent = new Intent(payload.IntentId, fingerprint, revision, provider, new(), budget, request, fileScopeId,
             DeliveryMode(provider.ProviderKind, scopeRegistry is not null));
         Volatile.Write(ref active, personalIntent);
         return Snapshot(personalIntent.Id);

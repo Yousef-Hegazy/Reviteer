@@ -30,7 +30,7 @@ public sealed class GuidedQuestionHandler(GuidedQuestionService service) : IProg
         {
             response = service.Snapshot(payload.IntentId, payload.SinceSequence ?? 0);
         }
-        else if (payload.Operation is "prepare" or "run" or "answer" or "reset" or "handoff" or "cancel")
+        else if (payload.Operation is "prepare" or "run" or "answer" or "revalidate" or "reset" or "handoff" or "cancel")
         {
             response = await service.ExecuteAsync(payload, snapshot =>
                 reportProgress(JsonSerializer.Serialize(new

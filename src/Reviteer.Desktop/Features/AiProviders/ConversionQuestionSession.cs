@@ -6,10 +6,13 @@ namespace Reviteer.Desktop.Features.AiProviders;
 public sealed partial class ConversionQuestionSession
 {
     internal const int ProtocolVersion = 1;
-    private const int QuestionLimit = 5;
+    internal const int QuestionLimit = 5;
     private string? jobId;
     private bool questionLimitExceeded;
     private bool requiresAdvancedReview;
+    private bool fullBuildRequired = true;
+    private bool hasWaitedForFullBuild;
+    private bool partialExportProposed;
     private GuidedIntentReason advancedReviewReason = GuidedIntentReason.DecisionDeferred;
 
     private readonly object sync = new();
@@ -29,6 +32,24 @@ public sealed partial class ConversionQuestionSession
     {
         get { lock (sync) return statuses.Values.Contains(GuidedDecisionStatus.VerificationPending); }
     }
+
+    internal bool FullBuildRequired
+    {
+        get { lock (sync) return fullBuildRequired; }
+    }
+
+    internal bool HasWaitedForFullBuild
+    {
+        get { lock (sync) return hasWaitedForFullBuild; }
+    }
+
+    internal bool PartialExportProposed
+    {
+        get { lock (sync) return partialExportProposed; }
+    }
+
+    internal bool RequiresLocalRecoveryCheck =>
+        QuestionLimitReached || HasWaitedForFullBuild || HasVerificationPending || PartialExportProposed;
 
     public bool HasUnresolvedDecisions
     {
@@ -74,6 +95,7 @@ public sealed partial class ConversionQuestionSession
                     question.Status switch
                     {
                         GuidedDecisionStatus.VerificationPending => GuidedIntentReason.VerificationRequired,
+                        GuidedDecisionStatus.LocalReviewRequired => GuidedIntentReason.MappingReviewRequired,
                         GuidedDecisionStatus.Deferred => GuidedIntentReason.DecisionDeferred,
                         _ => GuidedIntentReason.EvidenceRequired
                     }))
@@ -155,11 +177,23 @@ public sealed partial class ConversionQuestionSession
             statuses[questionId] = selected.Action switch
             {
                 GuidedQuestionAction.Verify => GuidedDecisionStatus.VerificationPending,
+                GuidedQuestionAction.Wait or GuidedQuestionAction.ProposePartialExport => GuidedDecisionStatus.Resolved,
                 GuidedQuestionAction.Defer => GuidedDecisionStatus.Deferred,
                 _ => GuidedDecisionStatus.Resolved
             };
 
-            if (selected.Action == GuidedQuestionAction.Defer)
+            if (selected.Action == GuidedQuestionAction.Wait)
+            {
+                fullBuildRequired = true;
+                hasWaitedForFullBuild = true;
+                partialExportProposed = false;
+            }
+            else if (selected.Action == GuidedQuestionAction.ProposePartialExport)
+            {
+                fullBuildRequired = false;
+                partialExportProposed = true;
+            }
+            else if (selected.Action == GuidedQuestionAction.Defer)
             {
                 requiresAdvancedReview = true;
                 advancedReviewReason = GuidedIntentReason.DecisionDeferred;
@@ -168,8 +202,7 @@ public sealed partial class ConversionQuestionSession
             if (selected.Action == GuidedQuestionAction.Resolve && selected.Effect is
                 GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude or GuidedQuestionOptionEffect.Unverified)
             {
-                requiresAdvancedReview = true;
-                advancedReviewReason = GuidedIntentReason.MappingReviewRequired;
+                statuses[questionId] = GuidedDecisionStatus.LocalReviewRequired;
             }
 
             if (selected.Action == GuidedQuestionAction.Resolve)

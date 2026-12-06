@@ -19,7 +19,8 @@ public sealed class ConversionQuestionsTests
         Assert.Empty(intent.Accept(Question(1), incremental: true, EvidenceIds));
         Assert.True(intent.Answer("decision-1", "verify"));
         Assert.Empty(intent.Accept($$"""{"version":1,"questions":[{{Question(6)}}]}""", incremental: false, EvidenceIds));
-        Assert.True(intent.RequiresAdvancedReview);
+        Assert.False(intent.RequiresAdvancedReview);
+        Assert.Equal(5, intent.GetHistory().Count);
     }
 
     [Fact]
@@ -114,7 +115,7 @@ public sealed class ConversionQuestionsTests
         var dependencies = dependencyId is null
             ? "[]"
             : System.Text.Json.JsonSerializer.Serialize(new[] { dependencyId });
-        return $$"""{"version":1,"id":"decision-{{order}}","decisionId":"decision-{{order}}","order":{{order}},"dependencyIds":{{dependencies}},"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use selected option","action":"resolve"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
+        return $$"""{"version":1,"id":"decision-{{order}}","decisionId":"decision-{{order}}","order":{{order}},"dependencyIds":{{dependencies}},"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use selected option","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
     }
 
     [Theory]
@@ -173,6 +174,7 @@ public sealed class ConversionQuestionsTests
         Assert.Equal("verify", answers["decision-1"]);
         Assert.Equal("defer", answers["decision-2"]);
         Assert.True(session.RequiresAdvancedReview);
+        Assert.Equal(5, session.GetHistory().Count);
     }
 
     [Fact]
@@ -284,7 +286,8 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(600, published[0].Prompt.Length);
         Assert.Null(published[0].Uncertainty);
         Assert.Equal("verify", published[0].RecommendedOptionId);
-        Assert.True(session.RequiresAdvancedReview);
+        Assert.False(session.RequiresAdvancedReview);
+        Assert.Equal(5, session.GetHistory().Count);
     }
 
     private static string SimpleQuestion(int order) =>

@@ -40,8 +40,9 @@ public sealed partial class GuidedQuestionService
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException)
         {
             await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-            return PublishState(intent, GuidedIntentState.AdvancedRequired, GuidedIntentReason.BuildPlanUnavailable,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+            return PublishSimplifiedRecovery(intent, GuidedIntentReason.BuildPlanUnavailable,
+                new(GuidedRecoveryBlockerKind.BuildPlanUnavailable, null, [], null, null, GuidedRecoveryAction.RecheckDrawing),
+                null, progress);
         }
 
         if (preview.CurrentRevision != revision ||
@@ -89,10 +90,25 @@ public sealed partial class GuidedQuestionService
                 preview.CurrentRevision != revision ||
                 !string.Equals(preview.Current?.Fingerprint, current.Fingerprint, StringComparison.Ordinal))
             {
-                await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-                return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.PreviewChanged,
-                    GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
+                return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
             }
+        }
+
+        var hasPartialContent = localReview?.HasPartialContent == true;
+        var partialRequested = intent.Session.PartialExportProposed;
+        var partialConsentSatisfied = hasPartialContent && partialRequested && localReview?.PartialExportApproved == true;
+        var fullBuildBlocked = hasPartialContent && intent.Session.FullBuildRequired;
+        var partialProposal = hasPartialContent && partialRequested && !partialConsentSatisfied && unresolvedCount == 0 &&
+            localReview is not null
+                ? CreatePartialExportProposal(current, preflight, mappingEvidence, localReview)
+                : null;
+        lock (intent.Sync)
+        {
+            intent.BuildScope = partialConsentSatisfied
+                ? GuidedBuildScopeState.PartialExportApproved
+                : partialRequested && hasPartialContent
+                    ? GuidedBuildScopeState.PartialExportProposed
+                    : GuidedBuildScopeState.FullBuildRequired;
         }
 
         var buildPlan = new GuidedBuildPlanSummary(
@@ -104,7 +120,8 @@ public sealed partial class GuidedQuestionService
             preflight.BuildSummary.MissingCategories,
             localReview?.HasPartialContent,
             localReview?.OutputExists,
-            Validated: hasBuildableGeometry && unresolvedCount == 0 && localReview is not null,
+            Validated: hasBuildableGeometry && unresolvedCount == 0 && localReview is not null &&
+                (!hasPartialContent || partialRequested || partialConsentSatisfied),
             mappingEvidence.BuiltCategories,
             mappingEvidence.Source,
             mappingEvidence.VerifiedProfileMappingCount,
@@ -114,16 +131,31 @@ public sealed partial class GuidedQuestionService
 
         await CloseBudgetAsync(intent, token).ConfigureAwait(false);
         if (!hasBuildableGeometry)
-            return PublishState(intent, GuidedIntentState.AdvancedRequired, GuidedIntentReason.NoBuildableOutput,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+            return PublishSimplifiedRecovery(intent, GuidedIntentReason.NoBuildableOutput,
+                CreateFirstRecoveryBlocker(intent, current, 0, fullBuildBlocked: false, GuidedIntentReason.NoBuildableOutput),
+                null, progress);
         if (unresolvedCount > 0)
-            return PublishState(intent, GuidedIntentState.AdvancedRequired,
-                unsupportedMappingAnswers > 0 ? GuidedIntentReason.MappingReviewRequired : GuidedIntentReason.EvidenceRequired,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+        {
+            var reason = unsupportedMappingAnswers > 0
+                ? GuidedIntentReason.MappingReviewRequired
+                : intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.EvidenceRequired;
+            return PublishSimplifiedRecovery(intent, reason,
+                CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, false, reason),
+                null, progress);
+        }
         if (localReview is null)
-            return PublishState(intent, GuidedIntentState.AdvancedRequired, GuidedIntentReason.BuildPlanUnavailable,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+            return PublishSimplifiedRecovery(intent, GuidedIntentReason.BuildPlanUnavailable,
+                CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, false,
+                    GuidedIntentReason.BuildPlanUnavailable), null, progress);
+        if (fullBuildBlocked)
+            return PublishSimplifiedRecovery(intent, GuidedIntentReason.EvidenceRequired,
+                CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, true,
+                    GuidedIntentReason.EvidenceRequired), null, progress);
+        if (partialProposal is not null)
+            return PublishSimplifiedRecovery(intent, GuidedIntentReason.PartialExportApprovalRequired,
+                null, partialProposal, progress);
 
+        lock (intent.Sync) intent.SimplifiedRecovery = null;
         return PublishState(intent, GuidedIntentState.ReadyForApproval, GuidedIntentReason.ReviewReady,
             GuidedNextAction.ApproveBuild, progress, AiProviderErrorCode.None, retryable: false);
     }
@@ -155,8 +187,30 @@ public sealed partial class GuidedQuestionService
                 mappingEvidence.VerifiedOverrideMappingCount);
         }
         await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-        return PublishState(intent, GuidedIntentState.AdvancedRequired, GuidedIntentReason.BuildPlanUnavailable,
-            GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
+        return PublishSimplifiedRecovery(intent, GuidedIntentReason.BuildPlanUnavailable,
+            CreateFirstRecoveryBlocker(intent, current, preflight.BuildSummary.BuildableGeometryCount, false,
+                GuidedIntentReason.BuildPlanUnavailable), null, progress);
+    }
+
+    private GuidedIntentSnapshot PublishSimplifiedRecovery(
+        Intent intent,
+        GuidedIntentReason reason,
+        GuidedRecoveryBlocker? firstBlocker,
+        GuidedPartialExportProposal? partialExportProposal,
+        Action<GuidedIntentSnapshot> progress)
+    {
+        var recovery = new GuidedSimplifiedRecovery(
+            intent.Session.QuestionLimitReached || intent.Session.QuestionLimitExceeded,
+            intent.BuildScope == GuidedBuildScopeState.FullBuildRequired,
+            intent.BuildScope,
+            firstBlocker,
+            partialExportProposal);
+        lock (intent.Sync) intent.SimplifiedRecovery = recovery;
+        var action = partialExportProposal is { Approved: false }
+            ? GuidedNextAction.ReviewPartialExport
+            : GuidedNextAction.ResolveLocalBlocker;
+        return PublishState(intent, GuidedIntentState.SimplifiedRecovery, reason, action,
+            progress, AiProviderErrorCode.None, retryable: false);
     }
 
     private static int CountDefaultedItems(ConversionPreview current) => current.Diagnostics
@@ -174,16 +228,15 @@ public sealed partial class GuidedQuestionService
         .Distinct(StringComparer.Ordinal)
         .Count();
 
-    private static bool HasBuildableGeometry(ConversionPreview current) =>
-        current.SemanticModel.Walls.Count + current.SemanticModel.Openings.Count + current.SemanticModel.Columns.Count +
-        current.SemanticModel.FloorSlabs.Count + current.SemanticModel.Roofs.Count + current.SemanticModel.ShaftOpenings.Count +
-        current.SemanticModel.Stairs.Count > 0;
-
     private async Task<GuidedIntentSnapshot> PublishPreviewChangedAsync(Intent intent, Action<GuidedIntentSnapshot> progress)
     {
-        lock (intent.Sync) intent.BuildPlan = null;
+        lock (intent.Sync)
+        {
+            intent.BuildPlan = null;
+            intent.SimplifiedRecovery = CreatePreviewChangedRecovery(intent);
+        }
         await CloseBudgetAsync(intent, CancellationToken.None).ConfigureAwait(false);
-        return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.PreviewChanged,
-            GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
+        return PublishState(intent, GuidedIntentState.SimplifiedRecovery, GuidedIntentReason.PreviewChanged,
+            GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
     }
 }
