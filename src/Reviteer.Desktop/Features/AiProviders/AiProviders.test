@@ -3507,7 +3507,7 @@ public sealed class AiProvidersTests
             var snapshot = answerDocument.RootElement.GetProperty("snapshot");
             Assert.True(answerDocument.RootElement.GetProperty("accepted").GetBoolean());
             Assert.Equal("SimplifiedRecovery", snapshot.GetProperty("state").GetString());
-            Assert.Equal("MappingReviewRequired", snapshot.GetProperty("reason").GetString());
+            Assert.Equal("PartialExportApprovalRequired", snapshot.GetProperty("reason").GetString());
             var proposal = snapshot.GetProperty("simplifiedRecovery").GetProperty("partialExportProposal");
             Assert.Equal(preview.CurrentRevision, proposal.GetProperty("previewRevision").GetInt64());
             Assert.Equal(1, proposal.GetProperty("buildableGeometryCount").GetInt32());
@@ -3525,8 +3525,9 @@ public sealed class AiProvidersTests
             Assert.False(proposal.GetProperty("approved").GetBoolean());
             Assert.Equal("PartialExportProposed", snapshot.GetProperty("simplifiedRecovery").GetProperty("buildScope").GetString());
             Assert.False(snapshot.GetProperty("simplifiedRecovery").GetProperty("fullBuildRequired").GetBoolean());
-            Assert.Equal("MissingMapping", snapshot.GetProperty("simplifiedRecovery").GetProperty("firstBlocker").GetProperty("kind").GetString());
-            Assert.Equal("ResolveLocalBlocker", snapshot.GetProperty("nextAction").GetString());
+            // Unmapped content is left out of the build, not a blocker card that invites another AI turn.
+            Assert.Equal(JsonValueKind.Null, snapshot.GetProperty("simplifiedRecovery").GetProperty("firstBlocker").ValueKind);
+            Assert.Equal("ReviewPartialExport", snapshot.GetProperty("nextAction").GetString());
             Assert.Null(snapshot.GetProperty("acceptedBuildJobId").GetString());
             Assert.Equal(2, providerCalls);
             Assert.False(File.Exists(outputPath));

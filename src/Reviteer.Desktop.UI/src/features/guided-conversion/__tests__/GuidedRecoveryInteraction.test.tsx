@@ -1,7 +1,7 @@
 import '@/shared/i18n/i18n';
 import i18n from '@/shared/i18n/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
@@ -109,11 +109,14 @@ it('shows validated partial scope separately from answered history and review ap
   expect(screen.getByText('Walls')).toBeInTheDocument();
   expect(screen.getByText('Missing categories: Openings')).toBeInTheDocument();
   expect(screen.getByText('A partial export is available and will need explicit review.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeInTheDocument();
+  // Simplified starts the build by itself once the review is ready; no click is needed.
+  await waitFor(() => expect(vi.mocked(photinoBridge.invoke).mock.calls
+    .some(([method]) => String(method).startsWith('conversion.build.'))).toBe(true));
   expect(screen.queryByText(/allowPartialExport\s*:/i)).not.toBeInTheDocument();
 
 
   expect(await screen.findByText('Question 1?')).toBeInTheDocument();
   expect(screen.getByText('Verify A-WALL layer mapping')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeInTheDocument();
 });

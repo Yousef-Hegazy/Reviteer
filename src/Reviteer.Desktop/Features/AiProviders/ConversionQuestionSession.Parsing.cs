@@ -258,9 +258,15 @@ public sealed partial class ConversionQuestionSession
 
             var action = ParseAction(optionElement, optionId);
             var effect = ParseEffect(optionElement);
+            // Lenient by design: a slightly inconsistent option is normalized, never a reason to discard the whole AI
+            // reply (each discarded reply is a paid retry). A non-resolve option cannot change the mapping.
             if (effect != GuidedQuestionOptionEffect.Unverified && action != GuidedQuestionAction.Resolve)
-                throw new JsonException("Mapping effects require a resolve action.");
-            var (targetCategory, targetFamily, targetDisposition) = ParseTarget(optionElement, effect);
+                effect = GuidedQuestionOptionEffect.Unverified;
+            var (targetCategory, targetFamily, targetDisposition) = ParseTarget(optionElement, effect, action);
+            // An option that names what it builds is a mapping change, whatever effect the model wrote.
+            if ((targetCategory ?? targetDisposition) is not null && effect is GuidedQuestionOptionEffect.Unverified
+                or GuidedQuestionOptionEffect.KeepExistingMapping)
+                effect = GuidedQuestionOptionEffect.ChangeMapping;
             var verificationTask = ReadOptionalString(optionElement, "verificationTask");
             if (action == GuidedQuestionAction.Verify && string.IsNullOrWhiteSpace(verificationTask))
                 verificationTask = $"Provide verified information for: {prompt}";
@@ -386,10 +392,13 @@ public sealed partial class ConversionQuestionSession
     }
 
     private static readonly HashSet<string> TargetCategories = new(
-        Reviteer.Enrichment.Features.DeterministicMapping.LayerSuggestions.SupportedRevitCategories.Append("Ignore").Append("HeightAnnotations"),
+        Reviteer.Enrichment.Features.DeterministicMapping.LayerSuggestions.SupportedRevitCategories
+            .Append("Ignore").Append("HeightAnnotations").Append("TextNotes"),
         StringComparer.OrdinalIgnoreCase);
 
-    private static (string? Category, string? Family, string? Disposition) ParseTarget(JsonElement option, GuidedQuestionOptionEffect effect)
+    /// <summary>Reads an option's build target, dropping any part that is invalid or does not fit the option.</summary>
+    private static (string? Category, string? Family, string? Disposition) ParseTarget(
+        JsonElement option, GuidedQuestionOptionEffect effect, GuidedQuestionAction action)
     {
         var category = ReadOptionalString(option, "targetCategory")?.Trim();
         var family = ReadOptionalString(option, "targetFamily")?.Trim();
@@ -397,19 +406,17 @@ public sealed partial class ConversionQuestionSession
         if (string.IsNullOrEmpty(category)) category = null;
         if (string.IsNullOrEmpty(family)) family = null;
         if (string.IsNullOrEmpty(disposition)) disposition = null;
-        if (category is null && family is null && disposition is null)
+        if (category is null && family is null && disposition is null ||
+            effect == GuidedQuestionOptionEffect.Exclude || action != GuidedQuestionAction.Resolve)
             return (null, null, null);
-        if (effect != GuidedQuestionOptionEffect.ChangeMapping)
-            throw new JsonException("Only a change-mapping option may carry a target.");
         if (category is not null && !TargetCategories.TryGetValue(category, out category))
-            throw new JsonException("Question option targetCategory is not a supported Revit category.");
+            category = null;
         if (family is not null && (family.Length > 128 || family.Any(char.IsControl) || category is null))
-            throw new JsonException("Question option targetFamily is invalid or has no category.");
-        if (disposition is not null && (!Enum.TryParse<CadTextDisposition>(disposition, ignoreCase: true, out var parsed) ||
-            !Enum.IsDefined(parsed)))
-            throw new JsonException("Question option targetDisposition is unsupported.");
-        if (disposition is not null)
-            disposition = Enum.Parse<CadTextDisposition>(disposition, ignoreCase: true).ToString();
+            family = null;
+        disposition = disposition is not null && Enum.TryParse<CadTextDisposition>(disposition, ignoreCase: true, out var parsed) &&
+            Enum.IsDefined(parsed)
+                ? parsed.ToString()
+                : null;
         return (category, family, disposition);
     }
 

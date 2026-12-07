@@ -73,8 +73,8 @@ export function GuidedReview({
   const lastSequence = useRef<number | null>(null);
   const answerSubmitting = useRef(false);
   const partialConsent = usePartialExportConsentMutation();
-  // Set after the user agrees to build what is ready: the inline ready card then starts the build by itself.
-  const [autoBuild, setAutoBuild] = useState(false);
+  // Simplified builds by itself once the review ends: the user already asked for a model by sending the drawing.
+  const autoPartialKey = useRef<string | null>(null);
 
   const snapshot = hostSnapshot.data;
   const busy = mutation.isPending || answer.isPending || preparing;
@@ -233,12 +233,24 @@ export function GuidedReview({
       const outputPath = useProjectImportStore.getState().outputPath;
       if (outputPath) await claimFreeOutput(outputPath).catch(() => undefined);
       await partialConsent.mutateAsync({ intentId: intent.id });
-      setAutoBuild(true);
       mutation.mutate({ kind: 'recheck', locale: language });
     } catch {
       // The alert below explains the failure and offers retry.
     }
   }
+
+  // The review ended with what can be built: record the scope and build it, once per drawing revision. The button stays
+  // as a fallback when this attempt fails.
+  const partialProposal = snapshot?.simplifiedRecovery?.partialExportProposal;
+  useEffect(() => {
+    if (!intent || snapshot?.state !== 'SimplifiedRecovery' || snapshot.simplifiedRecovery?.firstBlocker) return;
+    if (!partialProposal?.hasPartialContent || partialProposal.buildableGeometryCount <= 0 || partialProposal.approved) return;
+    if (!connected || !ready || busy || partialConsent.isPending) return;
+    const key = `${intent.id}:${partialProposal.previewRevision}`;
+    if (autoPartialKey.current === key) return;
+    autoPartialKey.current = key;
+    void approvePartial();
+  });
 
   function runReview() {
     if (!intent || !canRunReview) return;
@@ -338,7 +350,7 @@ export function GuidedReview({
 
             {stage === 'ready' && plan && (
               <GuidedReadyCard t={t} plan={plan} inputKey={inputKey} connected={connected} ready={ready} busy={busy}
-                buttonRef={reviewRef} autoStart={autoBuild} onAutoStart={() => setAutoBuild(false)} />
+                buttonRef={reviewRef} autoStart />
             )}
 
             {snapshot.state === 'Preparing' && intent.provider.providerKind === 'ManagedDeepSeek' && budget?.status === 'Refused' && (

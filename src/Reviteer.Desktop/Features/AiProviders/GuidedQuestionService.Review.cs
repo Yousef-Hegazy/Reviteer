@@ -60,10 +60,14 @@ public sealed partial class GuidedQuestionService
 
         var unresolvedMappingCount = CountUnresolvedMappings(current);
         // Text labels that matched no room are warnings in the plan summary, not blockers.
-        var defaultedItemCount = CountDefaultedItems(current) + intent.Session.ParkedDecisionCount + preflight.TextReviewCount;
+        // A "keep the current mapping" answer the profile cannot back is the user's stated choice: it is listed as an
+        // assumption in the plan, never a blocker the user cannot clear in Simplified.
         var unsupportedMappingAnswers = intent.Session.CountUnverifiedExistingMappingAnswers(mappingEvidence.VerifiedProfileEvidenceIds);
-        var unresolvedCount = preflight.RedCount + unresolvedMappingCount +
-            intent.Session.GetUnresolvedDecisions().Count + unsupportedMappingAnswers;
+        var defaultedItemCount = CountDefaultedItems(current) + intent.Session.ParkedDecisionCount + preflight.TextReviewCount +
+            unsupportedMappingAnswers;
+        // The AI has had its turn: a layer it left unmapped is not built (it shows as excluded content), it does not block.
+        // Only hard errors and questions still waiting for the user stop the review.
+        var unresolvedCount = preflight.RedCount + intent.Session.GetUnresolvedDecisions().Count;
         var hasBuildableGeometry = preflight.BuildSummary.BuildableGeometryCount > 0;
         LocalBuildReview? localReview = null;
         if (hasBuildableGeometry)
@@ -140,9 +144,7 @@ public sealed partial class GuidedQuestionService
                 null, progress);
         if (unresolvedCount > 0)
         {
-            var reason = unsupportedMappingAnswers > 0 || unresolvedMappingCount > 0
-                ? GuidedIntentReason.MappingReviewRequired
-                : intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.EvidenceRequired;
+            var reason = intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.EvidenceRequired;
             return PublishSimplifiedRecovery(intent, reason,
                 CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
                     preflight.BuildSummary.BuildableGeometryCount, false, reason),
@@ -161,10 +163,9 @@ public sealed partial class GuidedQuestionService
             // layers). No answer or AI turn can change that: offer "Build what is ready" (still needs explicit consent).
             intent.Session.ProposePartialExport();
             lock (intent.Sync) intent.BuildScope = GuidedBuildScopeState.PartialExportProposed;
+            // No blocker card: it would only invite another paid AI turn that cannot change the outcome.
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.PartialExportApprovalRequired,
-                CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
-                    preflight.BuildSummary.BuildableGeometryCount, true, GuidedIntentReason.EvidenceRequired),
-                CreatePartialExportProposal(current, preflight, mappingEvidence, localReview), progress);
+                null, CreatePartialExportProposal(current, preflight, mappingEvidence, localReview), progress);
         }
         if (partialProposal is not null)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.PartialExportApprovalRequired,

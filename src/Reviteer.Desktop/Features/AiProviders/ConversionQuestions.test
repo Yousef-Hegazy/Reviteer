@@ -623,15 +623,20 @@ public sealed class ConversionQuestionsTests
         Assert.Equal("Change this mapping to Floors", question.Options[1].Label);
     }
 
+    // A slightly inconsistent option is normalized instead of discarding the whole AI reply (a paid retry).
     [Theory]
-    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"changeMapping","targetCategory":"Spaceships"},{"id":"int","label":"B","action":"resolve"}""")]
-    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"keepExistingMapping","targetCategory":"Walls"},{"id":"int","label":"B","action":"resolve"}""")]
-    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"changeMapping","targetDisposition":"Shred"},{"id":"int","label":"B","action":"resolve"}""")]
-    public void InvalidTargetsAreRejected(string options)
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"changeMapping","targetCategory":"Spaceships"},{"id":"int","label":"B","action":"resolve"}""", null, "ChangeMapping")]
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"keepExistingMapping","targetCategory":"Walls"},{"id":"int","label":"B","action":"resolve"}""", "Walls", "ChangeMapping")]
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"unverified","targetCategory":"walls"},{"id":"int","label":"B","action":"resolve"}""", "Walls", "ChangeMapping")]
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"changeMapping","targetDisposition":"Shred"},{"id":"int","label":"B","action":"resolve"}""", null, "ChangeMapping")]
+    public void InconsistentTargetsAreNormalizedNotRejected(string options, string? category, string effect)
     {
         var session = new ConversionQuestionSession();
-        Assert.Throws<System.Text.Json.JsonException>(() =>
-            session.Accept(MappingQuestion(options), incremental: true, EvidenceIds));
+        var question = Assert.Single(session.Accept(MappingQuestion(options), incremental: true, EvidenceIds));
+        var option = question.Options[0];
+        Assert.Equal(category, option.TargetCategory);
+        Assert.Null(option.TargetDisposition);
+        Assert.Equal(effect, option.Effect.ToString());
     }
 
     [Fact]

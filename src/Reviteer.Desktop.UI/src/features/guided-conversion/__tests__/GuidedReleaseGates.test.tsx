@@ -177,7 +177,10 @@ it('shows the host-validated buildable plan before exposing Review conversion', 
   expect(screen.getByText('12')).toBeInTheDocument();
   expect(screen.getByText('Walls')).toBeInTheDocument();
   expect(screen.getByText('Openings')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Build in Revit' })).toBeInTheDocument();
+  // Simplified starts the build by itself once the review is ready; no click is needed.
+  await waitFor(() => expect(vi.mocked(photinoBridge.invoke).mock.calls
+    .some(([method]) => String(method).startsWith('conversion.build.'))).toBe(true));
   expect((useGuidedSession.getState() as unknown as { reviewApprovalEvidence?: unknown }).reviewApprovalEvidence)
     .toEqual({ intentId: 'intent-review-plan', previewRevision: 4, sequence: 1 });
 });
