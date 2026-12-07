@@ -18,10 +18,26 @@ public static partial class HeightAnnotationParser
             CultureInfo.InvariantCulture, out var metres) && double.IsFinite(metres * 1000) ? metres * 1000 : null;
     }
 
+    /// <summary>
+    /// Storey/wall height written on a height-annotation text layer: 2.0-6.0 m with a decimal point (optionally
+    /// <c>H=</c> prefix or <c>m</c> suffix, comma decimals allowed) or an integer 2000-6000 mm. Returns millimetres.
+    /// </summary>
+    public static double? ParseStoryHeightMm(string? text)
+    {
+        var match = StoryHeight().Match(text ?? string.Empty);
+        if (!match.Success) return null;
+        var raw = match.Groups[1].Value.Replace(',', '.');
+        if (!double.TryParse(raw, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)) return null;
+        var mm = raw.Contains('.') ? value * 1000 : value;
+        return mm is >= 2000 and <= 6000 ? mm : null;
+    }
+
     private static double? ParsePositive(Match match, int group, double scale) =>
         match.Success && double.TryParse(match.Groups[group].Value, NumberStyles.AllowDecimalPoint,
             CultureInfo.InvariantCulture, out var value) && value > 0 && double.IsFinite(value * scale) ? value * scale : null;
 
+    [GeneratedRegex(@"^\s*(?:H\s*=\s*)?\+?(\d{1,4}(?:[.,]\d{1,3})?)\s*[mM]?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StoryHeight();
     [GeneratedRegex(@"^\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex Dimension();
     [GeneratedRegex(@"^\s*SH\s*:\s*(\d+(?:\.\d+)?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

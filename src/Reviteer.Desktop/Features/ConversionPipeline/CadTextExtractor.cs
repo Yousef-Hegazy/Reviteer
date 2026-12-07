@@ -412,6 +412,11 @@ public static class CadTextExtractor
             return (CadTextDisposition.RoomLabel, null, null, false);
         }
 
+        if (string.Equals(category, "HeightAnnotations", StringComparison.OrdinalIgnoreCase))
+        {
+            return (CadTextDisposition.HeightAnnotation, null, null, false);
+        }
+
         return (CadTextDisposition.ReferenceOnly, null, null, false);
     }
 
@@ -420,6 +425,7 @@ public static class CadTextExtractor
         "Ignore" => CadTextDisposition.Ignore,
         "Rooms" => CadTextDisposition.RoomLabel,
         "TextNotes" => CadTextDisposition.ExportTextNote,
+        "HeightAnnotations" => CadTextDisposition.HeightAnnotation,
         _ => null
     };
 

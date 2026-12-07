@@ -492,6 +492,7 @@
         "ReferenceOnly": "مرجع فقط",
         "ExportTextNote": "ملاحظة نصية في ريفيت (المسقط)",
         "RoomLabel": "اسم / رقم الغرفة",
+        "HeightAnnotation": "ملاحظة ارتفاع (ارتفاع الطابق)",
         "Ignore": "تجاهل"
       },
       "flags": {

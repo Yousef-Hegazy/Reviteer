@@ -367,7 +367,7 @@ public sealed partial class ConversionQuestionSession
     }
 
     private static readonly HashSet<string> TargetCategories = new(
-        Reviteer.Enrichment.Features.DeterministicMapping.LayerSuggestions.SupportedRevitCategories.Append("Ignore"),
+        Reviteer.Enrichment.Features.DeterministicMapping.LayerSuggestions.SupportedRevitCategories.Append("Ignore").Append("HeightAnnotations"),
         StringComparer.OrdinalIgnoreCase);
 
     private static (string? Category, string? Family, string? Disposition) ParseTarget(JsonElement option, GuidedQuestionOptionEffect effect)

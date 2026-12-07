@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Reviteer.Contracts;
+using Reviteer.Enrichment.Features.HeightCascade;
 
 namespace Reviteer.Enrichment.Features.DeterministicMapping;
 
@@ -71,14 +71,7 @@ public static partial class LayerContentClassifier
     }
 
     /// <summary>Level-like value: 2.0-6.0 m (optionally with H=/m) or an integer 2000-6000 mm.</summary>
-    public static bool IsHeightText(string text)
-    {
-        var match = HeightText().Match(text);
-        if (!match.Success) return false;
-        var raw = match.Groups[1].Value.Replace(',', '.');
-        if (!double.TryParse(raw, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)) return false;
-        return raw.Contains('.') ? value is >= 2.0 and <= 6.0 : value is >= 2000 and <= 6000;
-    }
+    public static bool IsHeightText(string text) => HeightAnnotationParser.ParseStoryHeightMm(text) is not null;
 
     private static bool IsRoomWord(string text) => text.Length is >= 2 and <= 24 && RoomWord().IsMatch(text) && !IsHeightText(text);
     private static bool IsText(CadEntity e) => e.Type.Equals("TEXT", StringComparison.OrdinalIgnoreCase) || e.Type.Equals("MTEXT", StringComparison.OrdinalIgnoreCase);
@@ -95,8 +88,6 @@ public static partial class LayerContentClassifier
         return inside;
     }
 
-    [GeneratedRegex(@"^(?:H\s*=\s*)?([+]?\d{1,4}(?:[.,]\d{1,3})?)\s*(?:m|M)?$", RegexOptions.CultureInvariant)]
-    private static partial Regex HeightText();
     [GeneratedRegex(@"^[\p{L}][\p{L}\p{M}\s./&'-]*$", RegexOptions.CultureInvariant)]
     private static partial Regex RoomWord();
 }

@@ -6,6 +6,7 @@ export const DISPOSITIONS: readonly CadTextDisposition[] = [
   'ReferenceOnly',
   'ExportTextNote',
   'RoomLabel',
+  'HeightAnnotation',
   'Ignore',
 ];
 

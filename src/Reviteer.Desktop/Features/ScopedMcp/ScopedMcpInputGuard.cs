@@ -19,7 +19,7 @@ internal static partial class ScopedMcpInputGuard
     public const int MaxTextWarningsOrErrors = 25;
 
     private static readonly HashSet<string> AllowedCategories = new(
-        LayerSuggestions.SupportedRevitCategories.Append("Ignore"),
+        LayerSuggestions.SupportedRevitCategories.Append("Ignore").Append("HeightAnnotations"),
         StringComparer.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"[A-Za-z]:\\[^\s\""']+")]

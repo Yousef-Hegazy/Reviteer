@@ -492,6 +492,7 @@
         "ReferenceOnly": "Reference only",
         "ExportTextNote": "Revit Text Note (plan)",
         "RoomLabel": "Room name / number",
+        "HeightAnnotation": "Height annotation (storey height)",
         "Ignore": "Ignore"
       },
       "flags": {

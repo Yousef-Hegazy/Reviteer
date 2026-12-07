@@ -10,6 +10,23 @@ public sealed class HeightCascadeTests
     private readonly HeightCascade cascade = new();
     private static readonly HeightLevelBinding Levels = new(new("L1", "Ground", 0), new("L2", "First", 3600));
 
+    [Theory]
+    [InlineData("3.20", 3200)]
+    [InlineData("H=3.0", 3000)]
+    [InlineData("2,90 m", 2900)]
+    [InlineData("3200", 3200)]
+    [InlineData("+3.60", 3600)]
+    public void ParsesStoryHeightsFromHeightAnnotationTexts(string text, double expected) =>
+        Assert.Equal(expected, HeightAnnotationParser.ParseStoryHeightMm(text));
+
+    [Theory]
+    [InlineData("150")]
+    [InlineData("12.5")]
+    [InlineData("7.0")]
+    [InlineData("HH")]
+    [InlineData("")]
+    public void RejectsNonHeightTexts(string text) => Assert.Null(HeightAnnotationParser.ParseStoryHeightMm(text));
+
     [Fact]
     public void ResolvesInOrderAndRetainsBinding()
     {

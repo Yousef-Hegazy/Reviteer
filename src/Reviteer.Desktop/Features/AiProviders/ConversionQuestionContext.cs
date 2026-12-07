@@ -135,7 +135,8 @@ public sealed record ConversionQuestionContext(
             Simplified for Advanced review. Never use defer for wait, missing evidence, or a question-limit response.
             For every changeMapping option also give targetCategory (a supported Revit category such as Walls, Doors, Windows, Floors, Columns, Stairs)
             and targetFamily (a family bound by the profile for that category), so each option names exactly what it builds; use targetDisposition
-            (referenceOnly, exportTextNote, roomLabel, ignore) instead when the choice is about CAD text. Write a distinct, specific label for
+            (referenceOnly, exportTextNote, roomLabel, heightAnnotation, ignore) instead when the choice is about CAD text; heightAnnotation
+            makes the layer's numeric texts (for example 3.20) the storey height. Write a distinct, specific label for
             every option that names its target (for example "Build as exterior walls"), never the same generic wording twice.
             A resolve option with effect unverified is recorded as an assumption and needs no follow-up.
             When the user's note answers a question in their own words, propose the mappings it implies with the mapping proposal tool.

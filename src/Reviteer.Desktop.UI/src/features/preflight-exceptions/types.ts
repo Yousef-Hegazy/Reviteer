@@ -16,7 +16,7 @@ export type ExceptionFilter =
 
 export type TierTab = 'tier1' | 'tier2' | 'tier3';
 
-export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
+export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore' | 'HeightAnnotation';
 
 export interface PreflightTextItem {
   id: string;

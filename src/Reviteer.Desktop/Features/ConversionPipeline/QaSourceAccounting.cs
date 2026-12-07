@@ -28,7 +28,7 @@ internal static class QaSourceAccounting
                 rule.ApplyToLayer ? rule.CadLayer == entity.Layer : rule.ElementId == entity.Id)?.Disposition;
             var warning = dropped[entity.Id].FirstOrDefault();
             var status = excluded?.Contains(entity.Id) == true || disposition == CadTextDisposition.Ignore ? "Ignored"
-                : disposition == CadTextDisposition.ReferenceOnly ? "ReferenceOnly"
+                : disposition is CadTextDisposition.ReferenceOnly or CadTextDisposition.HeightAnnotation ? "ReferenceOnly"
                 : output.Any(row => row.CreatedElementId is not null) ? "Converted"
                 : output.Any() ? "Failed"
                 : warning?.Contains(": Unsupported", StringComparison.Ordinal) == true ? "Unsupported"

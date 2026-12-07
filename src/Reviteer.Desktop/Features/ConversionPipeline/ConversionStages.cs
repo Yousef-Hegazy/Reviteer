@@ -207,8 +207,9 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var top = new BuildingLevel($"{slice.LevelId}-top", $"{slice.LevelName} Top", nextElev);
             var hasDatumTop = (nextSliceElev is { } nse && nse > levelElev && planResolution.PlanSlices[sliceIndex + 1].DatumSource == HeightSourceTier.Extracted)
                 || (nextDatumElev is { } nde && nde > levelElev);
+            var annotatedHeightMm = hasDatumTop ? null : AnnotatedStoryHeightMm(sliceEntities, settings, Category, IsExcluded);
             var storyHeight = cascade.Resolve(new(
-                hasDatumTop ? nextElev - levelElev : null,
+                hasDatumTop ? nextElev - levelElev : annotatedHeightMm,
                 slice.FloorRole == FloorRole.Ground ? profile.Defaults.FloorToFloorGroundMm : profile.Defaults.FloorToFloorTypicalMm,
                 new(level, top)));
 
@@ -572,7 +573,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var remap = Remap(entity);
             if (remap is not null) mapping = mapping with { Category = Category(entity), Family = remap.Family, IsUnmapped = false, UsesFallbackFamily = false };
             var activeCategory = Category(entity);
-            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Roofs" or "Shafts" or "Stairs" or "Rooms" or "TextNotes" or "Ignore";
+            var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Roofs" or "Shafts" or "Stairs" or "Rooms" or "TextNotes" or "HeightAnnotations" or "Ignore";
             var suggestedCategory = mapping.IsUnmapped
                 ? LayerSuggestions.Classify(mapping.Layer, contentHints.GetValueOrDefault(mapping.Layer))
                 : activeCategory switch
@@ -611,6 +612,24 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
     {
         var reply = await bridge.SendAsync(new(Guid.NewGuid().ToString("N"), "cancelBuild"), token).ConfigureAwait(false);
         return reply.Ok && string.Equals(reply.PayloadJson, "true", StringComparison.Ordinal);
+    }
+
+    /// <summary>Tier-1 storey height read from texts on a height-annotation layer (profile mapping, override or text disposition); the most common value wins.</summary>
+    internal static double? AnnotatedStoryHeightMm(IEnumerable<CadEntity> entities, ConversionOverrides settings,
+        Func<CadEntity, string> category, Func<CadEntity, bool> isExcluded)
+    {
+        var dispositions = settings.TextDispositions ?? [];
+        bool IsHeightText(CadEntity e)
+        {
+            if (e.Type is not ("TEXT" or "MTEXT") || isExcluded(e)) return false;
+            var rule = dispositions.LastOrDefault(x => !x.ApplyToLayer && string.Equals(x.ElementId, e.Id, StringComparison.Ordinal))
+                ?? dispositions.LastOrDefault(x => x.ApplyToLayer && string.Equals(x.CadLayer, e.Layer, StringComparison.OrdinalIgnoreCase));
+            return rule is not null ? rule.Disposition == CadTextDisposition.HeightAnnotation : category(e) == "HeightAnnotations";
+        }
+        var heights = entities.Where(IsHeightText).Select(e => HeightAnnotationParser.ParseStoryHeightMm(e.Text))
+            .Where(h => h.HasValue).Select(h => h!.Value).ToArray();
+        return heights.Length == 0 ? null
+            : heights.GroupBy(h => h).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
     }
 
     private static IEnumerable<BoundarySegment> Segments(CadEntity entity) =>

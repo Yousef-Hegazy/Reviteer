@@ -82,4 +82,29 @@ public sealed class LayerFactsTests
             .Append(new ConversionEvidence("layer-facts-z", ConversionDecision.WallsAndFamilies, "facts")).ToArray();
         Assert.Contains(ConversionQuestionContext.CapEvidence(items), e => e.Id == "layer-facts-z");
     }
+
+    [Fact]
+    public void HeightAnnotationTextLayersFeedTheStoryHeight()
+    {
+        var texts = new[] { Text("t1", "HH", "3.20"), Text("t2", "HH", "3.20"), Text("t3", "HH", "2.90"), Text("t4", "OTHER", "3.80") };
+        static string None(CadEntity e) => "Unmapped";
+        static bool NotExcluded(CadEntity e) => false;
+        // Not assigned: nothing is read.
+        Assert.Null(ConversionStages.AnnotatedStoryHeightMm(texts, ConversionOverrides.Empty, None, NotExcluded));
+        // Assigned by profile/override category: the most common value wins.
+        Assert.Equal(3200, ConversionStages.AnnotatedStoryHeightMm(texts, ConversionOverrides.Empty,
+            e => e.Layer == "HH" ? "HeightAnnotations" : "Unmapped", NotExcluded));
+        // Assigned as a text disposition (AI proposal or user).
+        var settings = ConversionOverrides.Empty with
+        {
+            TextDispositions = [new TextDispositionOverride("", "OTHER", true, CadTextDisposition.HeightAnnotation)]
+        };
+        Assert.Equal(3800, ConversionStages.AnnotatedStoryHeightMm(texts, settings, None, NotExcluded));
+        // An explicit non-height disposition wins over the layer category.
+        var ignored = ConversionOverrides.Empty with
+        {
+            TextDispositions = [new TextDispositionOverride("", "HH", true, CadTextDisposition.ReferenceOnly)]
+        };
+        Assert.Null(ConversionStages.AnnotatedStoryHeightMm(texts, ignored, e => e.Layer == "HH" ? "HeightAnnotations" : "Unmapped", NotExcluded));
+    }
 }
