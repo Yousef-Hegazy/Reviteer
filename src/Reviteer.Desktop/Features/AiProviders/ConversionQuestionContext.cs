@@ -32,6 +32,8 @@ public sealed record ConversionQuestionContext(
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public const int MaxEvidenceItems = 32;
+    /// <summary>Host-composed follow-up notes (question context + the user's 600-char answer) may be longer than a typed note.</summary>
+    public const int FollowUpNoteLimit = 900;
     public const string EvidenceTruncatedId = "evidence-truncated";
 
     /// <summary>Caps combined evidence: profile-map first, then the rest in supplied (severity) order, plus a truncation marker.</summary>
@@ -58,7 +60,7 @@ public sealed record ConversionQuestionContext(
         var evidence = CapEvidence(Evidence).OrderBy(item => item.Id, StringComparer.Ordinal).ToArray();
         var rules = ApprovedRules.Where(rule => decisions.Contains(rule.Decision))
             .OrderBy(rule => rule.Id, StringComparer.Ordinal).ToArray();
-        if (Locale is not ("en" or "ar") || UserNote is { Length: > 600 } || evidence.Length > 32 || rules.Length > 24 ||
+        if (Locale is not ("en" or "ar") || UserNote is { Length: > FollowUpNoteLimit } || evidence.Length > 32 || rules.Length > 24 ||
             evidence.Any(item => item.Id.Length is 0 or > 160 || item.Fact.Length > 300) ||
             rules.Any(rule => rule.Id.Length is 0 or > 160 || rule.Rule.Length > 300))
         {
@@ -120,6 +122,12 @@ public sealed record ConversionQuestionContext(
             user's full-build requirement and asks the host to check local evidence. Verify leaves evidence pending. A partial-export
             proposal only previews the current local scope; it never grants approval or consent. Defer is the explicit choice to leave
             Simplified for Advanced review. Never use defer for wait, missing evidence, or a question-limit response.
+            For every changeMapping option also give targetCategory (a supported Revit category such as Walls, Doors, Windows, Floors, Columns, Stairs)
+            and targetFamily (a family bound by the profile for that category), so each option names exactly what it builds; use targetDisposition
+            (referenceOnly, exportTextNote, roomLabel, ignore) instead when the choice is about CAD text. Write a distinct, specific label for
+            every option that names its target (for example "Build as exterior walls"), never the same generic wording twice.
+            A resolve option with effect unverified is recorded as an assumption and needs no follow-up.
+            When the user's note answers a question in their own words, propose the mappings it implies with the mapping proposal tool.
             Effect is keepExistingMapping only when the option keeps a host-supplied profile-map evidence rule unchanged; use
             changeMapping or exclude when the choice would alter the conversion. If the effect is not provable from supplied evidence,
             use unverified. A verify answer requests a check and does not settle the material decision. A defer answer leaves the

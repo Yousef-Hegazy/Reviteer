@@ -182,7 +182,11 @@ public sealed partial class GuidedQuestionService(
             }
 
             object response;
-            if (payload.Operation == "answer")
+            if (payload.Operation == "answer" && !string.IsNullOrWhiteSpace(payload.AnswerText))
+            {
+                response = await AnswerWithTextAsync(intent, payload, operationId, progress, token).ConfigureAwait(false);
+            }
+            else if (payload.Operation == "answer")
             {
                 var changed = false;
                 var invalidNote = payload.Note is { Length: > 600 };
@@ -210,9 +214,8 @@ public sealed partial class GuidedQuestionService(
                 {
                     // A confirmed change-mapping / exclude answer is applied as a local override, then the
                     // preview is revalidated so the plan is recomputed from the real result (FLOW-01/02).
-                    var runPayload = await ApplyAnswerOverrideAsync(intent, payload.QuestionId!, token).ConfigureAwait(false)
-                        ? payload with { Operation = "revalidate" }
-                        : payload;
+                    var (applied, _) = await ApplyAnswerOverrideAsync(intent, payload.QuestionId!, token).ConfigureAwait(false);
+                    var runPayload = applied ? payload with { Operation = "revalidate" } : payload;
                     var snapshot = await RunWithOperationCancellationAsync(intent, runPayload, progress, token).ConfigureAwait(false);
                     response = new GuidedQuestionAnswerResponse(true, false, operationId, snapshot);
                 }

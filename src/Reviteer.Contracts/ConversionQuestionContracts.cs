@@ -32,7 +32,10 @@ public sealed record ConversionQuestionOption(
     string Label,
     GuidedQuestionAction Action = GuidedQuestionAction.Resolve,
     string? VerificationTask = null,
-    GuidedQuestionOptionEffect Effect = GuidedQuestionOptionEffect.Unverified);
+    GuidedQuestionOptionEffect Effect = GuidedQuestionOptionEffect.Unverified,
+    string? TargetCategory = null,
+    string? TargetFamily = null,
+    string? TargetDisposition = null);
 
 public sealed record ConversionQuestion(
     int Version,
@@ -58,7 +61,10 @@ public sealed record GuidedQuestionRecord(
     string DecisionId,
     long CardRevision,
     GuidedDecisionStatus Status,
-    string? ChosenOptionId = null);
+    string? ChosenOptionId = null,
+    string? ApplyFailure = null,
+    bool IsAssumption = false,
+    string? AnswerText = null);
 
 public sealed record GuidedUnresolvedDecision(
     string DecisionId,
@@ -175,4 +181,5 @@ public sealed record GuidedQuestionCommand(
     long? SinceSequence = null,
     GuidedQuestionProviderSelection? Provider = null,
     bool SharingApproved = false,
-    string? Note = null);
+    string? Note = null,
+    string? AnswerText = null);

@@ -259,15 +259,18 @@ public sealed partial class ConversionQuestionSession
             var effect = ParseEffect(optionElement);
             if (effect != GuidedQuestionOptionEffect.Unverified && action != GuidedQuestionAction.Resolve)
                 throw new JsonException("Mapping effects require a resolve action.");
-            label = effect == GuidedQuestionOptionEffect.Unverified ? label : CanonicalEffectLabel(effect, locale);
+            var (targetCategory, targetFamily, targetDisposition) = ParseTarget(optionElement, effect);
             var verificationTask = ReadOptionalString(optionElement, "verificationTask");
             if (action == GuidedQuestionAction.Verify && string.IsNullOrWhiteSpace(verificationTask))
                 verificationTask = $"Provide verified information for: {prompt}";
             if (verificationTask is { Length: > 240 })
                 verificationTask = verificationTask[..240];
             label = CanonicalActionLabel(action, label, locale);
-            options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask, effect));
+            options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask, effect,
+                targetCategory, targetFamily, targetDisposition));
         }
+
+        options = DisambiguateEffectLabels(options, locale);
 
         var recommendedOptionId = ReadSlug(element, "recommendedOptionId");
         if (!optionIds.Contains(recommendedOptionId))
@@ -363,16 +366,63 @@ public sealed partial class ConversionQuestionSession
         return effect;
     }
 
-    private static string CanonicalEffectLabel(GuidedQuestionOptionEffect effect, string locale) => (effect, locale) switch
+    private static readonly HashSet<string> TargetCategories = new(
+        Reviteer.Enrichment.Features.DeterministicMapping.LayerSuggestions.SupportedRevitCategories.Append("Ignore"),
+        StringComparer.OrdinalIgnoreCase);
+
+    private static (string? Category, string? Family, string? Disposition) ParseTarget(JsonElement option, GuidedQuestionOptionEffect effect)
     {
-        (GuidedQuestionOptionEffect.KeepExistingMapping, "ar") => "الإبقاء على تعيين ملف التعريف الحالي",
-        (GuidedQuestionOptionEffect.ChangeMapping, "ar") => "تغيير هذا التعيين",
-        (GuidedQuestionOptionEffect.Exclude, "ar") => "استبعاد العنصر من البناء",
-        (GuidedQuestionOptionEffect.KeepExistingMapping, _) => "Keep the current profile mapping",
-        (GuidedQuestionOptionEffect.ChangeMapping, _) => "Change this mapping",
-        (GuidedQuestionOptionEffect.Exclude, _) => "Exclude this item from the build",
-        _ => throw new ArgumentOutOfRangeException(nameof(effect))
-    };
+        var category = ReadOptionalString(option, "targetCategory")?.Trim();
+        var family = ReadOptionalString(option, "targetFamily")?.Trim();
+        var disposition = ReadOptionalString(option, "targetDisposition")?.Trim();
+        if (string.IsNullOrEmpty(category)) category = null;
+        if (string.IsNullOrEmpty(family)) family = null;
+        if (string.IsNullOrEmpty(disposition)) disposition = null;
+        if (category is null && family is null && disposition is null)
+            return (null, null, null);
+        if (effect != GuidedQuestionOptionEffect.ChangeMapping)
+            throw new JsonException("Only a change-mapping option may carry a target.");
+        if (category is not null && !TargetCategories.TryGetValue(category, out category))
+            throw new JsonException("Question option targetCategory is not a supported Revit category.");
+        if (family is not null && (family.Length > 128 || family.Any(char.IsControl) || category is null))
+            throw new JsonException("Question option targetFamily is invalid or has no category.");
+        if (disposition is not null && (!Enum.TryParse<CadTextDisposition>(disposition, ignoreCase: true, out var parsed) ||
+            !Enum.IsDefined(parsed)))
+            throw new JsonException("Question option targetDisposition is unsupported.");
+        if (disposition is not null)
+            disposition = Enum.Parse<CadTextDisposition>(disposition, ignoreCase: true).ToString();
+        return (category, family, disposition);
+    }
+
+    /// <summary>Keeps the model's own labels; a mapping option with an empty or duplicated label falls back to generic text naming its target.</summary>
+    private static List<ConversionQuestionOption> DisambiguateEffectLabels(List<ConversionQuestionOption> options, string locale)
+    {
+        var duplicated = options.GroupBy(option => option.Label, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return options.Select(option =>
+            option.Effect != GuidedQuestionOptionEffect.Unverified &&
+            (string.IsNullOrWhiteSpace(option.Label) || duplicated.Contains(option.Label))
+                ? option with { Label = CanonicalEffectLabel(option, locale) }
+                : option).ToList();
+    }
+
+    internal static string TargetName(ConversionQuestionOption option) =>
+        option.TargetFamily is { } family && option.TargetCategory is { } category ? $"{category} / {family}"
+        : option.TargetCategory ?? option.TargetDisposition ?? option.TargetFamily ?? string.Empty;
+
+    private static string CanonicalEffectLabel(ConversionQuestionOption option, string locale)
+    {
+        var target = TargetName(option);
+        var arabic = locale == "ar";
+        return option.Effect switch
+        {
+            GuidedQuestionOptionEffect.KeepExistingMapping => arabic ? "الإبقاء على تعيين ملف التعريف الحالي" : "Keep the current profile mapping",
+            GuidedQuestionOptionEffect.ChangeMapping when target.Length > 0 => arabic ? $"تغيير التعيين إلى {target}" : $"Change this mapping to {target}",
+            GuidedQuestionOptionEffect.ChangeMapping => arabic ? "تغيير هذا التعيين" : "Change this mapping",
+            GuidedQuestionOptionEffect.Exclude => arabic ? "استبعاد العنصر من البناء" : "Exclude this item from the build",
+            _ => throw new ArgumentOutOfRangeException(nameof(option))
+        };
+    }
 
     private static int ReadPositiveInteger(JsonElement element, string name)
     {

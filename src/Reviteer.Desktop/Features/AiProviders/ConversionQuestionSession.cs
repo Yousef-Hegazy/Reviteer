@@ -23,6 +23,9 @@ public sealed partial class ConversionQuestionSession
     private readonly Dictionary<string, string> selectedOptions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> answers = new(StringComparer.Ordinal);
     private readonly HashSet<string> requiresRevalidation = new(StringComparer.Ordinal);
+    private readonly HashSet<string> assumptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> applyFailures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> answerTexts = new(StringComparer.Ordinal);
 
     public bool RequiresAdvancedReview
     {
@@ -196,6 +199,14 @@ public sealed partial class ConversionQuestionSession
             }
 
             var currentStatus = statuses[questionId];
+            if (applyFailures.Remove(questionId) && currentStatus == GuidedDecisionStatus.LocalReviewRequired)
+            {
+                // A failed apply is retried or answered differently: reopen the decision (REG-19).
+                currentStatus = GuidedDecisionStatus.Open;
+                statuses[questionId] = currentStatus;
+                selectedOptions.Remove(questionId);
+                answerTexts.Remove(questionId);
+            }
             if (selectedOptions.TryGetValue(questionId, out var priorOption) && priorOption == optionId)
                 return true;
             if (currentStatus != GuidedDecisionStatus.Open)
@@ -226,9 +237,14 @@ public sealed partial class ConversionQuestionSession
             // Advanced review is entered only through an explicit user hand-off.
 
             if (selected.Action == GuidedQuestionAction.Resolve && selected.Effect is
-                GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude or GuidedQuestionOptionEffect.Unverified)
+                GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude)
             {
                 statuses[questionId] = GuidedDecisionStatus.LocalReviewRequired;
+            }
+            else if (selected.Action == GuidedQuestionAction.Resolve && selected.Effect == GuidedQuestionOptionEffect.Unverified)
+            {
+                // Nothing to apply or verify: the choice is recorded as a visible assumption (REG-18).
+                assumptions.Add(questionId);
             }
 
             if (selected.Action == GuidedQuestionAction.Resolve)
@@ -242,6 +258,9 @@ public sealed partial class ConversionQuestionSession
                         statuses[dependent.Id] = GuidedDecisionStatus.LocalReviewRequired;
                 }
             }
+
+            if (assumptions.Contains(questionId))
+                ReopenEligibleDependents();
 
             changed = true;
             return true;
@@ -262,6 +281,9 @@ public sealed partial class ConversionQuestionSession
             question.DecisionId!,
             question.CardRevision,
             status,
-            selectedOptions.GetValueOrDefault(question.Id));
+            selectedOptions.GetValueOrDefault(question.Id),
+            applyFailures.GetValueOrDefault(question.Id),
+            assumptions.Contains(question.Id),
+            answerTexts.GetValueOrDefault(question.Id));
     }
 }

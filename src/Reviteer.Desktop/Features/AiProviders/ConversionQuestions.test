@@ -501,6 +501,111 @@ public sealed class ConversionQuestionsTests
         Assert.Empty(session.GetUnresolvedDecisions());
     }
 
+    private static string MappingQuestion(string options) =>
+        $$"""{"version":1,"id":"walls","decisionId":"walls","order":1,"dependencyIds":[],"prompt":"Which walls?","options":[{{options}}],"recommendedOptionId":"ext","rationale":"Needed","evidenceIds":["A-WALL"],"uncertainty":null}""";
+
+    [Fact]
+    public void MappingOptionsKeepTheirOwnLabelsAndTargets()
+    {
+        var session = new ConversionQuestionSession();
+        var json = MappingQuestion("""
+            {"id":"ext","label":"Build as exterior walls","action":"resolve","effect":"changeMapping","targetCategory":"Walls","targetFamily":"Exterior"},
+            {"id":"int","label":"Build as interior walls","action":"resolve","effect":"changeMapping","targetCategory":"Walls","targetFamily":"Interior"}
+            """);
+
+        var question = Assert.Single(session.Accept(json, incremental: true, EvidenceIds));
+
+        Assert.Equal(["Build as exterior walls", "Build as interior walls"], question.Options.Select(o => o.Label));
+        Assert.Equal(["Exterior", "Interior"], question.Options.Select(o => o.TargetFamily));
+        Assert.All(question.Options, o => Assert.Equal("Walls", o.TargetCategory));
+    }
+
+    [Fact]
+    public void DuplicateMappingLabelsFallBackToGenericTextNamingTheTarget()
+    {
+        var session = new ConversionQuestionSession();
+        var json = MappingQuestion("""
+            {"id":"ext","label":"Change mapping","action":"resolve","effect":"changeMapping","targetCategory":"Walls","targetFamily":"Exterior"},
+            {"id":"int","label":"change mapping","action":"resolve","effect":"changeMapping","targetCategory":"Floors"}
+            """);
+
+        var question = Assert.Single(session.Accept(json, incremental: true, EvidenceIds));
+
+        Assert.Equal("Change this mapping to Walls / Exterior", question.Options[0].Label);
+        Assert.Equal("Change this mapping to Floors", question.Options[1].Label);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"changeMapping","targetCategory":"Spaceships"},{"id":"int","label":"B","action":"resolve"}""")]
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"keepExistingMapping","targetCategory":"Walls"},{"id":"int","label":"B","action":"resolve"}""")]
+    [InlineData("""{"id":"ext","label":"A","action":"resolve","effect":"changeMapping","targetDisposition":"Shred"},{"id":"int","label":"B","action":"resolve"}""")]
+    public void InvalidTargetsAreRejected(string options)
+    {
+        var session = new ConversionQuestionSession();
+        Assert.Throws<System.Text.Json.JsonException>(() =>
+            session.Accept(MappingQuestion(options), incremental: true, EvidenceIds));
+    }
+
+    [Fact]
+    public void TargetResolvesFamilyFromProfileBindings()
+    {
+        var bindings = new GuidedQuestionService.FamilyBindingSet(
+            new Dictionary<string, string> { ["walls"] = "Basic Wall", ["doors"] = "Door family" }, "Default");
+        var option = new ConversionQuestionOption("o", "L", Effect: GuidedQuestionOptionEffect.ChangeMapping, TargetCategory: "Walls");
+
+        Assert.Equal(("Walls", "Basic Wall"), GuidedQuestionService.ResolveTarget(option, null, null, bindings));
+        Assert.Equal(("Walls", "Door family"),
+            GuidedQuestionService.ResolveTarget(option with { TargetFamily = "Door family" }, null, null, bindings));
+        Assert.Equal(("Walls", "Basic Wall"),
+            GuidedQuestionService.ResolveTarget(option with { TargetFamily = "Invented" }, null, null, bindings));
+        Assert.Equal(("Columns", "Default"),
+            GuidedQuestionService.ResolveTarget(option with { TargetCategory = "Columns" }, null, null, bindings));
+        Assert.Null(GuidedQuestionService.ResolveTarget(option with { TargetCategory = null }, null, null, bindings));
+        Assert.Equal(("Doors", "Suggested"), GuidedQuestionService.ResolveTarget(
+            option with { TargetCategory = null }, "Doors", "Suggested", GuidedQuestionService.FamilyBindingSet.Empty));
+    }
+
+    [Fact]
+    public void UnverifiedResolveIsRecordedAsAssumptionAndDoesNotStayPending()
+    {
+        var session = SessionWithEffect("unverified");
+        Assert.True(session.Answer("map", "resolve", cardRevision: 1));
+
+        Assert.Empty(session.GetUnresolvedDecisions());
+        var record = Assert.Single(session.GetQuestionRecords());
+        Assert.Equal(GuidedDecisionStatus.Resolved, record.Status);
+        Assert.True(record.IsAssumption);
+    }
+
+    [Fact]
+    public void FailedApplyIsReportedAndCanBeRetriedOrAnsweredDifferently()
+    {
+        var session = SessionWithEffect("changeMapping");
+        Assert.True(session.Answer("map", "resolve", cardRevision: 1));
+        session.MarkApplyFailed("map", "NoMappingTarget");
+
+        Assert.Equal("NoMappingTarget", Assert.Single(session.GetQuestionRecords()).ApplyFailure);
+
+        Assert.True(session.Answer("map", "resolve", cardRevision: 1));
+        Assert.Null(Assert.Single(session.GetQuestionRecords()).ApplyFailure);
+        Assert.NotNull(session.GetPendingOverride("map"));
+    }
+
+    [Fact]
+    public void FreeTextAnswerIsKeptForReviewAndNeverSilentlyResolved()
+    {
+        var session = SessionWithEffect("changeMapping");
+
+        Assert.False(session.TryAnswerWithText("map", 1, new string('x', 601)));
+        Assert.False(session.TryAnswerWithText("map", 1, "  "));
+        Assert.True(session.TryAnswerWithText("map", 1, "HH is heights, include it"));
+
+        var record = Assert.Single(session.GetQuestionRecords());
+        Assert.Equal(GuidedDecisionStatus.LocalReviewRequired, record.Status);
+        Assert.Equal("HH is heights, include it", record.AnswerText);
+        Assert.Single(session.GetUnresolvedDecisions());
+    }
+
     private static string SimpleQuestion(int order) =>
         $$"""{"version":1,"id":"q{{order}}","decisionId":"q{{order}}","order":{{order}},"dependencyIds":[],"prompt":"Q{{order}}?","options":[{"id":"accept","label":"Accept","action":"resolve"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"accept","rationale":"No additional source needed","evidenceIds":[],"uncertainty":null}""";
 }

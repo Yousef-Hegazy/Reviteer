@@ -2204,8 +2204,9 @@ public sealed class AiProvidersTests
                 Assert.True(awaiting.State == GuidedIntentState.AwaitingAnswer,
                     $"Expected AwaitingAnswer; got {awaiting.State}, reason={awaiting.Reason}, error={awaiting.ErrorCode}, retryable={awaiting.Retryable}, providerCalls={providerCalls}.");
                 var options = awaiting.Questions.Single().Question.Options;
-                Assert.Equal("Keep the current profile mapping", options.Single(option => option.Id == "keep").Label);
-                Assert.Equal("Change this mapping", options.Single(option => option.Id == "change").Label);
+                // The model's own labels are kept (REG-03); only empty or duplicated labels fall back to generic text.
+                Assert.Equal("Exclude this wall", options.Single(option => option.Id == "keep").Label);
+                Assert.Equal("Keep the current mapping", options.Single(option => option.Id == "change").Label);
                 return awaiting;
             }
 
@@ -2929,7 +2930,8 @@ public sealed class AiProvidersTests
                     new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
                 Assert.True(finalAnswer.Accepted);
                 Assert.False(finalAnswer.Duplicate);
-                Assert.Equal(index + 1, finalAnswer.Snapshot.Questions.Count(item => item.Status == GuidedDecisionStatus.LocalReviewRequired));
+                // An unverified resolve is a recorded assumption, not a pending review (REG-18).
+                Assert.Equal(index + 1, finalAnswer.Snapshot.Questions.Count(item => item.Status == GuidedDecisionStatus.Resolved && item.IsAssumption));
                 Assert.Equal(index < 3 ? 1 : 2, providerCalls);
                 if (index < 3)
                 {

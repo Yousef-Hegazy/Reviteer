@@ -436,6 +436,9 @@ export interface ConversionQuestionOption {
   readonly action: GuidedQuestionAction;
   readonly verificationTask?: string | null;
   readonly effect: GuidedQuestionOptionEffect;
+  readonly targetCategory?: string | null;
+  readonly targetFamily?: string | null;
+  readonly targetDisposition?: string | null;
 }
 
 export interface ConversionWarning {
@@ -695,6 +698,7 @@ export interface GuidedQuestionCommand {
   readonly provider?: GuidedQuestionProviderSelection | null;
   readonly sharingApproved: boolean;
   readonly note?: string | null;
+  readonly answerText?: string | null;
 }
 
 export type GuidedQuestionOptionEffect = 'Unverified' | 'KeepExistingMapping' | 'ChangeMapping' | 'Exclude';
@@ -711,6 +715,9 @@ export interface GuidedQuestionRecord {
   readonly cardRevision: number;
   readonly status: GuidedDecisionStatus;
   readonly chosenOptionId?: string | null;
+  readonly applyFailure?: string | null;
+  readonly isAssumption: boolean;
+  readonly answerText?: string | null;
 }
 
 export interface GuidedQuestionSnapshotRequest {

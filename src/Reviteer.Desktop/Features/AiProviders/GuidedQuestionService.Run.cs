@@ -21,7 +21,8 @@ public sealed partial class GuidedQuestionService
         if (!IsCurrent(intent, payload.IntentId))
             return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
         var locale = payload.Locale ?? intent.Locale;
-        if (locale is not ("en" or "ar") || payload.Note is { Length: > 600 } || preview.Current is not { } current)
+        var noteLimit = payload.AnswerText is null ? 600 : ConversionQuestionContext.FollowUpNoteLimit;
+        if (locale is not ("en" or "ar") || payload.Note is { Length: > 0 } note && note.Length > noteLimit || preview.Current is not { } current)
             return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.InvalidProviderResponse,
                 GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
         lock (intent.Sync)
@@ -40,14 +41,18 @@ public sealed partial class GuidedQuestionService
                 GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
         }
 
-        if (intent.Session.GetAvailableQuestions().Count > 0)
+        // A note typed mid-review (or a free-text answer) is an instruction turn: the model is asked again with the
+        // note plus the existing answers instead of the note being dropped (REG-08).
+        var followUp = !string.IsNullOrWhiteSpace(payload.Note) && intent.Session.GetQuestionRecords().Count > 0 &&
+            (payload.Operation == "run" || payload.AnswerText is not null);
+        if (!followUp && intent.Session.GetAvailableQuestions().Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
 
         PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
             GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
 
-        if (intent.Session.RequiresLocalRecoveryCheck || intent.Session.QuestionLimitReached)
+        if (!followUp && (intent.Session.RequiresLocalRecoveryCheck || intent.Session.QuestionLimitReached))
             return await ValidateCurrentBuildPlanAsync(intent, progress, token).ConfigureAwait(false);
 
         if (!(await readiness.CheckAsync(token).ConfigureAwait(false)).Ready)

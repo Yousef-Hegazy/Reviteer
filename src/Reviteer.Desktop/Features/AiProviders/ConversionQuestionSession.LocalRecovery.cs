@@ -36,7 +36,7 @@ public sealed partial class ConversionQuestionSession
     private readonly HashSet<string> appliedOverrideQuestions = new(StringComparer.Ordinal);
 
     /// <summary>The mapping effect of the chosen option when it still needs a local override applied.</summary>
-    public (ConversionQuestion Question, GuidedQuestionOptionEffect Effect)? GetPendingOverride(string questionId)
+    public (ConversionQuestion Question, ConversionQuestionOption Option)? GetPendingOverride(string questionId)
     {
         lock (sync)
         {
@@ -49,7 +49,7 @@ public sealed partial class ConversionQuestionSession
                 return null;
             }
 
-            return (question, option.Effect);
+            return (question, option);
         }
     }
 
@@ -61,12 +61,48 @@ public sealed partial class ConversionQuestionSession
             if (GetPendingOverride(questionId) is null)
                 return false;
             appliedOverrideQuestions.Add(questionId);
+            applyFailures.Remove(questionId);
             statuses[questionId] = GuidedDecisionStatus.Resolved;
             localVerificationEvidence[questionId] = "Applied as a reviewed local mapping override.";
             hasLocallyVerifiedInformation = true;
             ReopenEligibleDependents();
             return true;
         }
+    }
+
+    /// <summary>Keeps the decision open and records why applying the chosen mapping failed so the UI can offer retry (REG-19).</summary>
+    public void MarkApplyFailed(string questionId, string reason)
+    {
+        lock (sync)
+        {
+            if (questions.ContainsKey(questionId) && statuses[questionId] == GuidedDecisionStatus.LocalReviewRequired)
+                applyFailures[questionId] = reason;
+        }
+    }
+
+    /// <summary>Records a free-text answer; the decision stays under review until its proposals are confirmed (REG-07).</summary>
+    public bool TryAnswerWithText(string questionId, long cardRevision, string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length is 0 or > 600) return false;
+        lock (sync)
+        {
+            if (!questions.TryGetValue(questionId, out var question) || question.CardRevision != cardRevision ||
+                requiresRevalidation.Contains(questionId) || !DependenciesResolved(question))
+                return false;
+            if (statuses[questionId] != GuidedDecisionStatus.Open && !applyFailures.Remove(questionId))
+                return false;
+            selectedOptions.Remove(questionId);
+            answerTexts[questionId] = trimmed;
+            answers[question.DecisionId!] = "text:" + trimmed;
+            statuses[questionId] = GuidedDecisionStatus.LocalReviewRequired;
+            return true;
+        }
+    }
+
+    public string? GetAnswerText(string questionId)
+    {
+        lock (sync) return answerTexts.GetValueOrDefault(questionId);
     }
 
     public void ReconcileLocalEvidence(

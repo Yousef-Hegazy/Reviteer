@@ -9,14 +9,19 @@ public sealed partial class GuidedQuestionService
 {
     private const double DefaultProposalHeightMm = 3000;
 
+    internal const string NoMappingTargetReason = "NoMappingTarget";
+    internal const string ApplyRejectedReason = "ApplyRejected";
+    internal const string UnsupportedTargetReason = "UnsupportedTarget";
+
     /// <summary>
     /// Applies the mapping effect of an accepted answer (change mapping / exclude) through the local build
-    /// authority. Answering is the user's confirmation. Returns true when the preview changed and must be revalidated.
+    /// authority. Answering is the user's confirmation. <c>Changed</c> means the preview changed and must be
+    /// revalidated; <c>FailureReason</c> is surfaced in the snapshot so the user can retry or answer differently.
     /// </summary>
-    private async Task<bool> ApplyAnswerOverrideAsync(Intent intent, string questionId, CancellationToken token)
+    private async Task<(bool Changed, string? FailureReason)> ApplyAnswerOverrideAsync(Intent intent, string questionId, CancellationToken token)
     {
         if (localBuildAuthority is null || intent.Session.GetPendingOverride(questionId) is not { } pending)
-            return false;
+            return (false, null);
 
         ConversionRequest request;
         ConversionPreview? current;
@@ -27,18 +32,25 @@ public sealed partial class GuidedQuestionService
         }
         catch (InvalidOperationException)
         {
-            return false;
+            return (false, null);
         }
         if (current?.Fingerprint is not { } fingerprint || revision != intent.PreviewRevision ||
             !string.Equals(fingerprint, intent.Fingerprint, StringComparison.Ordinal))
         {
-            return false;
+            return (false, null);
         }
 
         var mappingEvidence = await BuildGuidedMappingEvidenceAsync(current, request, token).ConfigureAwait(false);
-        var proposals = BuildAnswerProposals(current, pending.Question, pending.Effect, mappingEvidence);
+        var bindings = await LoadFamilyBindingsAsync(request.ProfilePath, token).ConfigureAwait(false);
+        var proposals = BuildAnswerProposals(current, pending.Question, pending.Option, mappingEvidence, bindings);
         if (proposals.Count == 0)
-            return false;
+        {
+            var reason = pending.Option.TargetDisposition is not null && pending.Option.TargetCategory is null
+                ? UnsupportedTargetReason
+                : NoMappingTargetReason;
+            intent.Session.MarkApplyFailed(questionId, reason);
+            return (false, reason);
+        }
 
         try
         {
@@ -52,19 +64,74 @@ public sealed partial class GuidedQuestionService
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException
             or UnauthorizedAccessException or McpToolException)
         {
-            return false;
+            intent.Session.MarkApplyFailed(questionId, ApplyRejectedReason);
+            return (false, ApplyRejectedReason);
         }
 
         intent.Session.MarkOverrideApplied(questionId);
-        return true;
+        return (true, null);
+    }
+
+    public sealed record FamilyBindingSet(IReadOnlyDictionary<string, string> Bindings, string? FallbackFamily)
+    {
+        public static readonly FamilyBindingSet Empty = new(new Dictionary<string, string>(), null);
+
+        /// <summary>The profile's family for a category (singular/plural keys tolerated), or null when none is bound.</summary>
+        public string? For(string category) =>
+            Bindings.FirstOrDefault(pair => string.Equals(pair.Key, category, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pair.Key, category + "s", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pair.Key + "s", category, StringComparison.OrdinalIgnoreCase)).Value;
+
+        public bool IsKnown(string family) =>
+            string.Equals(family, FallbackFamily, StringComparison.OrdinalIgnoreCase) ||
+            Bindings.Values.Any(value => string.Equals(value, family, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task<FamilyBindingSet> LoadFamilyBindingsAsync(string? profilePath, CancellationToken token)
+    {
+        if (profileLoader is null || string.IsNullOrWhiteSpace(profilePath) || !File.Exists(profilePath))
+            return FamilyBindingSet.Empty;
+        try
+        {
+            await using var stream = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var profile = await profileLoader.LoadAsync(stream, token).ConfigureAwait(false);
+            return new FamilyBindingSet(profile.FamilyBindings, profile.FallbackFamily);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException)
+        {
+            return FamilyBindingSet.Empty;
+        }
+    }
+
+    /// <summary>The chosen option's target wins over a preflight suggestion; the family always comes from the profile's bindings (REG-04/05).</summary>
+    public static (string Category, string Family)? ResolveTarget(
+        ConversionQuestionOption option, string? suggestedCategory, string? suggestedFamily, FamilyBindingSet bindings)
+    {
+        var category = option.TargetCategory ?? suggestedCategory;
+        if (category is null)
+            return null;
+        var family = option.TargetFamily is { } named && bindings.IsKnown(named) ? named
+            : bindings.For(category)
+            ?? (option.TargetCategory is null ? suggestedFamily : null)
+            ?? option.TargetFamily
+            ?? (option.TargetCategory is not null ? bindings.FallbackFamily : null);
+        return string.IsNullOrWhiteSpace(family) ? null : (category, family);
     }
 
     private static IReadOnlyList<McpMappingProposalInput> BuildAnswerProposals(
         ConversionPreview current,
         ConversionQuestion question,
-        GuidedQuestionOptionEffect effect,
-        GuidedMappingEvidence mappingEvidence)
+        ConversionQuestionOption option,
+        GuidedMappingEvidence mappingEvidence,
+        FamilyBindingSet bindings)
     {
+        var effect = option.Effect;
         var levelName = current.SemanticModel.Levels.Select(level => level.Name)
             .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
         if (levelName is null)
@@ -98,15 +165,16 @@ public sealed partial class GuidedQuestionService
             }
             else
             {
-                // Only a concrete suggestion from the preflight engine is applied; never guess a new mapping.
+                // The chosen option's own target wins; otherwise only a concrete preflight suggestion is applied.
+                // The family always comes from the profile's bindings, never a free guess (REG-04/05).
                 var suggestion = current.Diagnostics
                     .Where(item => layerByElementId.GetValueOrDefault(item.ElementId) is { } itemLayer &&
                         string.Equals(itemLayer, layer, StringComparison.OrdinalIgnoreCase))
                     .SelectMany(item => item.SuggestedRemappings)
                     .FirstOrDefault(item => !string.Equals(item.Category, "Ignore", StringComparison.OrdinalIgnoreCase));
-                if (suggestion is null)
+                if (ResolveTarget(option, suggestion?.Category, suggestion?.Family, bindings) is not { } target)
                     return [];
-                (category, family) = (suggestion.Category, suggestion.Family);
+                (category, family) = target;
             }
 
             proposals.Add(new McpMappingProposalInput(layer, category, family, levelName, null, true,
