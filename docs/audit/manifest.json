@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-06",
+  "generated": "2026-12-07",
   "label": "audit:2026-12",
   "issues": {
     "AI-01": 88,
@@ -171,7 +171,28 @@
     "FLOW-10": 254,
     "FLOW-14": 255,
     "FLOW-15": 256,
-    "FLOW-09": 257
+    "FLOW-09": 257,
+    "REG-01": 261,
+    "REG-02": 262,
+    "REG-20": 263,
+    "REG-03": 264,
+    "REG-04": 265,
+    "REG-05": 266,
+    "REG-07": 267,
+    "REG-08": 268,
+    "REG-18": 269,
+    "REG-19": 270,
+    "REG-06": 271,
+    "REG-09": 272,
+    "REG-10": 273,
+    "REG-11": 274,
+    "REG-21": 275,
+    "REG-12": 276,
+    "REG-13": 277,
+    "REG-14": 278,
+    "REG-15": 279,
+    "REG-16": 280,
+    "REG-17": 281
   },
   "packages": [
     {
@@ -1071,6 +1092,115 @@
       "prompt": "docs/audit/prompts/WP31.md",
       "items": [
         "FE-41"
+      ]
+    },
+    {
+      "id": "WP35",
+      "wave": 5,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Stop the \"inputs changed\" loop after answers are applied",
+      "deps": [],
+      "paths": [
+        "src/Reviteer.Desktop.UI/src/features/guided-conversion/",
+        "src/Reviteer.Desktop.UI/src/features/project-import/store/",
+        "src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService.Recovery.cs"
+      ],
+      "reqs": "FR-17, FR-20, NFR-13",
+      "severity": "critical",
+      "prompt": "docs/audit/prompts/WP35.md",
+      "items": [
+        "REG-01",
+        "REG-02",
+        "REG-20"
+      ]
+    },
+    {
+      "id": "WP36",
+      "wave": 5,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Real answer options with targets, free-text answers, applied choices",
+      "deps": [
+        "WP35"
+      ],
+      "paths": [
+        "src/Reviteer.Contracts/ConversionQuestionContracts.cs",
+        "src/Reviteer.Desktop/Features/AiProviders/",
+        "src/Reviteer.Desktop.UI/src/features/guided-conversion/",
+        "src/Reviteer.Desktop.UI/src/shared/i18n/locales/"
+      ],
+      "reqs": "FR-18, FR-20, NFR-11, NFR-13",
+      "severity": "critical",
+      "prompt": "docs/audit/prompts/WP36.md",
+      "items": [
+        "REG-03",
+        "REG-04",
+        "REG-05",
+        "REG-07",
+        "REG-08",
+        "REG-18",
+        "REG-19",
+        "REG-06"
+      ]
+    },
+    {
+      "id": "WP37",
+      "wave": 5,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Recognise layers by content and give the AI raw layer facts",
+      "deps": [
+        "WP36"
+      ],
+      "paths": [
+        "src/Reviteer.Enrichment/",
+        "src/Reviteer.Standards/",
+        "src/Reviteer.Desktop/Profiles/",
+        "src/Reviteer.Desktop/Features/ScopedMcp/",
+        "src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService.Evidence.cs",
+        "src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionContext.cs",
+        "src/Reviteer.Contracts/SemanticBuildingModel.cs",
+        "src/Reviteer.Ingestion/"
+      ],
+      "reqs": "FR-05, FR-07, FR-08, FR-18, FR-19, NFR-12, NFR-14",
+      "severity": "critical",
+      "prompt": "docs/audit/prompts/WP37.md",
+      "items": [
+        "REG-09",
+        "REG-10",
+        "REG-11",
+        "REG-21",
+        "REG-12",
+        "REG-13"
+      ]
+    },
+    {
+      "id": "WP38",
+      "wave": 5,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Sign-in back in the account menu and no first-try timeout",
+      "deps": [],
+      "paths": [
+        "src/Reviteer.Desktop.UI/src/features/account/",
+        "src/Reviteer.Desktop.UI/src/features/health-shell/",
+        "src/Reviteer.Desktop.UI/src/shared/bridge/photinoBridge.ts",
+        "src/Reviteer.Desktop/Features/AiProviders/ManagedDeepSeekGatewayClient.Budget.cs",
+        "src/Reviteer.Desktop/Features/AiProviders/ManagedAccountService.cs"
+      ],
+      "reqs": "FR-23, FR-24",
+      "severity": "high",
+      "prompt": "docs/audit/prompts/WP38.md",
+      "items": [
+        "REG-14",
+        "REG-15",
+        "REG-16",
+        "REG-17"
       ]
     }
   ]

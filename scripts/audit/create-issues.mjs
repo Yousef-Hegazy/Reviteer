@@ -15,7 +15,7 @@ const manifestPath = resolve(root, 'docs/audit/manifest.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 const dry = process.argv.includes('--dry-run');
 const REPO = 'Yousef-Hegazy/Reviteer';
-const MILESTONE = 'Sprint 7: Production Hardening & UX Overhaul';
+const MILESTONE = process.env.AUDIT_MILESTONE ?? 'Sprint 7: Production Hardening & UX Overhaul';
 const LABEL = manifest.label;
 const gh = (args) => execFileSync('gh', args, { cwd: root, encoding: 'utf8' }).trim();
 const save = () => writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
@@ -56,15 +56,17 @@ async function main() {
   }
 
   // Epic
+  if (process.env.AUDIT_EPIC_KEY && !manifest[process.env.AUDIT_EPIC_KEY]) { manifest.epic = undefined; }
   if (!manifest.epic) {
-    const epicTitle = '[EPIC] Sprint 7: Production Hardening & UX Overhaul (audit 2026-12)';
+    const epicTitle = `[EPIC] ${MILESTONE} (audit 2026-12)`;
     const found = JSON.parse(gh(['issue', 'list', '--state', 'all', '--search', `"${epicTitle}" in:title`, '--json', 'number,title']))
       .find((i) => i.title === epicTitle);
-    if (found) manifest.epic = found.number;
+    if (found) { manifest.epic = found.number; if (process.env.AUDIT_EPIC_KEY) manifest[process.env.AUDIT_EPIC_KEY] = found.number; }
     else if (!dry) {
       const url = gh(['issue', 'create', '--title', epicTitle, '--milestone', MILESTONE, '--label', 'type:epic', '--label', LABEL,
         '--body', 'Tracks every issue from the December 2026 audit.\n\n- Plain-language list: `docs/audit/AUDIT.md`\n- Fix prompts: `docs/audit/prompts/`\n- Redesign: `docs/audit/design/stitch-prompts.md` (DESIGN-01)\n- Run: `/reviteer-fix-orchestrator` (2 parallel subagents, closes issues one by one)\n\nGate 2: `scripts/verify-sprint.ps1` must pass before closing this epic and the milestone.']);
       manifest.epic = Number(url.split('/').pop());
+      if (process.env.AUDIT_EPIC_KEY) manifest[process.env.AUDIT_EPIC_KEY] = manifest.epic;
     }
     save();
   }

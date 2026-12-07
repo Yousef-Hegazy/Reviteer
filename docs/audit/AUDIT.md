@@ -1,7 +1,7 @@
 # Reviteer audit — December 2026
 
-170 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
-Critical **10** · High **44** · Medium **77** · Low **39**.
+191 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
+Critical **15** · High **52** · Medium **85** · Low **39**.
 
 ## Why the AI "does not work"
 
@@ -66,6 +66,10 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | WP29 | 4 | haiku | 6 | Finish Arabic/RTL, readable text sizes, dead keys, account form | WP26, WP28 |
 | WP30 | 4 | sonnet | 3 | Split oversized files and remove store side effects | WP29 |
 | WP31 | 4 | haiku | 1 | Test coverage and accessibility (axe) smoke tests, EN + AR | WP30 |
+| WP35 | 5 | sonnet | 3 | Stop the "inputs changed" loop after answers are applied | — |
+| WP36 | 5 | sonnet | 8 | Real answer options with targets, free-text answers, applied choices | WP35 |
+| WP37 | 5 | sonnet | 6 | Recognise layers by content and give the AI raw layer facts | WP36 |
+| WP38 | 5 | sonnet | 4 | Sign-in back in the account menu and no first-try timeout | — |
 
 ## All problems, in plain terms
 
@@ -413,6 +417,47 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | ID | Severity | Problem | What the fix does | Issue |
 | --- | --- | --- | --- | --- |
 | FE-41 | medium | **Key components have no tests and there are no accessibility tests.** Regressions in the most important screens would go unnoticed. | RTL tests for untested components + vitest-axe smoke tests in EN and AR. | #244 |
+
+### WP35 — Stop the "inputs changed" loop after answers are applied
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| REG-01 | critical | **After an answer is applied the screen keeps the old revision and says inputs changed.** Clicking every recommended answer ends with "inputs changed, start over", because applying an answer bumps the host revision and the screen never learns the new number. | After answer/revalidate responses with snapshot.current, update store hostPreviewRevision and intent.revision from the snapshot; staleness must only come from user-made input changes. | #261 |
+| REG-02 | high | **Choosing "Save as new" or another folder for the output restarts the review.** Picking where to save the model throws away all your answers. | Exclude outputPath from guided staleness (UI input key for guided and host SameGuidedRequest); output path is a build parameter, not a conversion input. | #262 |
+| REG-20 | medium | **No test covers an applied answer bumping the revision.** The loop above was not caught by tests. | Integration test: answer Exclude/ChangeMapping, host bumps revision N->N+1, assert the stage stays current; and a test that output path change keeps answers. | #263 |
+
+### WP36 — Real answer options with targets, free-text answers, applied choices
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| REG-03 | critical | **All options show the same text ("Change this mapping").** You cannot tell options apart because the app replaces the AI's real choices (wallsExterior vs wallsInterior) with the same generic words. | Keep the model label when non-empty and distinct; generic text only as fallback; show the target in label and consequence ({{target}} interpolation in en/ar). | #264 |
+| REG-04 | critical | **The chosen option's target is never stored, so your choice cannot be applied.** Whichever option you pick, the app applies its own guess instead. | Add TargetCategory/TargetFamily/TargetDisposition to ConversionQuestionOption (contract + ContractGen + prompt + parser validation against profile families); BuildAnswerProposals uses the chosen option. | #265 |
+| REG-05 | high | **Changing the mapping of an unknown layer silently does nothing.** For layers the app did not recognise, your answer is dropped without telling you. | Resolve family from profile familyBindings for the chosen category; surface apply failures in the snapshot (see REG-19). | #266 |
+| REG-07 | critical | **You cannot answer in your own words.** You want to say "HH is heights, include it" or "TX are room names", but only fixed buttons exist. | Every question gets an "Answer in my own words" option with a text field (600 chars). AnswerText goes to an AI follow-up turn that returns validated mapping/disposition proposals shown for confirmation; nothing is silently ignored. | #267 |
+| REG-08 | medium | **Chat messages typed during a review are ignored.** The chat box only works before the review starts. | Composer sends an instruction turn mid-review that re-asks the AI with the note plus existing answers. | #268 |
+| REG-18 | medium | **"Unverified" answers stay pending forever.** Some answers never count as answered. | Resolve Unverified without an apply, recorded as a visible assumption. | #269 |
+| REG-19 | medium | **A failed apply leaves the question in limbo.** If applying your answer fails you are not told. | Return an apply-failed reason in the snapshot; UI shows it with Retry / answer differently. | #270 |
+| REG-06 | medium | **Consequence line repeats the same sentence for each option.** Every option says "changes the mapping to this choice". | Consequence names the target and effect ("Builds 469 walls as wallsExterior"). | #271 |
+
+### WP37 — Recognise layers by content and give the AI raw layer facts
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| REG-09 | high | **Layers are recognised by exact name only.** Common names like WALLG are not recognised because only names such as A-WALL-EXT are listed. | Add alias/prefix/regex tier to the profile schema and starters (WALL*, *WALL*, HGT/HH, TXT/TX, ROOM*), plus layer+entity-type fallback. | #272 |
+| REG-10 | high | **No recognition by what is actually drawn on a layer.** A layer full of "3.20, 2.90" texts is not seen as heights; parallel line pairs are not seen as walls. | Content classifier: numeric text with level-like values -> height annotations; short words inside closed regions -> room labels; parallel pairs at wall spacing -> walls; blocks with door/window geometry -> openings. Deterministic, tested. | #273 |
+| REG-11 | critical | **The AI only sees the app's conclusions, never the raw drawing facts.** If pre-processing is wrong the AI cannot notice, so it asks generic questions instead of correcting it. | Per-layer raw inventory in evidence (entity type counts, up to 8 sample texts with heights, block names, bbox, line-pair spacing stats) + read-only tools reviteer.layers.summary and reviteer.layers.sample(layer, kind, n). DWG stays local (NFR-14). | #274 |
+| REG-21 | high | **The AI is told to trust the app's classification.** Even with facts, the AI would not challenge a wrong pre-classification. | Prompt: verify each suggested category against raw facts; when they disagree propose the corrected mapping with evidence; ask the user only when facts are genuinely ambiguous. | #275 |
+| REG-12 | medium | **No way to use a text layer as height information.** Height texts like HH cannot feed the level/height calculation. | Add HeightAnnotation text disposition feeding HeightAnnotationParser (Tier-1 heights); assignable by AI proposal or user. | #276 |
+| REG-13 | medium | **Text-looking layers are hidden from the AI.** Layers the app guessed as "ignore" are never asked about. | Keep them in evidence with low priority so the AI can classify them. | #277 |
+
+### WP38 — Sign-in back in the account menu and no first-try timeout
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| REG-14 | high | **Sign in disappeared from the account menu.** You can only sign in when pressing Send; the menu does not show whether you are signed in. | Menu header shows email + plan + reviews left, or a "Sign in" item; Sign out item; keep Language/Theme below (design S7b). | #278 |
+| REG-15 | high | **Sign-in times out on the first try (10 s for four server calls).** The first sign-in fails while the server wakes up. | auth.signIn/status timeouts 60-90 s with "Connecting…" state; warm the gateway with a background status call at launch. | #279 |
+| REG-16 | high | **First AI cost check times out at 15 s with no retry.** The first Send of the day fails with a timeout. | First quote 30 s, retry once on timeout, message "AI service is starting, retrying…". | #280 |
+| REG-17 | medium | **Sign-in and send failures look the same.** You cannot tell if login or the AI failed. | Non-blocking signed-out banner with Sign in before Send; distinct messages for auth vs gateway errors. | #281 |
 
 ## Not a problem (by request)
 

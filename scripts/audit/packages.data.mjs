@@ -114,4 +114,17 @@ export const packages = [
   { id: 'WP31', wave: 4, model: 'haiku', title: 'Test coverage and accessibility (axe) smoke tests, EN + AR',
     paths: ['src/Reviteer.Desktop.UI/src/'],
     reqs: 'NFR-08, NFR-09', deps: ['WP30'] },
+  // ---------- Sprint 8: guided AI correctness (post-fix regressions) ----------
+  { id: 'WP35', wave: 5, model: 'sonnet', title: 'Stop the "inputs changed" loop after answers are applied',
+    paths: ['src/Reviteer.Desktop.UI/src/features/guided-conversion/', 'src/Reviteer.Desktop.UI/src/features/project-import/store/', 'src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService.Recovery.cs'],
+    reqs: 'FR-17, FR-20, NFR-13', deps: [] },
+  { id: 'WP36', wave: 5, model: 'sonnet', title: 'Real answer options with targets, free-text answers, applied choices',
+    paths: ['src/Reviteer.Contracts/ConversionQuestionContracts.cs', 'src/Reviteer.Desktop/Features/AiProviders/', 'src/Reviteer.Desktop.UI/src/features/guided-conversion/', 'src/Reviteer.Desktop.UI/src/shared/i18n/locales/'],
+    reqs: 'FR-18, FR-20, NFR-11, NFR-13', deps: ['WP35'] },
+  { id: 'WP37', wave: 5, model: 'sonnet', title: 'Recognise layers by content and give the AI raw layer facts',
+    paths: ['src/Reviteer.Enrichment/', 'src/Reviteer.Standards/', 'src/Reviteer.Desktop/Profiles/', 'src/Reviteer.Desktop/Features/ScopedMcp/', 'src/Reviteer.Desktop/Features/AiProviders/GuidedQuestionService.Evidence.cs', 'src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionContext.cs', 'src/Reviteer.Contracts/SemanticBuildingModel.cs', 'src/Reviteer.Ingestion/'],
+    reqs: 'FR-05, FR-07, FR-08, FR-18, FR-19, NFR-12, NFR-14', deps: ['WP36'] },
+  { id: 'WP38', wave: 5, model: 'sonnet', title: 'Sign-in back in the account menu and no first-try timeout',
+    paths: ['src/Reviteer.Desktop.UI/src/features/account/', 'src/Reviteer.Desktop.UI/src/features/health-shell/', 'src/Reviteer.Desktop.UI/src/shared/bridge/photinoBridge.ts', 'src/Reviteer.Desktop/Features/AiProviders/ManagedDeepSeekGatewayClient.Budget.cs', 'src/Reviteer.Desktop/Features/AiProviders/ManagedAccountService.cs'],
+    reqs: 'FR-23, FR-24', deps: [] },
 ];

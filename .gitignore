@@ -45,3 +45,4 @@ backup/
 Thumbs.db
 .idea/
 *.swp
+.claude/worktrees/
