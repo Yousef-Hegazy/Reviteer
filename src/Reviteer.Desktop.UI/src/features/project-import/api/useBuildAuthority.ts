@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   approveLocalBuild,
@@ -120,20 +119,20 @@ export function useBuildAuthority() {
   const status = useQuery({
     queryKey: ['local-build-status', accepted?.intentId ?? '', accepted?.approvedRevision ?? 0],
     enabled: Boolean(accepted) && jobStatus === 'running',
-    queryFn: () => {
+    queryFn: async () => {
       const currentAccepted = useBuildAuthorityStore.getState().accepted;
       if (!currentAccepted) throw new Error('No accepted local build is available.');
-      return getLocalBuildStatus(buildJobRequest(currentAccepted));
+      const result = await getLocalBuildStatus(buildJobRequest(currentAccepted));
+      // Write the host snapshot where it is fetched (not via a copy-effect) so the stores cannot drift (FE-33).
+      if (result.jobId === useBuildAuthorityStore.getState().accepted?.jobId) {
+        useBuildAuthorityStore.getState().setStatus(result);
+        useProjectImportStore.getState().applyLocalBuildStatus(result);
+      }
+      return result;
     },
     refetchInterval: (query) => !query.state.data || isRunning(query.state.data.status) ? 350 : false,
     retry: false,
   });
-
-  useEffect(() => {
-    if (!status.data || status.data.jobId !== accepted?.jobId) return;
-    useBuildAuthorityStore.getState().setStatus(status.data);
-    useProjectImportStore.getState().applyLocalBuildStatus(status.data);
-  }, [accepted?.jobId, status.data]);
 
   return { review, start, status };
 }
