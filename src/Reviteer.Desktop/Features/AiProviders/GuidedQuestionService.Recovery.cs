@@ -54,12 +54,6 @@ public sealed partial class GuidedQuestionService
 
         PublishState(intent, GuidedIntentState.Checking, GuidedIntentReason.None,
             GuidedNextAction.ContinueCheck, progress, AiProviderErrorCode.None, retryable: false);
-        if (intent.Session.RequiresAdvancedReview)
-        {
-            await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-            return PublishState(intent, GuidedIntentState.AdvancedRequired, intent.Session.AdvancedReviewReason,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
-        }
         if (intent.Session.GetAvailableQuestions().Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);

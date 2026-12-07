@@ -135,8 +135,8 @@ it('shows blockers and handoff, without Review conversion, for an empty question
 
   renderReview(vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
 
-  expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(await screen.findByText(/Nothing can be built from the current answers/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Ask the AI again' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
 });
 
@@ -215,7 +215,7 @@ it('does not expose Review conversion for an invalid ReadyForApproval snapshot',
   renderReview(vi.fn().mockResolvedValue({ ok: true, revision: 4 }));
 
   expect(await screen.findByText('Buildable elements')).toBeInTheDocument();
-  expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Ask the AI again' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
 });
 
@@ -357,7 +357,6 @@ it('does not attribute an unrelated completed import to the guided build', async
 
   await waitFor(() => expect(client.getQueryData(['guided-questions', 'intent-saved-state']))
     .toMatchObject({ state: 'Completed', acceptedBuildJobId: 'host-job-57' }));
-  expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
   expect(screen.queryByText(/Model saved/)).not.toBeInTheDocument();
 });
 

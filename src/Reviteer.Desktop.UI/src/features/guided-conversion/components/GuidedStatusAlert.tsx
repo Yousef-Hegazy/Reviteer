@@ -21,6 +21,7 @@ interface GuidedStatusAlertProps {
   recoveryRef: Ref<HTMLDivElement>;
   retryRef: Ref<HTMLButtonElement>;
   onRecoveryAction: (action: GuidedRecoveryAction) => void;
+  canAskAgain?: boolean;
   onApprovePartial: () => void;
   onCheckStatus: () => void;
   onRetry: () => void;
@@ -29,7 +30,7 @@ interface GuidedStatusAlertProps {
 /** Stale / recovery / error alert with the status-refresh and retry actions. */
 export function GuidedStatusAlert({
   t, snapshot, stale, showRecoveryCard, recoveryText, errorDetail, needsStatusRefresh, busy, connected, ready,
-  isFetching, recoveryRef, retryRef, onRecoveryAction, onApprovePartial, onCheckStatus, onRetry,
+  isFetching, recoveryRef, retryRef, onRecoveryAction, canAskAgain, onApprovePartial, onCheckStatus, onRetry,
 }: GuidedStatusAlertProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const budget = snapshot?.budget;
@@ -57,6 +58,12 @@ export function GuidedStatusAlert({
         <Button ref={retryRef} type="button" variant="outline" className="mt-2"
           disabled={isFetching} onClick={onCheckStatus}>
           {t('guided.checkStatus')}
+        </Button>
+      )}
+      {canAskAgain && (
+        <Button ref={needsStatusRefresh ? undefined : retryRef} type="button" variant="outline" className="mt-2"
+          disabled={busy || !connected || !ready} onClick={onRetry}>
+          {t('guided.askAgain')}
         </Button>
       )}
       {snapshot?.retryable && (

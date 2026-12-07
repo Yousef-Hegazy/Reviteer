@@ -34,12 +34,6 @@ public sealed partial class GuidedQuestionService
             intent.SimplifiedRecovery = null;
         }
 
-        if (intent.Session.RequiresAdvancedReview)
-        {
-            await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-            return PublishState(intent, GuidedIntentState.AdvancedRequired, intent.Session.AdvancedReviewReason,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
-        }
 
         // A note typed mid-review (or a free-text answer) is an instruction turn: the model is asked again with the
         // note plus the existing answers instead of the note being dropped (REG-08).
@@ -127,7 +121,7 @@ public sealed partial class GuidedQuestionService
         }
         if (!result.Succeeded)
         {
-            var retryable = !result.RequiresAdvancedReview && IsRetryable(result.ErrorCode);
+            var retryable = IsRetryable(result.ErrorCode);
             // Release the reservation on failure; the retry reserves again under a fresh gateway job id.
             await CloseBudgetAsync(intent, CancellationToken.None).ConfigureAwait(false);
             return PublishState(intent, retryable ? GuidedIntentState.Retryable : GuidedIntentState.Failed,
@@ -136,12 +130,6 @@ public sealed partial class GuidedQuestionService
         }
 
         var available = intent.Session.GetAvailableQuestions();
-        if (intent.Session.RequiresAdvancedReview)
-        {
-            await CloseBudgetAsync(intent, token).ConfigureAwait(false);
-            return PublishState(intent, GuidedIntentState.AdvancedRequired, intent.Session.AdvancedReviewReason,
-                GuidedNextAction.ReviewInAdvanced, progress, AiProviderErrorCode.None, retryable: false);
-        }
         if (available.Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);

@@ -160,5 +160,4 @@ public sealed record AiOrchestrationResult(
     AiProviderErrorCode ErrorCode = AiProviderErrorCode.None,
     string? ErrorMessage = null,
     ManagedBudgetSummary? ManagedBudget = null,
-    IReadOnlyList<ConversionQuestion>? Questions = null,
-    bool RequiresAdvancedReview = false);
+    IReadOnlyList<ConversionQuestion>? Questions = null);

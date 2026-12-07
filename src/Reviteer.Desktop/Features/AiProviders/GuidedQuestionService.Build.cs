@@ -58,7 +58,7 @@ public sealed partial class GuidedQuestionService
             "completed" => (GuidedIntentState.Completed, GuidedIntentReason.None,
                 GuidedNextAction.None, AiProviderErrorCode.None, false),
             "failed" => (GuidedIntentState.Failed, GuidedIntentReason.BuildFailed,
-                GuidedNextAction.ReviewInAdvanced, AiProviderErrorCode.ToolExecutionFailed, false),
+                GuidedNextAction.Retry, AiProviderErrorCode.ToolExecutionFailed, false),
             "cancelled" => (GuidedIntentState.Cancelled, GuidedIntentReason.Cancelled,
                 GuidedNextAction.None, AiProviderErrorCode.Cancelled, false),
             _ => (GuidedIntentState.Retryable, GuidedIntentReason.BuildFailed,

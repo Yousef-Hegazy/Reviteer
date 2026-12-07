@@ -1,7 +1,7 @@
 import '@/shared/i18n/i18n';
 import i18n from '@/shared/i18n/i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
@@ -42,7 +42,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it('hands off to Advanced only after the user activates that recovery action', async () => {
+it('never offers or sends an Advanced hand-off, even for a legacy AdvancedRequired snapshot', async () => {
   const intentId = 'intent-explicit-handoff';
   useGuidedSession.getState().setIntent({
     id: intentId,
@@ -65,15 +65,9 @@ it('hands off to Advanced only after the user activates that recovery action', a
 
   renderReview();
 
-  const handoff = { operation: 'handoff', intentId };
-  expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
-  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining(handoff), 120_000);
-
-  fireEvent.click(screen.getByRole('button', { name: 'Continue in Advanced' }));
-
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith(
-    'ai.guidedQuestions', expect.objectContaining(handoff), 120_000,
-  ));
+  expect(await screen.findByRole('button', { name: 'Ask the AI again' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Advanced/ })).not.toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining({ operation: 'handoff' }), expect.anything());
 });
 
 it('shows validated partial scope separately from answered history and review approval', async () => {

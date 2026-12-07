@@ -32,30 +32,22 @@ describe.each(LOCALES)('guided controls (%s)', (lng) => {
     it('shows restart only after the review started and calls onReset', () => {
       const onReset = vi.fn();
       const { rerender } = render(
-        <GuidedFooterActions t={t} started={false} showHandoff={false} busy={false}
-          handoffRef={createRef()} onReset={onReset} onHandoff={vi.fn()} />,
+        <GuidedFooterActions t={t} started={false} busy={false} onReset={onReset} />,
       );
       expect(screen.queryByRole('button', { name: t('guided.restart') })).not.toBeInTheDocument();
 
       rerender(
-        <GuidedFooterActions t={t} started showHandoff={false} busy={false}
-          handoffRef={createRef()} onReset={onReset} onHandoff={vi.fn()} />,
+        <GuidedFooterActions t={t} started busy={false} onReset={onReset} />,
       );
       fireEvent.click(screen.getByRole('button', { name: t('guided.restart') }));
       expect(onReset).toHaveBeenCalledTimes(1);
       expectNamedControls();
     });
 
-    it('disables the handoff action while busy and focuses through the forwarded ref', () => {
-      const onHandoff = vi.fn();
-      const handoffRef = createRef<HTMLButtonElement>();
-      render(
-        <GuidedFooterActions t={t} started={false} showHandoff busy
-          handoffRef={handoffRef} onReset={vi.fn()} onHandoff={onHandoff} />,
-      );
-      const handoff = screen.getByRole('button', { name: t('guided.handoff') });
-      expect(handoff).toBeDisabled();
-      expect(handoffRef.current).toBe(handoff);
+    it('never renders an Advanced hand-off control', () => {
+      render(<GuidedFooterActions t={t} started busy={false} onReset={vi.fn()} />);
+      expect(screen.queryByRole('button', { name: t('guided.advanced') })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Advanced|المتقدم/ })).not.toBeInTheDocument();
     });
   });
 

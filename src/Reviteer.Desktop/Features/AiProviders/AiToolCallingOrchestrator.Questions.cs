@@ -27,11 +27,6 @@ public sealed partial class AiToolCallingOrchestrator
             if (questions.Phase != ConversionAiPhase.Questions)
                 return await RunPhaseTurnAsync(request, questions, cancellationToken).ConfigureAwait(false);
 
-            if (session.RequiresAdvancedReview)
-                return QuestionFailure(request, AiProviderErrorCode.ValidationError, "Continue unresolved decisions in Advanced review.")
-                    with
-                { RequiresAdvancedReview = true };
-
             var tools = toolExecutor is ScopedMcpAiToolExecutor scopedExecutor
                 ? BuildScopedMcpReadOnlyToolDefinitions(scopedExecutor.ToolHost)
                 : [];
@@ -72,8 +67,7 @@ public sealed partial class AiToolCallingOrchestrator
             {
                 Content = null,
                 Questions = session.GetAvailableQuestions().Where(question =>
-                    !before.TryGetValue(question.Id, out var previous) || !ReferenceEquals(previous, question)).ToArray(),
-                RequiresAdvancedReview = session.RequiresAdvancedReview
+                    !before.TryGetValue(question.Id, out var previous) || !ReferenceEquals(previous, question)).ToArray()
             };
         }
         catch (JsonException)

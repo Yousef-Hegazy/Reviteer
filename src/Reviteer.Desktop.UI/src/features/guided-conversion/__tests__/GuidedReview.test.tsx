@@ -445,8 +445,8 @@ it('shows recovery instead of conversion review when a completed run has no buil
   });
   renderReview(true, vi.fn().mockResolvedValue({ ok: true, revision: 4 }), true);
 
-  expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(await screen.findByText(/Nothing can be built from the current answers/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Ask the AI again' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review conversion' })).not.toBeInTheDocument();
 });
 

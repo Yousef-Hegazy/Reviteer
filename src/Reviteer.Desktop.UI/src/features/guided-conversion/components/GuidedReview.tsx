@@ -49,7 +49,6 @@ export function GuidedReview({
   const select = useGuidedSession((s) => s.select);
   const trackedBuildJobId = useGuidedSession((s) => s.trackedBuildJobId);
   const completedBuildEvidence = useGuidedSession((s) => s.completedBuildEvidence);
-  const setMode = useConversionMode((s) => s.setMode);
   const note = useConversionMode((s) => s.draftNote);
   const setNote = useConversionMode((s) => s.setDraftNote);
   const consentedProviders = useConversionMode((s) => s.consentedProviders);
@@ -69,7 +68,6 @@ export function GuidedReview({
   const stageRef = useRef<HTMLParagraphElement | null>(null);
   const recoveryRef = useRef<HTMLDivElement | null>(null);
   const retryRef = useRef<HTMLButtonElement | null>(null);
-  const handoffRef = useRef<HTMLButtonElement | null>(null);
   const reviewRef = useRef<HTMLButtonElement | null>(null);
   const savedRef = useRef<HTMLDivElement | null>(null);
   const lastSequence = useRef<number | null>(null);
@@ -134,7 +132,7 @@ export function GuidedReview({
       reviewRef.current?.scrollIntoView?.(nearest);
     } else if (needsRecovery) {
       recoveryRef.current?.focus({ preventScroll: true });
-      (snapshot.retryable ? retryRef.current : handoffRef.current)?.scrollIntoView?.(nearest);
+      retryRef.current?.scrollIntoView?.(nearest);
     } else if (checking || isBuilding || isModelSaved) {
       (stageRef.current ?? savedRef.current)?.focus({ preventScroll: true });
       (stageRef.current ?? savedRef.current)?.scrollIntoView?.(nearest);
@@ -211,8 +209,7 @@ export function GuidedReview({
 
   function prepareRejectedText(result: GuidedIntentSnapshot | undefined) {
     if (!result) return t('guided.prepareRejected');
-    const key = currentReasonKey(result);
-    return key === 'guided.needsAdvanced' ? t('guided.prepareRejected') : t(key);
+    return t(currentReasonKey(result));
   }
 
   function blockerAction(kind: SendBlockerKind) {
@@ -223,7 +220,7 @@ export function GuidedReview({
 
   function recoveryAction(action: GuidedRecoveryAction) {
     if (action === 'RecheckDrawing') recheck();
-    else void handoff();
+    else proposeRemaining();
   }
 
   async function approvePartial() {
@@ -232,7 +229,7 @@ export function GuidedReview({
       await partialConsent.mutateAsync({ intentId: intent.id });
       onReview();
     } catch {
-      // The alert below explains the failure; Advanced stays available as a secondary link.
+      // The alert below explains the failure and offers retry.
     }
   }
 
@@ -263,15 +260,12 @@ export function GuidedReview({
     answer.reset();
   }
 
-  async function handoff() {
-    if (intent) {
-      try {
-        await mutation.mutateAsync({ kind: 'handoff' });
-      } catch {
-        // The local workspace remains available if the gateway is unreachable.
-      }
-    }
-    setMode('advanced');
+  /** The AI proposes mappings for what is left, so the user never has to leave the chat (GUIDE-04). */
+  function proposeRemaining() {
+    if (!intent || busy) return;
+    const layer = snapshot?.simplifiedRecovery?.firstBlocker?.cadLayerName;
+    const note = t('guided.proposeRemainingNote', { layer: layer ?? t('guided.recovery.unnamedLayer') });
+    mutation.mutate({ kind: 'run', locale: language, note, instruction: true });
   }
 
   const showRecoveryCard = snapshot?.state === 'SimplifiedRecovery' && snapshot.simplifiedRecovery &&
@@ -336,7 +330,7 @@ export function GuidedReview({
 
             {stage === 'ready' && plan && (
               <GuidedReadyCard t={t} plan={plan} inputKey={inputKey} connected={connected} ready={ready} busy={busy}
-                buttonRef={reviewRef} onAdvanced={() => void handoff()} />
+                buttonRef={reviewRef} />
             )}
 
             {snapshot.state === 'Preparing' && intent.provider.providerKind === 'ManagedDeepSeek' && budget?.status === 'Refused' && (
@@ -360,14 +354,14 @@ export function GuidedReview({
             t={t} snapshot={snapshot} stale={stale} showRecoveryCard={Boolean(showRecoveryCard)} recoveryText={recoveryText}
             errorDetail={errorDetail} needsStatusRefresh={needsStatusRefresh} busy={busy} connected={connected} ready={ready}
             isFetching={hostSnapshot.isFetching} recoveryRef={recoveryRef} retryRef={retryRef}
-            onRecoveryAction={recoveryAction} onApprovePartial={() => void approvePartial()}
+            onRecoveryAction={recoveryAction} canAskAgain={needsRecovery && !showRecoveryCard && !stale && !snapshot?.retryable}
+            onApprovePartial={() => void approvePartial()}
             onCheckStatus={() => void checkStatus()} onRetry={retry}
           />
         )}
 
         <GuidedFooterActions
-          t={t} started={Boolean(intent)} showHandoff={stage !== 'ready'} busy={busy} handoffRef={handoffRef}
-          onReset={() => mutation.mutate({ kind: 'reset' })} onHandoff={() => void handoff()}
+          t={t} started={Boolean(intent)} busy={busy} onReset={() => mutation.mutate({ kind: 'reset' })}
         />
       </div>
 

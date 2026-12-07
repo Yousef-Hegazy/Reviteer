@@ -163,7 +163,7 @@ export function useGuidedQuestions(intent: Intent | null) {
       | { kind: 'prepare'; intent: Intent; consent: boolean }
       | { kind: 'run'; locale: LocaleCode; note?: string; instruction?: boolean }
       | { kind: 'recheck'; locale: LocaleCode }
-      | { kind: 'reset' | 'handoff' }) => {
+      | { kind: 'reset' }) => {
       const current = action.kind === 'prepare'
         ? action.intent
         : (intent ?? useGuidedSession.getState().intent);
@@ -214,7 +214,6 @@ export function useGuidedQuestions(intent: Intent | null) {
             }));
           break;
         case 'reset':
-        case 'handoff':
           response = await send<GuidedIntentSnapshot>(action.kind, current.id);
           break;
       }

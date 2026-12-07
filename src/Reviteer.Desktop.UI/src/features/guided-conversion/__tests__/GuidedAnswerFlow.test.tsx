@@ -148,8 +148,8 @@ it('advances a four-question batch one submit at a time, then shows recovery wit
     }
   }
 
-  expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
-  expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Ask the AI again' })).toBeInTheDocument();
+  expect(await screen.findByText(/Nothing can be built from the current answers/i)).toBeInTheDocument();
   // Mid-review the composer only sends instruction notes, so Send stays disabled until a note is typed (REG-08).
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
@@ -371,7 +371,7 @@ it('refreshes host status before retrying an ambiguous run with the same operati
   fireEvent.click(screen.getByRole('button', { name: 'Check status' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Run AI review' }));
 
-  expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Ask the AI again' })).toBeInTheDocument();
   expect(runOperationIds).toHaveLength(2);
   expect(runOperationIds[0]).toBeTruthy();
   expect(runOperationIds[1]).toBe(runOperationIds[0]);
