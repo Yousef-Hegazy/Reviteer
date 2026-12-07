@@ -82,11 +82,11 @@ afterEach(() => {
 
 const cases: [GuidedRecoveryBlockerKind, GuidedRecoveryAction, RegExp, string][] = [
   ['NoBuildableGeometry', 'RecheckDrawing', /Nothing in this drawing can be built/, 'Recheck drawing'],
-  ['MissingMapping', 'ConfirmMapping', /A-WALL-INTR is not mapped.*Walls/, 'Confirm mapping in Advanced'],
-  ['MissingEvidence', 'ProvideVerifiedInformation', /More verified information is needed about A-WALL-INTR/, 'Provide information in Advanced'],
-  ['VerificationPending', 'ProvideVerifiedInformation', /check on A-WALL-INTR is still pending/, 'Provide information in Advanced'],
-  ['MappingReview', 'ConfirmMapping', /mapping for A-WALL-INTR needs your review/, 'Confirm mapping in Advanced'],
-  ['ExcludedContent', 'ConfirmMapping', /content on A-WALL-INTR is excluded/, 'Confirm mapping in Advanced'],
+  ['MissingMapping', 'ConfirmMapping', /A-WALL-INTR is not mapped.*Walls/, 'Let the AI propose a mapping'],
+  ['MissingEvidence', 'ProvideVerifiedInformation', /More verified information is needed about A-WALL-INTR/, 'Let the AI propose it'],
+  ['VerificationPending', 'ProvideVerifiedInformation', /check on A-WALL-INTR is still pending/, 'Let the AI propose it'],
+  ['MappingReview', 'ConfirmMapping', /mapping for A-WALL-INTR needs your review/, 'Let the AI propose a mapping'],
+  ['ExcludedContent', 'ConfirmMapping', /content on A-WALL-INTR is excluded/, 'Let the AI propose a mapping'],
   ['BuildPlanUnavailable', 'RecheckDrawing', /validated build plan is unavailable/, 'Recheck drawing'],
   ['PreviewChanged', 'RecheckDrawing', /drawing changed since the review started/, 'Recheck drawing'],
 ];
@@ -99,14 +99,16 @@ it.each(cases)('renders a recovery card with an action for the %s blocker', asyn
   expect(screen.getByRole('button', { name: label })).toBeEnabled();
 });
 
-it('recovery action for a mapping blocker hands off to Advanced', async () => {
+it('recovery action for a mapping blocker asks the AI to propose in chat and never hands off', async () => {
   const invoke = mockHost(recoverySnapshot('MissingMapping', 'ConfirmMapping'));
   renderReview();
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm mapping in Advanced' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Let the AI propose a mapping' }));
 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith(
-    'ai.guidedQuestions', expect.objectContaining({ operation: 'handoff', intentId }), 120_000));
+    'ai.guidedQuestions',
+    expect.objectContaining({ operation: 'run', intentId, note: expect.stringContaining('A-WALL-INTR') }), expect.anything()));
+  expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.objectContaining({ operation: 'handoff' }), expect.anything());
 });
 
 it('recheck action asks the host to revalidate the preview and overrides', async () => {
@@ -129,7 +131,8 @@ it('keeps a labelled fallback visible when SimplifiedRecovery has no blocker det
   renderReview();
 
   expect(await screen.findByTestId('guided-recovery-card')).toHaveTextContent(/question limit/);
-  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Let the AI propose a mapping' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Advanced/ })).not.toBeInTheDocument();
 });
 
 it('shows the bounded host error detail only behind the Details control', async () => {
@@ -155,7 +158,7 @@ it('surfaces a rejected prepare step instead of silently doing nothing', async (
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
   expect(await screen.findByRole('alert')).toHaveTextContent(/Managed AI session has expired/);
-  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Advanced/ })).not.toBeInTheDocument();
 });
 
 function partialSnapshot() {
@@ -172,11 +175,11 @@ function partialSnapshot() {
   });
 }
 
-it('offers Build what is ready as the primary action and demotes Advanced to a link', async () => {
+it('offers Build what is ready as the primary action and no Advanced link', async () => {
   mockHost(partialSnapshot());
   renderReview();
   expect(await screen.findByRole('button', { name: 'Build what is ready' })).toHaveAttribute('data-variant', 'default');
-  expect(screen.getByRole('button', { name: 'Continue in Advanced' })).toHaveAttribute('data-variant', 'link');
+  expect(screen.queryByRole('button', { name: /Advanced/ })).not.toBeInTheDocument();
 });
 
 it('records partial-export consent through review and approval, then opens the build review', async () => {

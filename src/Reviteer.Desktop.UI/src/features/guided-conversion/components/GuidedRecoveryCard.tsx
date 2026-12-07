@@ -47,7 +47,13 @@ export function GuidedRecoveryCard({ t, recovery, disabled, onAction, onApproveP
           </Button>
         </>
       ) : (
-        !recovery.questionLimitReached && <p>{t('guided.needsAdvanced')}</p>
+        <>
+          {!recovery.questionLimitReached && <p>{t('guided.recovery.stuck')}</p>}
+          <Button type="button" variant={partial?.hasPartialContent ? 'outline' : 'default'} disabled={disabled}
+            onClick={() => onAction('ConfirmMapping')}>
+            {t(ACTION_KEYS.ConfirmMapping)}
+          </Button>
+        </>
       )}
       {partial?.hasPartialContent && (
         <div className="space-y-2" data-testid="guided-partial-export">
