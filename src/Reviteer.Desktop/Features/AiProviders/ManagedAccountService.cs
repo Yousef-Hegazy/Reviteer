@@ -103,21 +103,45 @@ public sealed class ManagedAccountService : IDisposable
         var route = request.CreateAccount ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email";
         var endpoint = new Uri(baseUri, route);
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        httpRequest.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
-        httpRequest.Content = request.CreateAccount
-            ? JsonContent.Create(new { email, password = request.Password, name = string.IsNullOrWhiteSpace(request.Name) ? email : request.Name.Trim() })
-            : JsonContent.Create(new { email, password = request.Password });
-
-        using var response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        // The serverless gateway/DB can be cold on the first call: retry once on a timeout, network error or 5xx.
+        HttpResponseMessage? response = null;
+        string body = "";
+        for (var attempt = 1; attempt <= 2; attempt++)
         {
-            var reason = ExtractAuthError(body) ?? $"Authentication failed ({(int)response.StatusCode}).";
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            httpRequest.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
+            httpRequest.Content = request.CreateAccount
+                ? JsonContent.Create(new { email, password = request.Password, name = string.IsNullOrWhiteSpace(request.Name) ? email : request.Name.Trim() })
+                : JsonContent.Create(new { email, password = request.Password });
+            response?.Dispose();
+            response = null;
+            try
+            {
+                response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+                body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException
+                || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                if (attempt == 2)
+                {
+                    throw new InvalidOperationException("The account service did not respond. It may still be starting; try again.", ex);
+                }
+
+                continue;
+            }
+
+            if ((int)response.StatusCode < 500 || attempt == 2) break;
+        }
+
+        using var finalResponse = response!;
+        if (!finalResponse.IsSuccessStatusCode)
+        {
+            var reason = ExtractAuthError(body) ?? $"Authentication failed ({(int)finalResponse.StatusCode}).";
             throw new InvalidOperationException(reason);
         }
 
-        var token = ExtractBearerToken(response, body);
+        var token = ExtractBearerToken(finalResponse, body);
         if (string.IsNullOrWhiteSpace(token))
         {
             throw new InvalidOperationException("Authentication succeeded but no session token was returned.");
