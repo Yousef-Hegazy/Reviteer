@@ -143,8 +143,11 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
         await using var stream = new FileStream(profilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
         var profile = await profiles.LoadAsync(stream, token).ConfigureAwait(false);
         var allEntities = graphs.SelectMany(graph => graph.Entities).ToArray();
+        var entityTypesByLayer = allEntities.GroupBy(entity => entity.Layer, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => (IReadOnlySet<string>)group.Select(entity => entity.Type)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
         var mappings = mapper.Map(profile, graphs.SelectMany(graph => graph.Layers.Select(layer => layer.Name))
-            .Concat(allEntities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase));
+            .Concat(allEntities.Select(entity => entity.Layer)).Distinct(StringComparer.OrdinalIgnoreCase), entityTypesByLayer);
         var categories = mappings.ToDictionary(item => item.Layer, item => item.Category, StringComparer.OrdinalIgnoreCase);
         bool IsExcluded(CadEntity e) => settings.ExcludedElementIds?.Contains(e.Id) == true;
         var tier1ByElement = new Dictionary<string, Tier1Override>(StringComparer.Ordinal);

@@ -294,7 +294,7 @@ export interface CadRegionSummary {
   readonly roleUncertaintyReason?: string | null;
 }
 
-export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore';
+export type CadTextDisposition = 'ReferenceOnly' | 'ExportTextNote' | 'RoomLabel' | 'Ignore' | 'HeightAnnotation';
 
 export interface CadTransformSpec {
   readonly millimetersPerUnit: number;
@@ -555,6 +555,7 @@ export interface FirmProfileLayerMappings {
   readonly beams?: ReadonlyArray<string> | null;
   readonly grids?: ReadonlyArray<string> | null;
   readonly parapets?: ReadonlyArray<string> | null;
+  readonly heightAnnotations?: ReadonlyArray<string> | null;
 }
 
 export interface FloorSlab {

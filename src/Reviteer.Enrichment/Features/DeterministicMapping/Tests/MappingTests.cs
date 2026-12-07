@@ -59,6 +59,52 @@ public sealed class MappingTests
         Assert.Equal(results, mapper.Map(profile, ["a-door", "z", "a-window", "a-door-extra"]));
     }
 
+    [Fact]
+    public void MapperRecognisesWildcardAndRegexAliasesAfterExactNames()
+    {
+        var profile = new FirmProfile
+        {
+            Name = "Office",
+            LayerMappings = new()
+            {
+                WallsExterior = ["A-WALL-EXT"], WallsInterior = ["WALL*", "*WALL*"], Rooms = ["re:ROOM[0-9]+"],
+                HeightAnnotations = ["HH", "HGT*"]
+            },
+            FamilyBindings = new Dictionary<string, string>(),
+            FallbackFamily = "Fallback"
+        };
+        var results = new DeterministicRuleMapper().Map(profile, ["WALLG", "x-wall-y", "A-WALL-EXT", "room12", "HH", "hgt-2", "ROOMS"]);
+        string CategoryOf(string layer) => results.Single(x => x.Layer == layer).Category;
+        Assert.Equal("WallsInterior", CategoryOf("WALLG"));
+        Assert.Equal("WallsInterior", CategoryOf("x-wall-y"));
+        Assert.Equal("WallsExterior", CategoryOf("A-WALL-EXT"));
+        Assert.Equal("Rooms", CategoryOf("room12"));
+        Assert.Equal("Unmapped", CategoryOf("ROOMS"));
+        Assert.Equal("HeightAnnotations", CategoryOf("HH"));
+        Assert.Equal("HeightAnnotations", CategoryOf("hgt-2"));
+    }
+
+    [Fact]
+    public void MapperFallsBackToLayerNameAndEntityTypeOnlyWhenTheyAgree()
+    {
+        var profile = new FirmProfile { Name = "Office", LayerMappings = new(), FamilyBindings = new Dictionary<string, string>(), FallbackFamily = "F" };
+        var types = new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["MYWALL"] = new HashSet<string> { "LINE" },
+            ["MYDOOR"] = new HashSet<string> { "TEXT" },
+        };
+        var results = new DeterministicRuleMapper().Map(profile, ["MYWALL", "MYDOOR"], types);
+        Assert.Equal("WallsInterior", results.Single(x => x.Layer == "MYWALL").Category);
+        Assert.True(results.Single(x => x.Layer == "MYDOOR").IsUnmapped);
+    }
+
+    [Fact]
+    public async Task LoaderRejectsInvalidRegexPattern()
+    {
+        await using var bad = StreamOf("""{ "name": "Office", "layerMappings": { "doors": ["re:(["] } }""");
+        await Assert.ThrowsAsync<JsonException>(() => new FirmProfileLoader().LoadAsync(bad));
+    }
+
     private static MemoryStream StreamOf(string json) => new(Encoding.UTF8.GetBytes(json));
 }
 #endif

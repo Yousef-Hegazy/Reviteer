@@ -107,4 +107,6 @@ public sealed record FirmProfileLayerMappings
     public IReadOnlyList<string>? Beams { get; init; }
     public IReadOnlyList<string>? Grids { get; init; }
     public IReadOnlyList<string>? Parapets { get; init; }
+    /// <summary>Text layers whose values are level or wall heights (e.g. HH, HGT). Entries may be wildcard patterns.</summary>
+    public IReadOnlyList<string>? HeightAnnotations { get; init; }
 }

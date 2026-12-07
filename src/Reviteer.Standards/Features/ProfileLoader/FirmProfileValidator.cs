@@ -33,6 +33,11 @@ public static class FirmProfileValidator
             {
                 if (string.IsNullOrWhiteSpace(name) || !layers.Add(name))
                     throw new JsonException($"Invalid or duplicate layer mapping: {name}.");
+                if (LayerNamePattern.IsPattern(name))
+                {
+                    try { _ = LayerNamePattern.Create(name); }
+                    catch (ArgumentException) { throw new JsonException($"Invalid layer pattern: {name}."); }
+                }
             }
         }
 

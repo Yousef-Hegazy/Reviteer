@@ -13,7 +13,7 @@ public enum OpeningKind { Door, Window }
 [JsonConverter(typeof(JsonStringEnumConverter<HeightSourceTier>))]
 public enum HeightSourceTier { Extracted, ProfileDefault, LevelBinding }
 [JsonConverter(typeof(JsonStringEnumConverter<CadTextDisposition>))]
-public enum CadTextDisposition { ReferenceOnly, ExportTextNote, RoomLabel, Ignore }
+public enum CadTextDisposition { ReferenceOnly, ExportTextNote, RoomLabel, Ignore, HeightAnnotation }
 [JsonConverter(typeof(JsonStringEnumConverter<TextHorizontalJustification>))]
 public enum TextHorizontalJustification { Left, Center, Right }
 [JsonConverter(typeof(JsonStringEnumConverter<TextVerticalJustification>))]

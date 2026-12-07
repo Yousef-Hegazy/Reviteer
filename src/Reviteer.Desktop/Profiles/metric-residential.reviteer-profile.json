@@ -2,11 +2,12 @@
   "name": "Metric residential",
   "layerMappings": {
     "wallsExterior": ["A-WALL-EXT"],
-    "wallsInterior": ["A-WALL-INT", "A-WALL"],
-    "doors": ["A-DOOR"],
-    "windows": ["A-WIND"],
-    "columns": ["S-COLS"],
-    "slabs": ["S-SLAB"],
-    "rooms": ["A-AREA-IDEN"]
+    "wallsInterior": ["A-WALL-INT", "A-WALL", "WALL*", "*WALL*"],
+    "doors": ["A-DOOR", "DOOR*", "*DOOR*"],
+    "windows": ["A-WIND", "WIND*", "*WINDOW*"],
+    "columns": ["S-COLS", "COL*", "*COLUMN*"],
+    "slabs": ["S-SLAB", "SLAB*"],
+    "rooms": ["A-AREA-IDEN", "ROOM*", "*ROOM*"],
+    "heightAnnotations": ["HGT", "HH", "HGT*", "*HEIGHT*"]
   }
 }
