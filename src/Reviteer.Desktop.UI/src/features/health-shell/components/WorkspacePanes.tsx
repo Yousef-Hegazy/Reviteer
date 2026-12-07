@@ -1,10 +1,8 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { GuidedConversionPanel } from '@/features/guided-conversion/components/GuidedConversionPanel';
 import { useNarrowViewport } from '@/features/health-shell/hooks/useNarrowViewport';
 import { ResizablePane } from '@/features/health-shell/components/ResizablePane';
 import {
-  GUIDED_WIDTH,
   SIDEBAR_WIDTH,
   usePaneLayoutStore,
 } from '@/features/health-shell/store/usePaneLayoutStore';
@@ -56,40 +54,6 @@ export function SidebarSlot({ rtl, backgroundOnly }: PaneSlotProps & { backgroun
       onWidthChange={setWidth}
     >
       <ProjectImportSidebar />
-    </ResizablePane>
-  );
-}
-
-/** Guided assistant panel: resizable on wide windows, overlay drawer below ~1100 px. */
-export function GuidedSlot({ rtl }: PaneSlotProps) {
-  const { t } = useTranslation();
-  const narrow = useNarrowViewport();
-  const width = usePaneLayoutStore((s) => s.guidedWidth);
-  const setWidth = usePaneLayoutStore((s) => s.setGuidedWidth);
-
-  if (narrow) {
-    return (
-      <div
-        className="absolute inset-y-0 end-0 z-20 flex shadow-xl"
-        style={{ width: 'min(90vw, 420px)' }}
-        data-testid="guided-overlay"
-      >
-        <GuidedConversionPanel />
-      </div>
-    );
-  }
-
-  return (
-    <ResizablePane
-      side="end"
-      width={width}
-      min={GUIDED_WIDTH.min}
-      max={GUIDED_WIDTH.max}
-      label={t('app.paneResizeGuided')}
-      rtl={rtl}
-      onWidthChange={setWidth}
-    >
-      <GuidedConversionPanel />
     </ResizablePane>
   );
 }

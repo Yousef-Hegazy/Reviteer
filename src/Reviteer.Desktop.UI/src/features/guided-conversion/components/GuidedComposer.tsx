@@ -3,9 +3,9 @@ import { ArrowUp, Settings2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { SendBlockerKind } from '@/features/guided-conversion/hooks/useGuidedStage';
 import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Textarea } from '@/shared/ui/textarea';
 
 const BLOCKER_TEXT: Record<SendBlockerKind, string> = {
   addDrawing: 'guided.blocker.addDrawing',
@@ -45,7 +45,7 @@ export function GuidedComposer({
 }: GuidedComposerProps) {
   const actionKey = blocker ? BLOCKER_ACTION[blocker] : undefined;
   return (
-    <form className="space-y-2 border-t border-border bg-card p-3" onSubmit={(event) => {
+    <form className="mx-auto w-full max-w-3xl space-y-2 px-4 pb-4" onSubmit={(event) => {
       event.preventDefault();
       onSend();
     }}>
@@ -63,28 +63,36 @@ export function GuidedComposer({
       {!started && !blocker && consentNeeded && (
         <p data-testid="guided-consent-note" className="text-xs text-muted-foreground">{t('guided.consentNote')}</p>
       )}
-      <div className="flex items-center gap-2">
+      <div className="rounded-2xl border border-border bg-card shadow-sm focus-within:ring-[3px] focus-within:ring-ring/50">
         <Label htmlFor="guided-note" className="sr-only">{t('guided.note')}</Label>
-        <Input id="guided-note" dir="auto" value={note} maxLength={600}
+        <Textarea id="guided-note" dir="auto" rows={1} value={note} maxLength={600}
+          className="max-h-52 min-h-[2.75rem] resize-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
           placeholder={t(started ? 'guided.instructPlaceholder' : 'guided.notePlaceholder')}
-          onChange={(event) => onNote(event.target.value)} disabled={busy} />
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="icon" aria-label={t('guided.settings')}>
-              <Settings2 aria-hidden="true" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-80 space-y-3">
-            <h3 className="text-sm font-semibold">{t('guided.settings')}</h3>
-            {settings}
-            <p className="text-xs text-muted-foreground">{t('guided.switchAiRestarts')}</p>
-          </PopoverContent>
-        </Popover>
-        <Button type="submit" size="icon" aria-label={t('guided.send')} disabled={busy || !canSend}>
-          <ArrowUp aria-hidden="true" />
-        </Button>
+          onChange={(event) => onNote(event.target.value)} disabled={busy}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (!busy && canSend) onSend();
+          }} />
+        <div className="flex items-center gap-2 px-2 pb-2">
+          <div className="min-w-0 flex-1 truncate">{aiChip}</div>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" aria-label={t('guided.settings')}>
+                <Settings2 aria-hidden="true" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 space-y-3">
+              <h3 className="text-sm font-semibold">{t('guided.settings')}</h3>
+              {settings}
+              <p className="text-xs text-muted-foreground">{t('guided.switchAiRestarts')}</p>
+            </PopoverContent>
+          </Popover>
+          <Button type="submit" size="icon" className="rounded-full" aria-label={t('guided.send')} disabled={busy || !canSend}>
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        </div>
       </div>
-      <div className="flex min-w-0 items-center">{aiChip}</div>
     </form>
   );
 }

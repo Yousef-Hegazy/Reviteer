@@ -64,7 +64,7 @@ describe.each([
       <GuidedConversionPanel />
     </QueryClientProvider>);
 
-    const panel = screen.getByRole('complementary', { name: i18n.getFixedT(locale)('guided.prepare') });
+    const panel = screen.getByRole('region', { name: i18n.getFixedT(locale)('guided.prepare') });
     expect(panel).toHaveAttribute('lang', locale);
     expect(panel).toHaveAttribute('dir', dir);
     await waitFor(() => expect(screen.getAllByRole('button').length).toBeGreaterThan(0));

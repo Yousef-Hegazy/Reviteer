@@ -283,7 +283,8 @@ export function GuidedReview({
 
   return (
     <section className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6">
         {children}
         {managedSignedOut && (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground">
@@ -363,6 +364,7 @@ export function GuidedReview({
         <GuidedFooterActions
           t={t} started={Boolean(intent)} busy={busy} onReset={() => mutation.mutate({ kind: 'reset' })}
         />
+        </div>
       </div>
 
       <GuidedComposer t={t} note={note} onNote={setNote} busy={busy} canSend={canSend} blocker={blocker}

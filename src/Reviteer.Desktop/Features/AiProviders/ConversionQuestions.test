@@ -628,6 +628,27 @@ public sealed class ConversionQuestionsTests
     }
 
     [Fact]
+    public void ResolveTargetDerivesCategoryFromDisposition()
+    {
+        var option = new ConversionQuestionOption("o", "L", Effect: GuidedQuestionOptionEffect.ChangeMapping, TargetDisposition: "RoomLabel");
+        var room = GuidedQuestionService.ResolveTarget(option, null, null, GuidedQuestionService.FamilyBindingSet.Empty);
+        Assert.Equal("Rooms", room?.Category);
+        Assert.False(string.IsNullOrWhiteSpace(room?.Family));
+        Assert.Equal("TextNotes", GuidedQuestionService.ResolveTarget(
+            option with { TargetDisposition = "ExportTextNote" }, null, null, GuidedQuestionService.FamilyBindingSet.Empty)?.Category);
+        Assert.Null(GuidedQuestionService.ResolveTarget(
+            option with { TargetDisposition = "ReferenceOnly" }, null, null, GuidedQuestionService.FamilyBindingSet.Empty));
+    }
+
+    [Fact]
+    public void McpInputGuardCanonicalizesCategoryCasing()
+    {
+        Assert.Equal("Rooms", Reviteer.Desktop.Features.ScopedMcp.ScopedMcpInputGuard.CanonicalCategory("rooms"));
+        Assert.Equal("TextNotes", Reviteer.Desktop.Features.ScopedMcp.ScopedMcpInputGuard.CanonicalCategory(" textnotes "));
+        Assert.Equal("HeightAnnotations", Reviteer.Desktop.Features.ScopedMcp.ScopedMcpInputGuard.CanonicalCategory("heightannotations"));
+    }
+
+    [Fact]
     public void UnverifiedResolveIsRecordedAsAssumptionAndDoesNotStayPending()
     {
         var session = SessionWithEffect("unverified");

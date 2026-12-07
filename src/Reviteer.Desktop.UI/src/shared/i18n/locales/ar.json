@@ -16,8 +16,7 @@
     "languageArabic": "العربية",
     "themeLight": "فاتح",
     "themeDark": "داكن",
-    "paneResizeSidebar": "تغيير حجم لوحة الاستيراد",
-    "paneResizeGuided": "تغيير حجم لوحة المساعد"
+    "paneResizeSidebar": "تغيير حجم لوحة الاستيراد"
   },
   "account": {
     "reviewsLeft": "متبقي {{count}} مراجعات",
@@ -55,6 +54,10 @@
     "standards": "المعايير",
     "reports": "التقارير",
     "settings": "الإعدادات"
+  },
+  "workspace": {
+    "tabChat": "المحادثة",
+    "tabPreview": "معاينة الرسم"
   },
   "errors": {
     "ipcTimeout": "لم يستجب المضيف في الوقت المحدد. حاول مرة أخرى.",

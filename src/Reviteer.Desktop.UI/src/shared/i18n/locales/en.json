@@ -16,8 +16,7 @@
     "languageArabic": "العربية",
     "themeLight": "Light",
     "themeDark": "Dark",
-    "paneResizeSidebar": "Resize import panel",
-    "paneResizeGuided": "Resize assistant panel"
+    "paneResizeSidebar": "Resize import panel"
   },
   "account": {
     "reviewsLeft": "{{count}} reviews left",
@@ -55,6 +54,10 @@
     "standards": "Standards",
     "reports": "Reports",
     "settings": "Settings"
+  },
+  "workspace": {
+    "tabChat": "Chat",
+    "tabPreview": "Drawing preview"
   },
   "errors": {
     "ipcTimeout": "The host did not respond in time. Try again.",

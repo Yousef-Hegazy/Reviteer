@@ -1,6 +1,9 @@
 import { AccountSheet } from "@/features/account/components/AccountSheet";
 import { EnvironmentHealthAlert } from "@/features/environment-health/components/EnvironmentHealth";
-import { GuidedSlot, SidebarSlot } from "@/features/health-shell/components/WorkspacePanes";
+import { GuidedConversionPanel } from "@/features/guided-conversion/components/GuidedConversionPanel";
+import { SidebarSlot } from "@/features/health-shell/components/WorkspacePanes";
+import { WorkspaceTabBar } from "@/features/health-shell/components/WorkspaceTabBar";
+import { useWorkspaceTabStore } from "@/features/health-shell/store/useWorkspaceTabStore";
 import { useConversionMode } from "@/features/guided-conversion/store/useConversionMode";
 import { HealthShell } from "@/features/health-shell/components/HealthShell";
 import { QaReportView } from "@/features/qa-reports/components/QaReportView";
@@ -20,7 +23,10 @@ export function App() {
   const theme = useShellStore((s) => s.theme);
   const activeView = useShellStore((s) => s.activeView);
   const mode = useConversionMode((s) => s.mode);
+  const tab = useWorkspaceTabStore((s) => s.tab);
   const dir = getLocaleDirection(locale);
+  const showPreview = mode === "advanced" || tab === "preview";
+  const showChat = mode === "simplified" && tab === "chat";
 
   return (
     <DirectionProvider dir={dir}>
@@ -35,17 +41,28 @@ export function App() {
             >
               <SidebarSlot rtl={dir === "rtl"} backgroundOnly={mode === "simplified"} />
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {mode === "simplified" && <WorkspaceTabBar />}
                 <EnvironmentHealthAlert />
-                <ViewportCanvas />
-              </div>
-              {/* Kept mounted and hidden in Advanced so the guided conversation survives mode switches. */}
-              <div
-                data-testid="guided-pane"
-                aria-hidden={mode !== "simplified"}
-                inert={mode !== "simplified"}
-                className={mode === "simplified" ? "contents" : "hidden"}
-              >
-                <GuidedSlot rtl={dir === "rtl"} />
+                <div className="relative flex min-h-0 flex-1">
+                  {/* The canvas stays mounted (hidden, never unmounted) to keep its GPU buffers. */}
+                  <div
+                    data-testid="preview-pane"
+                    aria-hidden={!showPreview}
+                    inert={!showPreview}
+                    className={showPreview ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}
+                  >
+                    <ViewportCanvas />
+                  </div>
+                  {/* Kept mounted and hidden so the guided conversation survives mode/tab switches. */}
+                  <div
+                    data-testid="guided-pane"
+                    aria-hidden={!showChat}
+                    inert={!showChat}
+                    className={showChat ? "flex min-h-0 min-w-0 flex-1" : "hidden"}
+                  >
+                    <GuidedConversionPanel />
+                  </div>
+                </div>
               </div>
             </div>
 

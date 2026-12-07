@@ -70,6 +70,13 @@ public sealed partial class ConversionQuestionSession
         }
     }
 
+    /// <summary>Bounded, non-secret summary of recorded apply failures for diagnostics.</summary>
+    public string DescribeApplyFailures()
+    {
+        lock (sync)
+            return string.Join(";", applyFailures.Take(3).Select(pair => $"{pair.Key}:{new string(pair.Value.Where(char.IsLetterOrDigit).Take(32).ToArray())}"));
+    }
+
     /// <summary>Keeps the decision open and records why applying the chosen mapping failed so the UI can offer retry (REG-19).</summary>
     public void MarkApplyFailed(string questionId, string reason)
     {

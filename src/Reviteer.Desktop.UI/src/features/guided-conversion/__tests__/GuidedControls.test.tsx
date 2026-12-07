@@ -81,6 +81,27 @@ describe.each(LOCALES)('guided controls (%s)', (lng) => {
       expect(onSend).toHaveBeenCalledTimes(1);
     });
 
+    it('sends on Enter, keeps Shift+Enter for newlines, and ignores Enter while busy', () => {
+      const onSend = vi.fn();
+      const { unmount } = render(
+        <GuidedComposer t={t} note="hi" onNote={vi.fn()} busy={false} canSend blocker={null} localHelp={false}
+          consentNeeded={false} aiChip={<span>chip</span>} settings={<p>s</p>} started={false} onSend={onSend} />,
+      );
+      const box = screen.getByLabelText(t('guided.note'));
+      fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+      expect(onSend).not.toHaveBeenCalled();
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(onSend).toHaveBeenCalledTimes(1);
+      unmount();
+      const busySend = vi.fn();
+      render(
+        <GuidedComposer t={t} note="hi" onNote={vi.fn()} busy canSend blocker={null} localHelp={false}
+          consentNeeded={false} aiChip={<span>chip</span>} settings={<p>s</p>} started={false} onSend={busySend} />,
+      );
+      fireEvent.keyDown(screen.getByLabelText(t('guided.note')), { key: 'Enter' });
+      expect(busySend).not.toHaveBeenCalled();
+    });
+
     it('disables send when the composer cannot send yet', () => {
       renderComposer({ canSend: false });
       expect(screen.getByRole('button', { name: t('guided.send') })).toBeDisabled();

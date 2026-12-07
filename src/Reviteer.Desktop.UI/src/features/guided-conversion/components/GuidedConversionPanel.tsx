@@ -68,7 +68,7 @@ export function GuidedConversionPanel() {
   }
 
   return (
-    <aside className="flex min-h-0 w-full min-w-0 flex-col overflow-hidden border-s border-border bg-card"
+    <section className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-background"
       aria-labelledby="guided-title" lang={language} dir={getLocaleDirection(language)}>
       <h2 id="guided-title" className="sr-only">{t('guided.prepare')}</h2>
       <GuidedReview t={t} language={language} connected={!revit.isError && revit.data?.connected === true}
@@ -117,6 +117,6 @@ export function GuidedConversionPanel() {
       {fileInput}
       <ProfileRulesSheet />
       <CadFileCoordinationSheet />
-    </aside>
+    </section>
   );
 }

@@ -113,16 +113,36 @@ public sealed partial class GuidedQuestionService
     public static (string Category, string Family)? ResolveTarget(
         ConversionQuestionOption option, string? suggestedCategory, string? suggestedFamily, FamilyBindingSet bindings)
     {
-        var category = option.TargetCategory ?? suggestedCategory;
+        var explicitCategory = option.TargetCategory ?? CategoryForDisposition(option.TargetDisposition);
+        var category = explicitCategory ?? suggestedCategory;
         if (category is null)
             return null;
         var family = option.TargetFamily is { } named && bindings.IsKnown(named) ? named
             : bindings.For(category)
-            ?? (option.TargetCategory is null ? suggestedFamily : null)
+            ?? (explicitCategory is null ? suggestedFamily : null)
             ?? option.TargetFamily
-            ?? (option.TargetCategory is not null ? bindings.FallbackFamily : null);
+            ?? (explicitCategory is not null ? bindings.FallbackFamily ?? DefaultFamilyFor(category) : null);
         return string.IsNullOrWhiteSpace(family) ? null : (category, family);
     }
+
+    /// <summary>Inverse of the text extractor's category-to-disposition mapping; ReferenceOnly has no category.</summary>
+    private static string? CategoryForDisposition(string? disposition) => disposition?.Trim().ToLowerInvariant() switch
+    {
+        "roomlabel" => "Rooms",
+        "exporttextnote" => "TextNotes",
+        "heightannotation" => "HeightAnnotations",
+        "ignore" => "Ignore",
+        _ => null
+    };
+
+    private static string? DefaultFamilyFor(string category) => category switch
+    {
+        "Rooms" => "Room",
+        "TextNotes" => "Text Note",
+        "HeightAnnotations" => "Height Annotation",
+        "Ignore" => "Excluded",
+        _ => null
+    };
 
     private static IReadOnlyList<McpMappingProposalInput> BuildAnswerProposals(
         ConversionPreview current,

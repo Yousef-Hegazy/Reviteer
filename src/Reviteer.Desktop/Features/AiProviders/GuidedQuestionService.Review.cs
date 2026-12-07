@@ -59,9 +59,10 @@ public sealed partial class GuidedQuestionService
             return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
 
         var unresolvedMappingCount = CountUnresolvedMappings(current);
-        var defaultedItemCount = CountDefaultedItems(current) + intent.Session.ParkedDecisionCount;
+        // Text labels that matched no room are warnings in the plan summary, not blockers.
+        var defaultedItemCount = CountDefaultedItems(current) + intent.Session.ParkedDecisionCount + preflight.TextReviewCount;
         var unsupportedMappingAnswers = intent.Session.CountUnverifiedExistingMappingAnswers(mappingEvidence.VerifiedProfileEvidenceIds);
-        var unresolvedCount = preflight.RedCount + preflight.TextReviewCount + unresolvedMappingCount +
+        var unresolvedCount = preflight.RedCount + unresolvedMappingCount +
             intent.Session.GetUnresolvedDecisions().Count + unsupportedMappingAnswers;
         var hasBuildableGeometry = preflight.BuildSummary.BuildableGeometryCount > 0;
         LocalBuildReview? localReview = null;
@@ -145,7 +146,10 @@ public sealed partial class GuidedQuestionService
             return PublishSimplifiedRecovery(intent, reason,
                 CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
                     preflight.BuildSummary.BuildableGeometryCount, false, reason),
-                partialProposal, progress);
+                partialProposal, progress,
+                BoundedDetail($"Blocked: red={preflight.RedCount}, unresolvedMappings={unresolvedMappingCount}, " +
+                    $"openDecisions={intent.Session.GetUnresolvedDecisions().Count}, unverifiedKeepExisting={unsupportedMappingAnswers}, " +
+                    $"applyFailures={intent.Session.DescribeApplyFailures()}"));
         }
         if (localReview is null)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.BuildPlanUnavailable,
@@ -201,7 +205,8 @@ public sealed partial class GuidedQuestionService
         GuidedIntentReason reason,
         GuidedRecoveryBlocker? firstBlocker,
         GuidedPartialExportProposal? partialExportProposal,
-        Action<GuidedIntentSnapshot> progress)
+        Action<GuidedIntentSnapshot> progress,
+        string? errorDetail = null)
     {
         var recovery = new GuidedSimplifiedRecovery(
             intent.Session.QuestionLimitReached || intent.Session.QuestionLimitExceeded,
@@ -214,7 +219,7 @@ public sealed partial class GuidedQuestionService
             ? GuidedNextAction.ReviewPartialExport
             : GuidedNextAction.ResolveLocalBlocker;
         return PublishState(intent, GuidedIntentState.SimplifiedRecovery, reason, action,
-            progress, AiProviderErrorCode.None, retryable: false);
+            progress, AiProviderErrorCode.None, retryable: false, errorDetail);
     }
 
     private static int CountDefaultedItems(ConversionPreview current) => current.Diagnostics

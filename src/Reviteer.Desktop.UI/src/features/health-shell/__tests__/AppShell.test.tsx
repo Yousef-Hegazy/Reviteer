@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { useConversionMode } from '@/features/guided-conversion/store/useConversionMode';
+import { useWorkspaceTabStore } from '@/features/health-shell/store/useWorkspaceTabStore';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import i18n from '@/shared/i18n/i18n';
@@ -39,6 +40,7 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     viewportMounts = 0;
     viewportUnmounts = 0;
     localStorage.clear();
+    useWorkspaceTabStore.setState({ tab: 'chat' });
     useProjectImportStore.setState({ lastResult: null });
     useShellStore.setState({
       theme: 'light',
@@ -111,14 +113,29 @@ describe('App Shell navigation & ViewportCanvas persistence', () => {
     const note = await screen.findByPlaceholderText('Ask about layers, levels, or mappings…');
     fireEvent.change(note, { target: { value: 'Use level 2 as ground.' } });
     expect(screen.getByTestId('guided-pane')).not.toHaveClass('hidden');
+    expect(screen.getByTestId('preview-pane')).toHaveClass('hidden');
 
     act(() => useConversionMode.getState().setMode('advanced'));
     expect(screen.getByTestId('guided-pane')).toHaveClass('hidden');
+    expect(screen.getByTestId('preview-pane')).not.toHaveClass('hidden');
     expect(screen.getByPlaceholderText('Ask about layers, levels, or mappings…')).toBe(note);
 
     act(() => useConversionMode.getState().setMode('simplified'));
     expect(screen.getByTestId('guided-pane')).not.toHaveClass('hidden');
     expect(screen.getByPlaceholderText('Ask about layers, levels, or mappings…')).toHaveValue('Use level 2 as ground.');
+  });
+
+  it('shows the drawing preview only on its own tab in Guided mode without unmounting the canvas', async () => {
+    useConversionMode.setState({ mode: 'simplified', draftNote: '' });
+    renderApp();
+
+    await screen.findByPlaceholderText('Ask about layers, levels, or mappings…');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Drawing preview' }), { button: 0 });
+    fireEvent.click(screen.getByRole('tab', { name: 'Drawing preview' }));
+    expect(useWorkspaceTabStore.getState().tab).toBe('preview');
+    expect(screen.getByTestId('preview-pane')).not.toHaveClass('hidden');
+    expect(screen.getByTestId('guided-pane')).toHaveClass('hidden');
+    expect(viewportUnmounts).toBe(0);
   });
 
   it('shows actual build pass counts in the Arabic report and filters by pass name', async () => {

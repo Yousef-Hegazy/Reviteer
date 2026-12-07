@@ -19,8 +19,12 @@ internal static partial class ScopedMcpInputGuard
     public const int MaxTextWarningsOrErrors = 25;
 
     private static readonly HashSet<string> AllowedCategories = new(
-        LayerSuggestions.SupportedRevitCategories.Append("Ignore").Append("HeightAnnotations"),
+        LayerSuggestions.SupportedRevitCategories.Append("Ignore").Append("HeightAnnotations").Append("TextNotes"),
         StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Canonical casing of an allowed category (downstream comparisons are case-sensitive); the input when unknown.</summary>
+    public static string CanonicalCategory(string? category) =>
+        category is not null && AllowedCategories.TryGetValue(category.Trim(), out var canonical) ? canonical : category ?? string.Empty;
 
     [GeneratedRegex(@"[A-Za-z]:\\[^\s\""']+")]
     private static partial Regex WindowsDrivePathRegex();
