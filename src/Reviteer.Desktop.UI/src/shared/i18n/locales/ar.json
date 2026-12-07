@@ -151,6 +151,37 @@
       "RevitBridge": "إرسال النموذج إلى Revit"
     },
     "rulesReadonlyHint": "معاينة للقراءة فقط. يتوفر تحرير القواعد الكامل في مدير المعايير.",
+    "warningCodes": {
+      "unmapped_layer": {
+        "group": "{{count}} طبقات غير مربوطة",
+        "item": "طبقة غير مربوطة: {{subject}}"
+      },
+      "unhosted_opening": {
+        "group": "{{count}} فتحات بلا جدار",
+        "item": "الفتحة {{subject}} بلا جدار مضيف"
+      },
+      "ambiguous_host": {
+        "group": "{{count}} فتحات بجدار مضيف غير واضح",
+        "item": "الفتحة {{subject}} تطابق عدة جدران"
+      },
+      "dropped_entity": {
+        "group": "{{count}} عناصر رسم تم تخطيها",
+        "item": "تم تخطي عنصر الرسم {{subject}}"
+      },
+      "curved_skipped": {
+        "group": "{{count}} عناصر منحنية تم تخطيها",
+        "item": "تم تخطي عنصر منحنٍ: {{subject}}"
+      },
+      "defaulted": {
+        "group": "{{count}} قيم افتراضية مطبقة"
+      },
+      "other": {
+        "group": "{{count}} ملاحظات أخرى"
+      }
+    },
+    "warningMoreCount": "+{{count}} أخرى",
+    "warningViewAll": "عرض الكل ({{count}})",
+    "warningSheetTitle": "تحذيرات التحويل",
     "defaultsHeading": "القيم الافتراضية الأساسية",
     "layerMappingsHeading": "ربط الطبقات",
     "groundFloorHeight": "ارتفاع الطابق الأرضي",
@@ -227,6 +258,35 @@
       "trueNorth": "الشمال الحقيقي: {{deg}}°",
       "xrefSummary": "مراجع XREF: تم حل {{resolved}}/{{total}}",
       "blockingTitle": "تم حظر البناء حتى يتم حل التنسيق:",
+      "unitStatus": {
+        "Verified": "تم التحقق من الوحدات",
+        "ExplicitOverride": "الوحدات من إعدادك",
+        "KnownDistanceVerified": "تم التحقق من الوحدات",
+        "UnitlessNeedsScale": "الوحدات تحتاج إلى مقياس",
+        "ContradictoryUnits": "تعارض في الوحدات"
+      },
+      "alignmentStatus": {
+        "Resolved": "محاذاة سليمة",
+        "Rebased": "أُعيد التمركز",
+        "Unresolved": "المحاذاة تحتاج مراجعة",
+        "Blocked": "المحاذاة محظورة"
+      },
+      "alignmentMethods": {
+        "Identity": "لا حاجة للإزاحة",
+        "DatumSheet": "ورقة المنسوب",
+        "XrefInsert": "موضع المرجع الخارجي",
+        "ExplicitTransform": "التحويل الذي حددته",
+        "RegionBounds": "مناطق الرسم"
+      },
+      "summaryOk": "الوحدات والمحاذاة سليمة",
+      "summaryRebased": "الوحدات سليمة، أُعيد تمركز الرسم",
+      "summaryUncertain": "الوحدات سليمة، وبعض المناطق تحتاج مراجعة",
+      "summaryBlocked": "الوحدات أو المحاذاة تحتاج انتباهك",
+      "reviewDetails": "مراجعة التفاصيل",
+      "detailsTitle": "تفاصيل الوحدات والمحاذاة",
+      "detailsDescription": "الأدلة التي استخدمها المحوّل لكل رسم.",
+      "evidenceUnits": "الوحدات",
+      "evidenceAlignment": "المحاذاة",
       "resolveAction": "حل",
       "editRoleAction": "تعديل الدور",
       "uncertainRolesTitle": "أدوار مناطق غير مؤكدة — راجعها قبل البناء:",
@@ -262,6 +322,7 @@
     "plan": "مسقط ثنائي الأبعاد",
     "bim": "منظور ثلاثي الأبعاد",
     "fit": "ملاءمة",
+    "viewMenu": "عرض",
     "grid": "الشبكة",
     "xref": "المراجع الخارجية",
     "labels": "التسميات",

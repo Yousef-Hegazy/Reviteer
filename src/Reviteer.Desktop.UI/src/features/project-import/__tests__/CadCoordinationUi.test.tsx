@@ -173,6 +173,26 @@ describe('CAD coordination pre-build UI', () => {
     expect(screen.getByRole('button', { name: /Convert & Build/i })).toBeDisabled();
   });
 
+  it('shows a one-line status with localized per-file text and keeps raw evidence in the details sheet (FE-43)', async () => {
+    const inspectRequests: InspectCadCoordinationRequest[] = [];
+    vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
+      knownDistanceReply(method, payload, inspectRequests),
+    );
+
+    renderSidebar();
+    dropUnitlessPlan();
+
+    const card = await screen.findByTestId('coordination-decision-card');
+    expect(await screen.findByTestId('coordination-summary-line')).toHaveTextContent('Units or alignment need your attention');
+    expect(card).not.toHaveTextContent('unitless (explicit scale required)');
+    expect(card).not.toHaveTextContent('Identity');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review details' }));
+    const sheet = await screen.findByTestId('coordination-evidence-sheet');
+    expect(sheet).toHaveTextContent('unitless (explicit scale required)');
+    expect(sheet).toHaveTextContent('No shift needed');
+  });
+
   it('unblocks Build once known-distance scale is applied in the coordination sheet', async () => {
     const inspectRequests: InspectCadCoordinationRequest[] = [];
     vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method, payload) =>
