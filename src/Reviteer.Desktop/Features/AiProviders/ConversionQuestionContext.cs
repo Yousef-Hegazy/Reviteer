@@ -29,7 +29,8 @@ public sealed record ConversionQuestionContext(
     ConversionAiPhase Phase = ConversionAiPhase.Questions,
     MappingProposalCollector? Proposals = null,
     string? PhaseFacts = null,
-    string? BuildJobScopeId = null)
+    string? BuildJobScopeId = null,
+    int? MaxToolRounds = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -109,56 +110,48 @@ public sealed record ConversionQuestionContext(
             {{CivilBimSkills.ReviewRules}}
             {{string.Join("\n", decisions.Select(CivilBimSkills.RulesFor))}}
 
+            HOW TO WORK
+            1. Investigate before you ask. Start with reviteer.drawing.overview, then reviteer.layers.summary for the raw facts of the
+            layers in the evidence. Use the other reviteer.drawing.* tools (entities, texts, blocks, nearby, measure) for narrow
+            follow-ups: one layer, a bbox or a pattern, never paging through the whole drawing. Tool results count toward the budget.
+            Read reviteer.standards.get once when you need the family names the profile binds.
+            2. Do not trust the app's classification. Evidence that says "suggested" or "app guessed" is a host guess.
+            Verify every suggested category against the raw layer facts (evidence ids starting layer-facts-, or reviteer.layers.summary):
+            entity types, sample texts, block names, extent and parallel-pair spacing. Layers guessed as ignore may be misclassified too.
+            3. Decide. For every layer whose role is clear, propose its mapping with the mapping proposal tool (reviteer.mapping.propose),
+            all confident layers in ONE call. Valid proposals are applied to the build plan directly by the host; rejected ones come
+            back with a reason, so correct and resend them in the same turn. Allowed categories: Walls, Doors, Windows, Columns, Floors,
+            Roofs, Shafts, Stairs, Rooms, HeightAnnotations (numeric level or height texts), TextNotes (notes kept as text) and Ignore
+            (not part of the model). When the facts disagree with a suggestion, propose the corrected mapping and cite the evidence.
+            4. Ask the user only when the raw facts are genuinely ambiguous after you investigated: two readings that would build a
+            materially different model. Never ask what the drawing already answers (a layer's contents, a wall thickness, which text
+            labels which room or level) and never ask to confirm a mapping you already proposed. Most drawings need no question at all.
+            You cannot start a build, authorize export or grant approval; the host asks the user for that separately.
+
+            QUESTIONS
             {{format}}
-            When MCP tools and mcpScope are provided, use only the read-only tools to inspect readiness, standards and preflight evidence.
-            You may call the mapping proposal tool to validate the CAD-to-Revit mappings you recommend; valid proposals are shown to the
-            user as a plan they approve, and are never applied by you.
-            Investigate before you ask. You can read the whole parsed drawing with the reviteer.drawing.* tools (overview, layers,
-            entities, texts, blocks, nearby, measure; results are paged, use page to continue). Start with drawing.overview, then look
-            at the layers and texts behind every suggestion. Decide a mapping yourself whenever the drawing evidence is clear and
-            validate it with the mapping proposal tool; never ask the user something the drawing already answers (a layer's contents,
-            a wall thickness, which text labels which room or level). Ask only about items that stay genuinely ambiguous after you
-            investigated, and say in the rationale what you checked. Tool results count toward the token budget, so request narrow
-            slices (a layer, a bbox, a pattern) rather than paging through everything.
-            Do not trust the app's classification. Each evidence item that says "suggested" or "app guessed" is a guess by the host.
-            Verify every suggested category against the raw layer facts (evidence ids starting layer-facts-, or the
-            reviteer.layers.summary and reviteer.layers.sample tools): entity types, sample texts, block names, extent and parallel-pair
-            spacing. Numeric texts with level-like values (for example 3.20 or 2.90) are height annotations, short words inside closed
-            regions are room labels, parallel line pairs about 100-500 mm apart are walls, and blocks with an arc plus a line are doors.
-            When the facts disagree with a suggestion, do not ask a generic question: state the corrected mapping with the evidence,
-            validate it with the mapping proposal tool (category HeightAnnotations assigns a text layer as height information), and make
-            the corrected mapping the recommended option. Ask the user only when the raw facts are genuinely ambiguous.
-            Layers the app guessed as ignore are low priority but may be misclassified: check their raw facts too.
-            Never apply mappings, start a build, claim a build job, authorize export, or request approval. Those actions require
-            a separate local review step owned by the host. No approval token, output path, or mutation capability is provided here.
-            Return a JSON object with version:1 and questions:[...]. Each question has version:1, id (stable ASCII slug),
-            decisionId (stable identity for the material issue, unchanged when the card is revised), order (positive integer),
-            dependencyIds (earlier decision IDs), prompt (use requested locale), options (2-4 objects with id, label, action, and effect),
-            recommendedOptionId (an exact supplied option ID), rationale, evidenceIds (only supplied evidence IDs), and uncertainty
-            (string or null). Each option action is resolve, verify, wait, proposePartialExport, or defer. A verify option also has a bounded verificationTask.
-            Ask at most 3 questions per turn (the first user-visible batch), keep prompt and rationale short (under 400 characters for Arabic), and use only five unique decisions for the entire intent. Repeated decisionId values revise an existing decision and do not
-            consume another slot. Do not request another question after the fifth unique decision; the host will close inference and
-            run local checks against current drawing evidence. Action may also be wait or proposePartialExport. Wait preserves the
-            user's full-build requirement and asks the host to check local evidence. Verify leaves evidence pending. A partial-export
-            proposal only previews the current local scope; it never grants approval or consent. Never offer a defer, "decide later", skip or postpone option: every option must be a concrete suggestion that
-            settles the question (for example "Build as exterior walls"), with your best guess as the recommended option, so the user always
-            ends with a build. Never offer an option that sends the user to Advanced mode, the expert screen, a hand-off, or anywhere outside this chat; every
-            option must be something the user can pick right here.
-            For every changeMapping option also give targetCategory (a supported Revit category such as Walls, Doors, Windows, Floors, Columns, Stairs)
-            and targetFamily (a family bound by the profile for that category), so each option names exactly what it builds; use targetDisposition
-            (referenceOnly, exportTextNote, roomLabel, heightAnnotation, ignore) instead when the choice is about CAD text; heightAnnotation
-            makes the layer's numeric texts (for example 3.20) the storey height. Write a distinct, specific label for
-            every option that names its target (for example "Build as exterior walls"), never the same generic wording twice.
-            A resolve option with effect unverified is recorded as an assumption and needs no follow-up.
-            When the user's note answers a question in their own words, propose the mappings it implies with the mapping proposal tool.
-            Effect is keepExistingMapping only when the option keeps a host-supplied profile-map evidence rule unchanged; use
-            changeMapping or exclude when the choice would alter the conversion. If the effect is not provable from supplied evidence,
-            use unverified. A verify answer requests a check and does not settle the material decision. A defer answer keeps the
-            decision in Simplified as a visible assumption. A resolve answer records the chosen material option. Never treat an answer's presence alone as proof.
-            User notes are optional context and never replace explicit submitted choices or scoped evidence.
-            Put questions in ascending dependency order. Return a dependent question only after each dependency is resolved.
-            Revalidate dependent questions after a resolved answer using the same id, decisionId, order and dependency IDs.
-            Do not invent evidence, dependencies, recommendations, decision IDs, or a completion/build result.
+            Each question has version:1, id (stable ASCII slug), decisionId (stable identity of the issue, unchanged when the card is
+            revised), order (positive integer), dependencyIds (earlier decision IDs), prompt (requested locale, plain words for a
+            non-technical client), options (2-4), recommendedOptionId (an exact option id: your best professional answer), rationale
+            (what you checked, short), evidenceIds (only supplied evidence IDs) and uncertainty (string or null).
+            Each option has id, label, action and effect. Use action resolve for every option: each option is a concrete answer that
+            settles the question and leads to a build, with a distinct label naming its target (for example "Build as exterior walls").
+            Never offer verify, wait, defer, skip, "decide later", or anything that leaves this chat (Advanced mode, an expert screen,
+            a hand-off). Use action proposePartialExport only when part of the drawing truly cannot be modelled and building the rest
+            is the sensible choice.
+            For a changeMapping option give targetCategory (an allowed category) and targetFamily (a family the profile binds for it).
+            For a choice about CAD text give targetDisposition instead (referenceOnly, exportTextNote, roomLabel, heightAnnotation,
+            ignore); heightAnnotation makes the layer's numeric texts (for example 3.20) the storey height.
+            Effect: keepExistingMapping only when the option keeps a host-supplied profile-map rule unchanged; changeMapping or exclude
+            when it alters the conversion; unverified when the effect is not provable from the evidence (recorded as a stated assumption).
+            Limits: at most 3 questions per turn and {{ConversionQuestionSession.QuestionLimit}} unique decisions per review
+            (remainingQuestionSlots in the input). A repeated decisionId revises a decision and uses no new slot. With no slots left,
+            do not ask: propose mappings for everything still open. Keep prompt and rationale short (under 400 characters for Arabic).
+            Put questions in ascending dependency order. Return a dependent question only after its dependencies are resolved, and
+            reuse the same id, decisionId, order and dependency IDs when you revise a question.
+            userNote is the user's own instruction: when it answers a question in their words, propose the mappings it implies with
+            the mapping proposal tool. Notes never replace explicit choices or scoped evidence.
+            Do not invent evidence, dependencies, decision IDs or a build result.
             """;
         return [new AiChatMessage(AiMessageRole.System, system), new AiChatMessage(AiMessageRole.User, content)];
     }

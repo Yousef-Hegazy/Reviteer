@@ -55,6 +55,9 @@ public sealed partial class GuidedQuestionService(
         public GuidedBuildPlanSummary? BuildPlan { get; set; }
         public GuidedSimplifiedRecovery? SimplifiedRecovery { get; set; }
         public bool LeftoverTurnDone { get; set; }
+        public int AutoResolveTurns { get; set; }
+        public bool AutoResolveApplied { get; set; }
+        public string? AutoResolveLastBlockerKey { get; set; }
         public GuidedMappingPlan? MappingPlan { get; set; }
         public string? PlanSummary { get; set; }
         public string? SummarySignature { get; set; }
@@ -321,7 +324,10 @@ public sealed partial class GuidedQuestionService(
         }
         try
         {
-            return await RunAsync(intent, payload, progress, linked.Token).ConfigureAwait(false);
+            var snapshot = await RunAsync(intent, payload, progress, linked.Token).ConfigureAwait(false);
+            for (var turn = 0; turn < MaxAutoResolveTurnsPerOperation && ShouldAutoResolve(intent, payload, snapshot); turn++)
+                snapshot = await RunAutoResolveTurnAsync(intent, snapshot, payload, progress, linked.Token).ConfigureAwait(false);
+            return snapshot;
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {

@@ -10,7 +10,8 @@ public sealed partial class GuidedQuestionService
         Intent intent,
         GuidedQuestionCommand payload,
         Action<GuidedIntentSnapshot> progress,
-        CancellationToken token)
+        CancellationToken token,
+        bool forceAiTurn = false)
     {
         if (payload.Operation == "revalidate")
             return await RevalidateCurrentPreviewAsync(intent, progress, token).ConfigureAwait(false);
@@ -21,7 +22,7 @@ public sealed partial class GuidedQuestionService
         if (!IsCurrent(intent, payload.IntentId))
             return await PublishPreviewChangedAsync(intent, progress).ConfigureAwait(false);
         var locale = payload.Locale ?? intent.Locale;
-        var noteLimit = payload.AnswerText is null ? 600 : ConversionQuestionContext.FollowUpNoteLimit;
+        var noteLimit = payload.AnswerText is null && !forceAiTurn ? 600 : ConversionQuestionContext.FollowUpNoteLimit;
         if (locale is not ("en" or "ar") || payload.Note is { Length: > 0 } note && note.Length > noteLimit || preview.Current is not { } current)
             return PublishState(intent, GuidedIntentState.Failed, GuidedIntentReason.InvalidProviderResponse,
                 GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
@@ -37,12 +38,12 @@ public sealed partial class GuidedQuestionService
 
         // A note typed mid-review (or a free-text answer) is an instruction turn: the model is asked again with the
         // note plus the existing answers instead of the note being dropped (REG-08).
-        var followUp = !string.IsNullOrWhiteSpace(payload.Note) && intent.Session.GetQuestionRecords().Count > 0 &&
+        var followUp = forceAiTurn || !string.IsNullOrWhiteSpace(payload.Note) && intent.Session.GetQuestionRecords().Count > 0 &&
             (payload.Operation == "run" || payload.AnswerText is not null);
         // Once the question limit is reached the AI gets one automatic follow-up turn to propose mappings for the
         // leftovers itself, so the user only approves the resulting summary (GUIDE-04).
         var turnNote = payload.Note;
-        if (!followUp && payload.Operation is "run" or "answer" && payload.AnswerText is null && string.IsNullOrWhiteSpace(turnNote) &&
+        if (!followUp && !forceAiTurn && payload.Operation is "run" or "answer" && payload.AnswerText is null && string.IsNullOrWhiteSpace(turnNote) &&
             intent.Session.QuestionLimitReached && intent.Session.GetAvailableQuestions().Count == 0 &&
             !intent.Session.HasVerificationPending && !intent.LeftoverTurnDone)
         {
@@ -102,7 +103,8 @@ public sealed partial class GuidedQuestionService
             MaxAttempts: AttemptLimit,
             UserNote: turnNote?.Trim(),
             McpScope: readScope,
-            Proposals: new MappingProposalCollector());
+            Proposals: new MappingProposalCollector(),
+            MaxToolRounds: forceAiTurn ? AutoResolveToolRounds : null);
         var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(
             intent.Id,
             intent.Provider.ProviderKind,
@@ -142,7 +144,17 @@ public sealed partial class GuidedQuestionService
                 BoundedDetail(result.ErrorMessage));
         }
 
+        var applied = await ApplyAiMappingPlanAsync(intent, token).ConfigureAwait(false);
         var available = intent.Session.GetAvailableQuestions();
+        if (applied)
+        {
+            lock (intent.Sync)
+                intent.AutoResolveApplied = true;
+            if (available.Count == 0)
+                return await RevalidateCurrentPreviewAsync(intent, progress, token).ConfigureAwait(false);
+            // Our own apply rebuilt the preview: follow it so answering the open questions is not seen as a stale drawing.
+            AdoptCurrentPreview(intent);
+        }
         if (available.Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);

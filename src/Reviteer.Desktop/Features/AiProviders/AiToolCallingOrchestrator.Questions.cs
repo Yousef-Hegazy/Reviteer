@@ -43,7 +43,7 @@ public sealed partial class AiToolCallingOrchestrator
                 Messages = messages,
                 Tools = tools.Count > 0 ? tools : null,
                 ResponseFormat = stream || tools.Count > 0 ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
-                MaxToolRounds = tools.Count > 0 ? MaxInvestigationRounds : 1,
+                MaxToolRounds = tools.Count > 0 ? Math.Clamp(questions.MaxToolRounds ?? MaxInvestigationRounds, 1, MaxInvestigationRounds) : 1,
                 MaxOutputTokens = maxOutput
             };
             var result = await RunGuidedTurnAsync(guidedRequest, questions, stream, maxOutput, cancellationToken)
@@ -223,6 +223,14 @@ public sealed partial class AiToolCallingOrchestrator
 
     private static bool IsDrawingTool(string name) => name.StartsWith("reviteer.drawing.", StringComparison.Ordinal);
 
+    /// <summary>drawing.layers repeats layers.summary with fewer facts, so the review does not get it.</summary>
+    private static bool IsReviewDrawingTool(string name) => IsDrawingTool(name) && name != "reviteer.drawing.layers";
+
+    // The review applies valid proposals for the model, so the model-facing text says so (the MCP tool itself never mutates).
+    private const string ProposeToolDescription =
+        "Record your mapping decisions: one entry per CAD layer (applyToLayer true) or element. Valid proposals are applied to the build plan; " +
+        "rejected ones come back with a reason to fix and resend. Send all confident layers in one call.";
+
     private const string DrawingToolSchema = """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"layer":{"type":"string"},"kind":{"type":"string"},"pattern":{"type":"string"},"bboxMm":{"type":"array","items":{"type":"number"}},"x":{"type":"number"},"y":{"type":"number"},"radiusMm":{"type":"number"},"page":{"type":"integer"},"pageSize":{"type":"integer"}},"required":["fileScopeId"],"additionalProperties":false}""";
 
     internal static IReadOnlyList<AiToolDefinition> BuildScopedMcpReadOnlyToolDefinitions(
@@ -237,12 +245,11 @@ public sealed partial class AiToolCallingOrchestrator
             var allowed = phase switch
             {
                 ConversionAiPhase.PostBuild => tool.Name == "reviteer.build.status",
-                ConversionAiPhase.PlanSummary => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or
-                    "reviteer.standards.get" or "reviteer.preflight.get" or
-                    "reviteer.layers.summary" or "reviteer.layers.sample" || IsDrawingTool(tool.Name),
-                _ => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or "reviteer.standards.get" or
-                    "reviteer.preflight.get" or "reviteer.mapping.propose" or
-                    "reviteer.layers.summary" or "reviteer.layers.sample" || IsDrawingTool(tool.Name)
+                // Revit readiness and the duplicate layer listers are left out: every tool is resent each round and costs tokens.
+                ConversionAiPhase.PlanSummary => tool.Name is "reviteer.standards.list" or "reviteer.standards.get" or
+                    "reviteer.preflight.get" or "reviteer.layers.summary" || IsReviewDrawingTool(tool.Name),
+                _ => tool.Name is "reviteer.standards.list" or "reviteer.standards.get" or "reviteer.preflight.get" or
+                    "reviteer.mapping.propose" or "reviteer.layers.summary" || IsReviewDrawingTool(tool.Name)
             };
             if (!allowed)
                 continue;
@@ -257,7 +264,7 @@ public sealed partial class AiToolCallingOrchestrator
                 "reviteer.layers.sample" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"layer":{"type":"string"},"kind":{"type":"string"},"n":{"type":"integer"},"expectedRevision":{"type":"integer"}},"required":["fileScopeId","layer"],"additionalProperties":false}""",
                 "reviteer.drawing.overview" or "reviteer.drawing.layers" or "reviteer.drawing.entities" or "reviteer.drawing.texts" or
                     "reviteer.drawing.blocks" or "reviteer.drawing.nearby" or "reviteer.drawing.measure" => DrawingToolSchema,
-                "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string"},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","proposals"],"additionalProperties":false}""",
+                "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string","enum":["Walls","Doors","Windows","Columns","Floors","Roofs","Shafts","Stairs","Rooms","HeightAnnotations","TextNotes","Ignore"]},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","proposals"],"additionalProperties":false}""",
                 "reviteer.build.status" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{},"additionalProperties":true}"""
             };
@@ -265,7 +272,7 @@ public sealed partial class AiToolCallingOrchestrator
             using var doc = JsonDocument.Parse(schemaJson);
             definitions.Add(new AiToolDefinition(
                 ScopedMcpAiToolExecutor.ToWireToolName(tool.Name),
-                tool.Description,
+                tool.Name == "reviteer.mapping.propose" ? ProposeToolDescription : tool.Description,
                 doc.RootElement.Clone()));
         }
 

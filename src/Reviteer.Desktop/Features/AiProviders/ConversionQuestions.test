@@ -200,7 +200,7 @@ public sealed class ConversionQuestionsTests
         var system = context.BuildMessages()[0].Content;
         Assert.Contains("Do not trust the app's classification", system);
         Assert.Contains("Verify every suggested category against the raw layer facts", system);
-        Assert.Contains("reviteer.layers.sample", system);
+        Assert.Contains("reviteer.layers.summary", system);
         Assert.Contains("corrected mapping", system);
         Assert.Contains("Investigate before you ask", system);
         Assert.Contains("reviteer.drawing.*", system);
@@ -259,7 +259,7 @@ public sealed class ConversionQuestionsTests
 
         var first = context.BuildMessages();
         Assert.Equal(first, context.BuildMessages());
-        Assert.Contains("missing width", first[0].Content);
+        Assert.Contains("measured block width", first[0].Content);
         Assert.DoesNotContain(fact, first[0].Content);
         Assert.DoesNotContain("irrelevant", first[1].Content);
         using var data = System.Text.Json.JsonDocument.Parse(first[1].Content!);
