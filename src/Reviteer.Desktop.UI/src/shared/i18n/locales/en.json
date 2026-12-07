@@ -828,7 +828,7 @@
     "switchAiRestarts": "Changing AI during a review restarts it.",
     "settings": "Conversion settings",
     "notePlaceholder": "Ask about layers, levels, or mappings…",
-    "consentNote": "Sending shares a short list of issues and your note with the AI provider. Your drawing and Revit model stay on this computer.",
+    "consentNote": "Sending shares your note and the parsed content of your drawing (layers, texts, blocks and coordinates) with the AI provider so it can analyse the whole drawing. The DWG and Revit files themselves never leave this computer.",
     "blocker": {
       "addDrawing": "Add a drawing to start.",
       "openRevit": "Revit is not open yet.",
