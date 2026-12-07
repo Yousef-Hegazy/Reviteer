@@ -50,14 +50,14 @@ export function RegionSelectorAlert({
         {uncertainRegions.length > 0 && (
           <p
             data-testid="uncertain-regions-warning"
-            className="rounded border border-status-amber-border bg-card px-2 py-1 text-[11px] font-medium text-status-amber"
+            className="rounded border border-status-amber-border bg-card px-2 py-1 text-xs font-medium text-status-amber"
           >
             {t('preflight.regions.uncertainRolesWarning', { count: uncertainRegions.length })}
           </p>
         )}
         <div
           data-testid="region-export-scope-summary"
-          className="flex flex-wrap items-center gap-1.5 rounded border bg-card px-2 py-1 text-[11px] font-medium text-foreground tabular-nums"
+          className="flex flex-wrap items-center gap-1.5 rounded border bg-card px-2 py-1 text-xs font-medium text-foreground tabular-nums"
         >
           <span>
             {t('preflight.regions.exportScopeSummary', {
@@ -104,49 +104,49 @@ export function RegionSelectorAlert({
                     <span className="font-medium">
                       {t('preflight.regions.regionLabel', { index: index + 1 })}
                     </span>
-                    <Badge variant="secondary" className="font-mono text-[10px] tabular-nums" dir="ltr">
+                    <Badge variant="secondary" className="font-mono text-xs tabular-nums" dir="ltr">
                       {t('preflight.regions.sizeMeters', { width, height })}
                     </Badge>
                     <span className="text-muted-foreground tabular-nums">
                       {t('preflight.regions.activeOfTotal', { active: activeCount, total: totalCount })}
                     </span>
                     {isRoleExcluded ? (
-                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                      <Badge variant="outline" className="text-xs text-muted-foreground">
                         {t('preflight.regions.excludedByRoleBadge', { role: translatedRole })}
                       </Badge>
                     ) : isManualExcluded ? (
-                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                      <Badge variant="outline" className="text-xs text-muted-foreground">
                         {region.exclusionKind === 'manual'
                           ? t('preflight.regions.excludedManualBadge')
                           : t('preflight.regions.excludedBadge')}
                       </Badge>
                     ) : isPartial ? (
-                      <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-[10px] text-status-amber">
+                      <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-xs text-status-amber">
                         {t('preflight.regions.partialBadge')}
                       </Badge>
                     ) : (
-                      <Badge variant="outline" className="border-status-green-border bg-status-green-bg text-[10px] text-status-green">
+                      <Badge variant="outline" className="border-status-green-border bg-status-green-bg text-xs text-status-green">
                         {isSelected ? t('preflight.regions.selectedBadge') : t('preflight.regions.includedBadge')}
                       </Badge>
                     )}
                     {isUncertain && (
-                      <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-[10px] text-status-amber">
+                      <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg text-xs text-status-amber">
                         {t('preflight.regions.uncertainRoleBadge')}
                       </Badge>
                     )}
                     {isFocused && (
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-xs">
                         {t('preflight.regions.focusedBadge')}
                       </Badge>
                     )}
                   </div>
                   {region.sampleText && (
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    <p className="truncate font-mono text-xs text-muted-foreground">
                       {region.sampleText}
                     </p>
                   )}
                   {(isUncertain || isRoleExcluded) && explanation && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {explanation}
                     </p>
                   )}

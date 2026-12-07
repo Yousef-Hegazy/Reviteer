@@ -99,7 +99,7 @@ export function StandardsEditor({ item, fallbackProfileId }: StandardsEditorProp
             <h1 className="text-[28px] font-semibold tracking-tight text-foreground leading-9">
               {displayName}
             </h1>
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
               {item.version}
             </span>
           </div>

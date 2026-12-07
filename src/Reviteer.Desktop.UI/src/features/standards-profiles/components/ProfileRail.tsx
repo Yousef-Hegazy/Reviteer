@@ -49,7 +49,7 @@ export function ProfileRail({ profiles }: ProfileRailProps) {
                 )}
               >
                 <span className="truncate">{item.profile.name}</span>
-                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                   {item.version}
                 </span>
               </button>

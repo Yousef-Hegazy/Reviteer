@@ -187,7 +187,7 @@ export function ViewportLabelsOverlay({
               transformOrigin: 'center center',
             }}
             className={cn(
-              'pointer-events-auto absolute inline-flex max-w-[220px] items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] leading-tight font-medium whitespace-pre shadow-2xs transition-colors',
+              'pointer-events-auto absolute inline-flex max-w-[220px] items-center gap-1 rounded border px-1.5 py-0.5 text-xs leading-tight font-medium whitespace-pre shadow-2xs transition-colors',
               isSelected
                 ? 'z-20 border-primary bg-primary text-primary-foreground'
                 : isFlagged

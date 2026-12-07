@@ -331,7 +331,7 @@ describe('CAD coordination pre-build UI', () => {
 
     const preview = await screen.findByTestId('level-assignments-preview');
     expect(preview).toBeInTheDocument();
-    expect(screen.getByText(/Ground Floor · 0\.00m \(H 3\.60m\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ground Floor · 0\.00 m \(height 3\.60 m\)/i)).toBeInTheDocument();
     expect(screen.getByText('Evidence')).toBeInTheDocument();
     expect(screen.getByText('Profile Default')).toBeInTheDocument();
 
@@ -343,7 +343,7 @@ describe('CAD coordination pre-build UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
     await waitFor(() =>
-      expect(screen.getByText(/Mezzanine · 3\.60m/i)).toBeInTheDocument(),
+      expect(screen.getByText(/Mezzanine · 3\.60 m \(height /i)).toBeInTheDocument(),
     );
   });
 

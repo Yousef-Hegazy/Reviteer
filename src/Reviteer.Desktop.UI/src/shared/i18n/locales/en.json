@@ -12,9 +12,6 @@
     "theme": "Theme",
     "language": "Language",
     "accountSettings": "Account & Settings",
-    "camera": "Viewport",
-    "mode2d": "2D Plan",
-    "mode3d": "3D Orbit",
     "languageEnglish": "English",
     "languageArabic": "العربية",
     "themeLight": "Light",
@@ -23,6 +20,9 @@
     "paneResizeGuided": "Resize assistant panel"
   },
   "account": {
+    "signInFailed": "The account request could not be completed. Check your details and try again.",
+    "signOutFailed": "Could not sign out. Try again.",
+    "errorDetails": "Technical details",
     "title": "Reviteer Account",
     "subtitle": "Sign in to view your Managed DeepSeek plan and monthly review allowance.",
     "checkingStatus": "Checking account status…",
@@ -51,18 +51,6 @@
     "reports": "Reports",
     "settings": "Settings"
   },
-  "placeholders": {
-    "standards": {
-      "title": "Standards Profile Manager",
-      "description": "Firm CAD-to-Revit rule profiles, layer mappings, and PDF rule confirmation arrive in #33.",
-      "tag": "Arriving in #33"
-    },
-    "reports": {
-      "title": "QA & Compliance Reports",
-      "description": "Interactive round-trip QA reports and PDF, HTML, and JSON exports arrive in #38.",
-      "tag": "Arriving in #38"
-    }
-  },
   "errors": {
     "ipcTimeout": "The host did not respond in time. Try again.",
     "unexpected": "Something went wrong. Try again.",
@@ -70,6 +58,7 @@
   },
   "projectImport": {
     "sidebarLabel": "Project import",
+    "partialExportApprovalRequired": "Some content is unresolved. Accept & Build will explicitly approve a partial export for this reviewed revision.",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
     "tabs": {
@@ -143,7 +132,6 @@
     "progressTitle": "Build Progress",
     "cancel": "Cancel",
     "elapsed": "{{time}} elapsed",
-    "unhostedOpeningsSummary": "{{count}} unhosted openings — skipped or review in Exceptions",
     "stages": {
       "Ingestion": "Reading CAD & Units",
       "Geometry": "Detecting Walls & Openings",
@@ -219,7 +207,6 @@
       "datumExtracted": "Evidence",
       "datumProfileDefault": "Profile Default",
       "sheetTitle": "Units & Alignment",
-      "sheetDescription": "Verify drawing role, units, known-distance check, and alignment transform before building.",
       "unitsSection": "Units & Explicit Scale",
       "detectedUnits": "Detected $INSUNITS: {{label}} (code {{code}})",
       "effectiveScale": "Effective scale: {{scale}} mm/unit",
@@ -243,6 +230,8 @@
       "knownCheckFailed": "Failed · implied {{implied}} mm/unit ({{err}}% diff)",
       "transformSection": "Alignment & Shared Coordinates",
       "levelNameLabel": "Level Name",
+      "levelNamePlaceholder": "Level 1",
+      "levelSummary": "{{name}} · {{elevation}} (height {{height}})",
       "translationXLabel": "Translation X (mm)",
       "translationYLabel": "Translation Y (mm)",
       "elevationLabel": "Elevation Z (mm)",
@@ -251,7 +240,6 @@
       "decisionTitle": "Unit & Alignment Decision",
       "inspecting": "Inspecting CAD units, XREFs & coordinates…",
       "statusVerified": "Verified",
-      "statusNeedsInput": "Action Required",
       "statusRebased": "Survey Rebased",
       "statusBlocked": "Alignment Blocked",
       "sharedOrigin": "Shared Origin: E {{x}} · N {{y}} · Elev {{z}} mm",
@@ -290,8 +278,7 @@
       "resolveAction": "Resolve",
       "editRoleAction": "Edit role",
       "uncertainRolesTitle": "Uncertain region roles — review before Build:",
-      "uncertainRoleBadge": "Uncertain role",
-      "requireAlignmentToggle": "Require verified coordinate alignment"
+      "uncertainRoleBadge": "Uncertain role"
     }
   },
   "environmentHealth": {
@@ -382,19 +369,6 @@
       "fallback": "Fallback ({{count}})",
       "ambiguous": "Ambiguous ({{count}})",
       "deviation": "Deviation ({{count}})"
-    },
-    "reasons": {
-      "ready": "Ready",
-      "unmapped": "Unmapped",
-      "fallback": "Fallback",
-      "ambiguous": "Ambiguous",
-      "deviation": "Deviation"
-    },
-    "columns": {
-      "element": "Element",
-      "layer": "CAD Layer",
-      "reason": "Reason",
-      "fix": "Suggested Fix"
     },
     "tiers": {
       "tier1": "Map Layer",
@@ -508,7 +482,6 @@
     },
     "textLabels": {
       "heading": "Text & Labels ({{count}})",
-      "reviewBadge": "{{count}} review",
       "filterAll": "All ({{count}})",
       "filterReview": "Review ({{count}})",
       "filterNotes": "Notes ({{count}})",
@@ -615,8 +588,6 @@
     }
   },
   "revit": {
-    "connected": "Revit 2027 Connected",
-    "notOpen": "Revit 2027 Not Open",
     "guideTitle": "Revit 2027 isn’t connected yet",
     "guideNotRunningTitle": "Autodesk Revit {{version}} is not open",
     "guideNotRunningBody": "The Reviteer add-in is installed. Launch Revit {{version}}, accept 'Always Load' if prompted, then retry.",
@@ -831,7 +802,19 @@
     "noPasses": "The build returned no pass counts.",
     "noDiagnostics": "The build reported no warnings or errors.",
     "error": "Error",
-    "warning": "Warning"
+    "warning": "Warning",
+    "reopening": "Reopening and checking…",
+    "reopenPending": "Reopened model evidence is not available yet. Open the model to verify saved counts.",
+    "reopenUnavailable": "Reopened model evidence is unavailable for this build.",
+    "reopenedStatus": "The saved model was reopened and checked.",
+    "reopenFailedStatus": "The saved model could not be reopened for QA.",
+    "reopenQaUnavailable": "Reopened QA is unavailable.",
+    "committed": "Committed",
+    "reopened": "Reopened",
+    "delta": "Delta",
+    "countChecksUnavailable": "Reopened count reconciliation is unavailable.",
+    "reopenedLevels": "Reopened levels",
+    "levelsUnavailable": "Reopened level names and elevations are unavailable."
   },
   "guided": {
     "aiChip": "AI: {{name}}",
@@ -863,7 +846,6 @@
     "modelSavedTitle": "Model saved",
     "viewReport": "View report",
     "managedUnconfigured": "Managed DeepSeek is not configured in this build. Choose a personal API key profile or run a DEBUG build.",
-    "reviewCompleteNoQuestions": "AI review complete — no follow-up questions needed.",
     "runReview": "Run AI review",
     "managedQuote": "Managed AI estimate and monthly allowance",
     "answeredQuestions": "Answered questions ({{count}})",
@@ -897,13 +879,14 @@
     "retryReview": "Retry AI review",
     "checkStatus": "Check status",
     "buildingInRevit": "Building in Revit…",
-    "modelSaved": "Model saved: {{path}}",
     "prepareFailed": "Could not prepare the drawing for AI review. Check your drawing inputs and try again.",
     "selectProfileOrOutput": "Select a firm profile and output path to enable Send.",
     "clarifications": "Clarifications",
+    "reviewDecision": "Review decision:",
+    "pendingDecisions": "Needs review ({{count}})",
+    "completedHistory": "Completed history ({{count}})",
     "useAppLanguage": "Use app language ({{language}})",
     "mode": "Conversion mode",
-    "simplified": "Simplified",
     "advanced": "Advanced",
     "prepare": "Prepare conversion",
     "connection": "AI connection",
@@ -912,14 +895,12 @@
     "disconnected": "Revit is disconnected",
     "reconnectHelp": "Open Revit to continue with AI review.",
     "retryConnection": "Check connection",
-    "review": "Review conversion",
     "handoff": "Continue in Advanced",
     "retryCatalog": "Retry loading AI connections",
     "estimate": "Conversion estimate",
     "allowance": "Remaining monthly conversions",
     "personalQuota": "This connection uses your provider’s quota.",
     "working": "Checking conversion decisions…",
-    "batch": "Questions queued by Reviteer",
     "recommended": "Recommended",
     "restartHint": "Clears this conversation and your answers so far. You can pick a different AI afterwards.",
     "whyAsked": "Why am I asked?",
@@ -936,7 +917,6 @@
       "Defer": "Postpones this and continues without it.",
       "ProposePartialExport": "Builds only what is already clear."
     },
-    "submitAnswer": "Submit answer",
     "stale": "Conversion inputs changed, so earlier answers no longer apply. Start over to review again.",
     "needsAdvanced": "Resolve the remaining decisions in Advanced.",
     "budgetError": "The estimate or allowance is unavailable. Check your connection or continue in Advanced.",
@@ -958,14 +938,8 @@
     "checkComplete": "Drawing check complete",
     "warningCount": "Warnings ({{count}})",
     "warningDetails": "Warning details",
-    "permissionTitle": "Allow AI review for this conversion?",
-    "permissionBody": "The AI provider receives a short list of issues Reviteer found and any notes you submit. Your drawing and Revit model stay on this computer.",
-    "permissionCancel": "Not now",
-    "permissionAllow": "Allow AI review",
     "send": "Send",
-    "addDrawing": "Add a CAD drawing to enable Send.",
     "localSendHelp": "You can check the drawing now. AI review starts after Revit connects.",
-    "sendEstimateHelp": "Select Send to start AI review using this estimate.",
     "openRevit": "Open Revit",
     "openingRevit": "Opening Revit…",
     "waitingForRevit": "Waiting for the Reviteer add-in to connect.",

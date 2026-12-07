@@ -12,9 +12,6 @@
     "theme": "المظهر",
     "language": "اللغة",
     "accountSettings": "الحساب والإعدادات",
-    "camera": "منفذ العرض",
-    "mode2d": "مخطط ثنائي الأبعاد",
-    "mode3d": "عرض ثلاثي الأبعاد",
     "languageEnglish": "English",
     "languageArabic": "العربية",
     "themeLight": "فاتح",
@@ -23,6 +20,9 @@
     "paneResizeGuided": "تغيير حجم لوحة المساعد"
   },
   "account": {
+    "signInFailed": "تعذّر إكمال طلب الحساب. تحقق من البيانات ثم حاول مرة أخرى.",
+    "signOutFailed": "تعذّر تسجيل الخروج. حاول مرة أخرى.",
+    "errorDetails": "التفاصيل التقنية",
     "title": "حساب Reviteer",
     "subtitle": "سجّل الدخول لعرض خطة DeepSeek المُدارة ورصيد المراجعات الشهري.",
     "checkingStatus": "جارٍ التحقق من حالة الحساب…",
@@ -51,18 +51,6 @@
     "reports": "التقارير",
     "settings": "الإعدادات"
   },
-  "placeholders": {
-    "standards": {
-      "title": "مدير ملفات المعايير",
-      "description": "تصل ملفات قواعد التحويل من CAD إلى Revit، وربط الطبقات، وتأكيد قواعد PDF في #33.",
-      "tag": "قادم في #33"
-    },
-    "reports": {
-      "title": "تقارير ضمان الجودة والامتثال",
-      "description": "تصل تقارير ضمان الجودة التفاعلية وتصدير PDF وHTML وJSON في #38.",
-      "tag": "قادم في #38"
-    }
-  },
   "errors": {
     "ipcTimeout": "لم يستجب المضيف في الوقت المحدد. حاول مرة أخرى.",
     "unexpected": "حدث خطأ ما. حاول مرة أخرى.",
@@ -70,6 +58,7 @@
   },
   "projectImport": {
     "sidebarLabel": "استيراد المشروع",
+    "partialExportApprovalRequired": "بعض المحتوى غير محسوم. سيوافق «قبول وبناء» صراحةً على تصدير جزئي لهذه المراجعة.",
     "collapseSidebar": "طي الشريط الجانبي",
     "expandSidebar": "توسيع الشريط الجانبي",
     "tabs": {
@@ -143,7 +132,6 @@
     "progressTitle": "تقدم البناء",
     "cancel": "إلغاء",
     "elapsed": "انقضى {{time}}",
-    "unhostedOpeningsSummary": "{{count}} فتحات غير مستضافة — تم تخطيها أو راجعها في الاستثناءات",
     "stages": {
       "Ingestion": "قراءة مخطط CAD والوحدات",
       "Geometry": "اكتشاف الجدران والفتحات",
@@ -219,7 +207,6 @@
       "datumExtracted": "دليل مستخرج",
       "datumProfileDefault": "افتراضي الملف",
       "sheetTitle": "الوحدات والمحاذاة",
-      "sheetDescription": "تحقق من دور الملف والوحدات وفحص المسافة المعلومة وتحويل المحاذاة قبل البناء.",
       "unitsSection": "الوحدات والمقياس الصريح",
       "detectedUnits": "الوحدة المكتشفة $INSUNITS: {{label}} (رمز {{code}})",
       "effectiveScale": "المقياس الفعلي: {{scale}} مم/وحدة",
@@ -243,6 +230,8 @@
       "knownCheckFailed": "فشل · المقياس {{implied}} مم/وحدة (فرق {{err}}%)",
       "transformSection": "المحاذاة والإحداثيات المشتركة",
       "levelNameLabel": "اسم المنسوب",
+      "levelNamePlaceholder": "المستوى 1",
+      "levelSummary": "{{name}} · {{elevation}} (الارتفاع {{height}})",
       "translationXLabel": "الإزاحة X (مم)",
       "translationYLabel": "الإزاحة Y (مم)",
       "elevationLabel": "الارتفاع Z (مم)",
@@ -251,7 +240,6 @@
       "decisionTitle": "قرار الوحدات والمحاذاة",
       "inspecting": "جارٍ فحص وحدات CAD ومراجع XREF والإحداثيات…",
       "statusVerified": "مُتحقق",
-      "statusNeedsInput": "يتطلب إجراءً",
       "statusRebased": "إعادة ضبط المسح",
       "statusBlocked": "المحاذاة محظورة",
       "sharedOrigin": "نقطة الأصل المشتركة: شرق {{x}} · شمال {{y}} · منسوب {{z}} مم",
@@ -290,8 +278,7 @@
       "resolveAction": "حل",
       "editRoleAction": "تعديل الدور",
       "uncertainRolesTitle": "أدوار مناطق غير مؤكدة — راجعها قبل البناء:",
-      "uncertainRoleBadge": "دور غير مؤكد",
-      "requireAlignmentToggle": "اشتراط محاذاة إحداثيات مُتحققة"
+      "uncertainRoleBadge": "دور غير مؤكد"
     }
   },
   "environmentHealth": {
@@ -382,19 +369,6 @@
       "fallback": "بديل ({{count}})",
       "ambiguous": "غامض ({{count}})",
       "deviation": "انحراف ({{count}})"
-    },
-    "reasons": {
-      "ready": "جاهز",
-      "unmapped": "غير معيّن",
-      "fallback": "بديل",
-      "ambiguous": "غامض",
-      "deviation": "انحراف"
-    },
-    "columns": {
-      "element": "العنصر",
-      "layer": "طبقة CAD",
-      "reason": "السبب",
-      "fix": "الإصلاح المقترح"
     },
     "tiers": {
       "tier1": "تعيين الطبقة",
@@ -508,7 +482,6 @@
     },
     "textLabels": {
       "heading": "النصوص والتسميات ({{count}})",
-      "reviewBadge": "{{count}} للمراجعة",
       "filterAll": "الكل ({{count}})",
       "filterReview": "للمراجعة ({{count}})",
       "filterNotes": "ملاحظات ({{count}})",
@@ -615,8 +588,6 @@
     }
   },
   "revit": {
-    "connected": "Revit 2027 متصل",
-    "notOpen": "Revit 2027 غير مفتوح",
     "guideTitle": "لم يتم الاتصال بـ Revit 2027 بعد",
     "guideNotRunningTitle": "برنامج Autodesk Revit {{version}} غير مفتوح",
     "guideNotRunningBody": "إضافة Reviteer مثبّتة. شغّل Revit {{version}} واختر 'التحميل دائماً' عند السؤال ثم أعد المحاولة.",
@@ -831,7 +802,19 @@
     "noPasses": "لم يُرجع البناء أعداد العناصر حسب المرحلة.",
     "noDiagnostics": "لم يسجل البناء تحذيرات أو أخطاء.",
     "error": "خطأ",
-    "warning": "تحذير"
+    "warning": "تحذير",
+    "reopening": "جارٍ إعادة الفتح والتحقق…",
+    "reopenPending": "أدلة النموذج المُعاد فتحه غير متاحة بعد. افتح النموذج للتحقق من الأعداد المحفوظة.",
+    "reopenUnavailable": "أدلة النموذج المُعاد فتحه غير متاحة لهذا البناء.",
+    "reopenedStatus": "تمت إعادة فتح النموذج المحفوظ والتحقق منه.",
+    "reopenFailedStatus": "تعذّرت إعادة فتح النموذج المحفوظ لضمان الجودة.",
+    "reopenQaUnavailable": "ضمان الجودة بعد إعادة الفتح غير متاح.",
+    "committed": "المعتمد",
+    "reopened": "المُعاد فتحه",
+    "delta": "الفرق",
+    "countChecksUnavailable": "مطابقة الأعداد بعد إعادة الفتح غير متاحة.",
+    "reopenedLevels": "المستويات المُعاد فتحها",
+    "levelsUnavailable": "أسماء المستويات وارتفاعاتها بعد إعادة الفتح غير متاحة."
   },
   "guided": {
     "aiChip": "الذكاء الاصطناعي: {{name}}",
@@ -863,7 +846,6 @@
     "modelSavedTitle": "تم حفظ النموذج",
     "viewReport": "عرض التقرير",
     "managedUnconfigured": "خدمة DeepSeek المُدارة غير مهيأة في هذا الإصدار. اختر ملف مفتاح API شخصي.",
-    "reviewCompleteNoQuestions": "اكتملت مراجعة الذكاء الاصطناعي — لا توجد أسئلة إضافية.",
     "runReview": "بدء مراجعة الذكاء الاصطناعي",
     "managedQuote": "تقدير خدمة الذكاء الاصطناعي المُدارة والحصة الشهرية",
     "answeredQuestions": "الأسئلة المجاب عنها ({{count}})",
@@ -897,13 +879,14 @@
     "retryReview": "إعادة محاولة مراجعة الذكاء الاصطناعي",
     "checkStatus": "تحقّق من الحالة",
     "buildingInRevit": "جارٍ البناء في Revit…",
-    "modelSaved": "تم حفظ النموذج: {{path}}",
     "prepareFailed": "تعذّر تجهيز المخطط للمراجعة بالذكاء الاصطناعي. تحقّق من المدخلات وحاول مجدداً.",
     "selectProfileOrOutput": "اختر ملف المكتب ومسار الحفظ لتفعيل الإرسال.",
     "clarifications": "أسئلة التوضيح",
+    "reviewDecision": "مراجعة القرار:",
+    "pendingDecisions": "قرارات تحتاج إلى مراجعة ({{count}})",
+    "completedHistory": "السجل المكتمل ({{count}})",
     "useAppLanguage": "استخدم لغة التطبيق ({{language}})",
     "mode": "وضع التحويل",
-    "simplified": "مبسّط",
     "advanced": "متقدّم",
     "prepare": "إعداد التحويل",
     "connection": "اتصال الذكاء الاصطناعي",
@@ -912,14 +895,12 @@
     "disconnected": "الاتصال ببرنامج Revit منقطع",
     "reconnectHelp": "افتح Revit لمتابعة المراجعة بالذكاء الاصطناعي.",
     "retryConnection": "تحقق من الاتصال",
-    "review": "مراجعة التحويل",
     "handoff": "المتابعة في الوضع المتقدّم",
     "retryCatalog": "إعادة تحميل اتصالات الذكاء الاصطناعي",
     "estimate": "التكلفة المقدّرة للتحويل",
     "allowance": "عمليات التحويل الشهرية المتبقية",
     "personalQuota": "يستخدم هذا الاتصال حصة حسابك لدى المزود.",
     "working": "جارٍ التحقق من قرارات التحويل…",
-    "batch": "أدرج Reviteer الأسئلة في قائمة الانتظار",
     "recommended": "موصى به",
     "restartHint": "يمسح هذه المحادثة وإجاباتك حتى الآن. يمكنك اختيار ذكاء اصطناعي مختلف بعد ذلك.",
     "whyAsked": "لماذا أُسأل؟",
@@ -936,7 +917,6 @@
       "Defer": "يؤجل هذا ويتابع بدونه.",
       "ProposePartialExport": "يبني ما هو واضح فقط."
     },
-    "submitAnswer": "إرسال الإجابة",
     "stale": "تغيّرت مدخلات التحويل، لذا لم تعد الإجابات السابقة صالحة. ابدأ من جديد لإعادة المراجعة.",
     "needsAdvanced": "عالج القرارات المتبقية في الوضع المتقدّم.",
     "budgetError": "التكلفة المقدّرة أو الحصة غير متاحة. تحقّق من الاتصال أو تابع في الوضع المتقدّم.",
@@ -958,14 +938,8 @@
     "checkComplete": "اكتمل فحص الرسم",
     "warningCount": "التحذيرات ({{count}})",
     "warningDetails": "تفاصيل التحذيرات",
-    "permissionTitle": "هل تسمح بمراجعة هذا التحويل بالذكاء الاصطناعي؟",
-    "permissionBody": "يتلقى المزوّد قائمة مختصرة بالمشكلات التي رصدها Reviteer وأي ملاحظات ترسلها. يبقى الرسم ونموذج Revit على هذا الجهاز.",
-    "permissionCancel": "ليس الآن",
-    "permissionAllow": "السماح بالمراجعة",
     "send": "إرسال",
-    "addDrawing": "أضف رسم CAD لتتمكّن من الإرسال.",
     "localSendHelp": "يمكنك فحص الرسم الآن. تبدأ مراجعة الذكاء الاصطناعي بعد اتصال Revit.",
-    "sendEstimateHelp": "اختر إرسال لبدء المراجعة وفق هذه التكلفة المقدّرة.",
     "openRevit": "فتح Revit",
     "openingRevit": "جارٍ فتح Revit…",
     "waitingForRevit": "في انتظار اتصال إضافة Reviteer.",

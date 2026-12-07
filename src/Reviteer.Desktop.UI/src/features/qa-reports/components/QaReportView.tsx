@@ -51,7 +51,7 @@ export function QaReportView() {
   const diagnosticMessages = [...new Set([...errors, ...warnings, ...advisoryMessages])];
   const diagnostics = diagnosticMessages.filter(matches);
   const number = new Intl.NumberFormat(i18n.resolvedLanguage);
-  const tr = (key: string, options?: { defaultValue?: string }) => t('qaReport.' + key, options);
+  const tr = (key: string) => t('qaReport.' + key);
 
   const columns = ['pass', 'planned', 'created', 'skipped'];
   function exportAs(format: QaExportFormat) {
@@ -98,7 +98,7 @@ export function QaReportView() {
                 if (localBuildAccepted && localBuild?.outputAvailable) reopenLocalQa.mutate();
                 else if (output) openModel.mutate(output);
               }}>
-                {reopenLocalQa.isPending ? tr('reopening', { defaultValue: 'Reopening and checking…' }) : tr('openModel')}
+                {reopenLocalQa.isPending ? tr('reopening') : tr('openModel')}
               </Button>
             )}
           </div>
@@ -117,21 +117,21 @@ export function QaReportView() {
         {localBuild && (
           <Card className="gap-3 p-4">
             <header className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-semibold">{tr('localBuild', { defaultValue: 'Build accounting' })}</h2>
+              <h2 className="font-semibold">{tr('accounting')}</h2>
               <Badge variant={localQa?.parityStatus.toLowerCase().includes('mismatch') ? 'destructive' : 'outline'}>
                 <bdi dir="auto">{localQa?.parityStatus ?? localBuild.outcomeKind}</bdi>
               </Badge>
             </header>
             <dl className="grid grid-cols-3 gap-2 text-sm">
-              <div><dt className="text-muted-foreground">{tr('planned', { defaultValue: 'Planned' })}</dt><dd className="tabular-nums">{number.format(localBuild.totalPlanned)}</dd></div>
-              <div><dt className="text-muted-foreground">{tr('created', { defaultValue: 'Created' })}</dt><dd className="tabular-nums">{number.format(localBuild.totalCreated)}</dd></div>
-              <div><dt className="text-muted-foreground">{tr('skipped', { defaultValue: 'Skipped' })}</dt><dd className="tabular-nums">{number.format(localBuild.totalSkipped)}</dd></div>
+              <div><dt className="text-muted-foreground">{tr('planned')}</dt><dd className="tabular-nums">{number.format(localBuild.totalPlanned)}</dd></div>
+              <div><dt className="text-muted-foreground">{tr('created')}</dt><dd className="tabular-nums">{number.format(localBuild.totalCreated)}</dd></div>
+              <div><dt className="text-muted-foreground">{tr('skipped')}</dt><dd className="tabular-nums">{number.format(localBuild.totalSkipped)}</dd></div>
             </dl>
             {!localQa ? (
               <p role="status" className="text-sm text-muted-foreground">
                 {localBuild.outputAvailable
-                  ? tr('reopenPending', { defaultValue: 'Reopened model evidence is not available yet. Open the model to verify saved counts.' })
-                  : tr('reopenUnavailable', { defaultValue: 'Reopened model evidence is unavailable for this build.' })}
+                  ? tr('reopenPending')
+                  : tr('reopenUnavailable')}
               </p>
             ) : (
               <div className="space-y-3">
@@ -139,10 +139,10 @@ export function QaReportView() {
                   <div className="overflow-hidden rounded-md border border-border">
                     <Table>
                       <TableHeader><TableRow>
-                        <TableHead className="text-start">{tr('category', { defaultValue: 'Category' })}</TableHead>
-                        <TableHead className="text-start">{tr('committed', { defaultValue: 'Committed' })}</TableHead>
-                        <TableHead className="text-start">{tr('reopened', { defaultValue: 'Reopened' })}</TableHead>
-                        <TableHead className="text-start">{tr('delta', { defaultValue: 'Delta' })}</TableHead>
+                        <TableHead className="text-start">{tr('category')}</TableHead>
+                        <TableHead className="text-start">{tr('committed')}</TableHead>
+                        <TableHead className="text-start">{tr('reopened')}</TableHead>
+                        <TableHead className="text-start">{tr('delta')}</TableHead>
                       </TableRow></TableHeader>
                       <TableBody>{localQa.countChecks.map((check) => (
                         <TableRow key={check.category}>
@@ -155,11 +155,11 @@ export function QaReportView() {
                     </Table>
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">{tr('countChecksUnavailable', { defaultValue: 'Reopened count reconciliation is unavailable.' })}</p>
+                  <p className="text-sm text-muted-foreground">{tr('countChecksUnavailable')}</p>
                 )}
                 {localQa.reopenedLevels?.length ? (
                   <section className="space-y-1">
-                    <h3 className="text-sm font-medium">{tr('reopenedLevels', { defaultValue: 'Reopened levels' })}</h3>
+                    <h3 className="text-sm font-medium">{tr('reopenedLevels')}</h3>
                     <ul className="space-y-1 text-sm">
                       {localQa.reopenedLevels.map((level) => (
                         <li key={`${level.name}:${level.elevationMm}`} className="flex justify-between gap-3">
@@ -170,7 +170,7 @@ export function QaReportView() {
                     </ul>
                   </section>
                 ) : (
-                  <p className="text-sm text-muted-foreground">{tr('levelsUnavailable', { defaultValue: 'Reopened level names and elevations are unavailable.' })}</p>
+                  <p className="text-sm text-muted-foreground">{tr('levelsUnavailable')}</p>
                 )}
                 {localQa.discrepancies.length > 0 && (
                   <Alert variant="destructive"><AlertDescription>

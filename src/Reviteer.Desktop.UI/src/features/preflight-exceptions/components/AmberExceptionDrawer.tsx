@@ -417,7 +417,7 @@ export function AmberExceptionDrawer() {
                 data-testid="toggle-mapping-editor"
                 aria-expanded={editorOpen}
                 onClick={() => setEditorOpen(!editorOpen)}
-                className="gap-1 text-[11px]"
+                className="gap-1 text-xs"
               >
                 <SlidersHorizontal className="size-3" aria-hidden="true" />
                 <span>{editorOpen ? t('preflight.hideEditor') : t('preflight.showEditor')}</span>
@@ -634,7 +634,7 @@ export function AmberExceptionDrawer() {
                 size="xs"
                 variant="ghost"
                 onClick={() => setEditorOpen(false)}
-                className="h-6 gap-1 text-[11px]"
+                className="h-6 gap-1 text-xs"
               >
                 <ChevronDown className="size-3" aria-hidden="true" />
                 <span>{t('preflight.hideEditor')}</span>
@@ -689,7 +689,7 @@ export function AmberExceptionDrawer() {
               <Badge
                 variant="secondary"
                 data-testid="build-included-count"
-                className="shrink-0 font-mono text-[11px] tabular-nums"
+                className="shrink-0 font-mono text-xs tabular-nums"
               >
                 {totalScopeCount !== null
                   ? t('preflight.includedOfTotal', { included: includedCount, total: totalScopeCount })

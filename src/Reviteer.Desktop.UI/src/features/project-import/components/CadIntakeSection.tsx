@@ -250,7 +250,7 @@ export function CadIntakeSection() {
       {files.length > 0 && (
         <div className="space-y-1 rounded-md border border-border bg-muted px-2.5 py-1.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={outputPath}>
+            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={outputPath}>
               {t('projectImport.outputTarget', { path: outputPath })}
             </span>
             {isNativeHost() && (
@@ -258,7 +258,7 @@ export function CadIntakeSection() {
                 type="button"
                 variant="link"
                 size="xs"
-                className="h-auto shrink-0 p-0 text-[11px]"
+                className="h-auto shrink-0 p-0 text-xs"
                 disabled={isBusy || browseOutputMutation.isPending}
                 onClick={() => browseOutputMutation.mutate(outputPath)}
               >
@@ -267,13 +267,13 @@ export function CadIntakeSection() {
             )}
           </div>
           {autoRenamedFrom && (
-            <p className="text-[11px] text-status-amber">
+            <p className="text-xs text-status-amber">
               {t('projectImport.outputPreservedExisting', { existing: autoRenamedFrom })}
             </p>
           )}
           {outputExists && overwriteApprovedPath !== outputPath && (
             <div role="group" aria-label={t('projectImport.outputConflictTitle')} className="space-y-1.5">
-              <p className="text-[11px] text-status-amber">
+              <p className="text-xs text-status-amber">
                 {t('projectImport.outputConflict', { name: splitOutputPath(outputPath).name })}
               </p>
               <div className="flex flex-wrap gap-1.5">
@@ -304,7 +304,7 @@ export function CadIntakeSection() {
             </div>
           )}
           {outputExists && overwriteApprovedPath === outputPath && (
-            <p className="text-[11px] text-status-amber">{t('projectImport.overwriteApproved')}</p>
+            <p className="text-xs text-status-amber">{t('projectImport.overwriteApproved')}</p>
           )}
           {browseOutputMutation.isError && (
             <OutputPickerErrorAlert
