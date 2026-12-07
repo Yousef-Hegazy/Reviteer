@@ -9,6 +9,25 @@ public static class LayerSuggestions
     public static bool IsSupportedCategory(string? category) =>
         category is "Walls" or "Doors" or "Windows" or "Columns" or "Floors" or "Roofs" or "Shafts" or "Stairs" or "Rooms";
 
+    /// <summary>Suggestion categories the AI/user may also propose for a layer in addition to <see cref="SupportedRevitCategories"/>.</summary>
+    public const string HeightAnnotationsCategory = "HeightAnnotations";
+
+    /// <summary>Name-based suggestion, overridden by what is actually drawn when the name is not conclusive.</summary>
+    public static string Classify(string layer, LayerContentHint? content)
+    {
+        var byName = Classify(layer);
+        if (content is null || content.Kind == LayerContentKind.None || byName is not ("Review" or "Ignore")) return byName;
+        return content.Kind switch
+        {
+            LayerContentKind.HeightAnnotations => HeightAnnotationsCategory,
+            LayerContentKind.RoomLabels => "Rooms",
+            LayerContentKind.Walls => "Walls",
+            LayerContentKind.Doors => "Doors",
+            LayerContentKind.Windows => "Windows",
+            _ => byName
+        };
+    }
+
     public static string Classify(string layer)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(layer);

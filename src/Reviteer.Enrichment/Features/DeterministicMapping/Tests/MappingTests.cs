@@ -105,6 +105,61 @@ public sealed class MappingTests
         await Assert.ThrowsAsync<JsonException>(() => new FirmProfileLoader().LoadAsync(bad));
     }
 
+    private static CadEntity Text(string id, string layer, string text, double x = 0, double y = 0) =>
+        new(id, layer, "TEXT", [new Point3(x, y, 0)], text);
+    private static CadEntity Line(string id, string layer, double x1, double y1, double x2, double y2) =>
+        new(id, layer, "LINE", [new Point3(x1, y1, 0), new Point3(x2, y2, 0)]);
+
+    [Fact]
+    public void ContentClassifierRecognisesHeightTextsRegardlessOfLayerName()
+    {
+        var entities = new[] { Text("1", "XYZ", "3.20"), Text("2", "XYZ", "2.90"), Text("3", "XYZ", "H=3.00 m"), Text("4", "XYZ", "3,10") };
+        var hint = LayerContentClassifier.Classify(entities);
+        Assert.Equal(LayerContentKind.HeightAnnotations, hint.Kind);
+        Assert.Equal("HeightAnnotations", LayerSuggestions.Classify("XYZ", hint));
+        Assert.Equal("Ignore", LayerSuggestions.Classify("A-ANNO-TEXT", LayerContentHint.None));
+        Assert.Equal("HeightAnnotations", LayerSuggestions.Classify("A-ANNO-TEXT", hint));
+        Assert.Equal(LayerContentKind.None, LayerContentClassifier.Classify([Text("1", "L", "150"), Text("2", "L", "99"), Text("3", "L", "12.5")]).Kind);
+    }
+
+    [Fact]
+    public void ContentClassifierRecognisesRoomLabelsInsideClosedRegions()
+    {
+        var room = new CadEntity("r1", "ROOMS", "LWPOLYLINE", [new(0, 0, 0), new(5000, 0, 0), new(5000, 4000, 0), new(0, 4000, 0)]) { IsClosed = true };
+        var labels = new[] { Text("a", "LBL", "Kitchen", 2000, 2000), Text("b", "LBL", "Bath", 1000, 1000), Text("c", "LBL", "غرفة", 3000, 3000) };
+        var regions = new[] { room.Points };
+        Assert.Equal(LayerContentKind.RoomLabels, LayerContentClassifier.Classify(labels, null, regions).Kind);
+        Assert.Equal(LayerContentKind.None, LayerContentClassifier.Classify(labels, null, null).Kind);
+    }
+
+    [Fact]
+    public void ContentClassifierRecognisesParallelPairsAtWallSpacing()
+    {
+        var walls = new List<CadEntity>();
+        for (var i = 0; i < 3; i++)
+        {
+            walls.Add(Line($"a{i}", "XW", 0, i * 3000, 4000, i * 3000));
+            walls.Add(Line($"b{i}", "XW", 0, i * 3000 + 200, 4000, i * 3000 + 200));
+        }
+        var hint = LayerContentClassifier.Classify(walls);
+        Assert.Equal(LayerContentKind.Walls, hint.Kind);
+        var stats = ParallelPairAnalyzer.Analyze(walls);
+        Assert.Equal(200, stats.MedianSpacingMm, 1);
+        var far = walls.Select((e, i) => i % 2 == 0 ? e : Line(e.Id, "XW", 0, 10_000 + i * 2000, 4000, 10_000 + i * 2000)).ToArray();
+        Assert.NotEqual(LayerContentKind.Walls, LayerContentClassifier.Classify(far).Kind);
+    }
+
+    [Fact]
+    public void ContentClassifierRecognisesDoorAndWindowBlocks()
+    {
+        var door = new CadBlock("D1", [Line("l", "0", 0, 0, 900, 0), new CadEntity("arc", "0", "ARC", [new(0, 0, 0)])], []);
+        var window = new CadBlock("W1", [Line("a", "0", 0, 0, 1200, 0), Line("b", "0", 0, 100, 1200, 100), Line("c", "0", 0, 200, 1200, 200)], []);
+        var blocks = new Dictionary<string, CadBlock> { ["D1"] = door, ["W1"] = window };
+        CadEntity Insert(string id, string layer, string block) => new(id, layer, "INSERT", [new(0, 0, 0)], BlockName: block);
+        Assert.Equal(LayerContentKind.Doors, LayerContentClassifier.Classify([Insert("1", "Q", "D1"), Insert("2", "Q", "D1")], blocks).Kind);
+        Assert.Equal(LayerContentKind.Windows, LayerContentClassifier.Classify([Insert("1", "Q", "W1")], blocks).Kind);
+    }
+
     private static MemoryStream StreamOf(string json) => new(Encoding.UTF8.GetBytes(json));
 }
 #endif

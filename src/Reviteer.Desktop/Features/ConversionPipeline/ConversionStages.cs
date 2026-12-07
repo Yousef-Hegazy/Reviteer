@@ -564,6 +564,8 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             .Concat(textResult.Warnings)
             .ToArray();
         var mappingsByLayer = mappings.ToDictionary(m => m.Layer, StringComparer.OrdinalIgnoreCase);
+        var contentHints = LayerContentIndex.Build(activeEntities, combinedBlocks,
+            mappings.Where(m => m.IsUnmapped).Select(m => m.Layer));
         var preflightInputs = activeEntities.Where(entity => Category(entity) != "Ignore").Select(entity =>
         {
             var mapping = mappingsByLayer[entity.Layer];
@@ -572,7 +574,7 @@ public sealed class ConversionStages(ICadIngestionProvider ingestion, IFirmProfi
             var activeCategory = Category(entity);
             var isSupportedProfileCategory = activeCategory is "WallsExterior" or "WallsInterior" or "WallsBoundary" or "CurtainWalls" or "Doors" or "Windows" or "Columns" or "Slabs" or "Roofs" or "Shafts" or "Stairs" or "Rooms" or "TextNotes" or "Ignore";
             var suggestedCategory = mapping.IsUnmapped
-                ? LayerSuggestions.Classify(mapping.Layer)
+                ? LayerSuggestions.Classify(mapping.Layer, contentHints.GetValueOrDefault(mapping.Layer))
                 : activeCategory switch
                 {
                     "WallsInterior" or "WallsExterior" or "WallsBoundary" or "CurtainWalls" => "Walls",
