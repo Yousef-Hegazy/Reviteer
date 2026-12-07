@@ -53,6 +53,9 @@ public sealed record RevitBuildPassProgress(string PassName, int PassIndex, int 
 public sealed record RevitBuildPassSummary(string PassName, int CreatedCount, long ElapsedMs, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, int PlannedCount = 0, int SkippedCount = 0);
 public sealed record RevitBuildElementEvidence(string ModelId, string Category, string? LevelId, IReadOnlyList<string> SourceIds,
     string? SourceLayer, string? SelectedFamilyOrType, long? CreatedElementId, string? ActualFamily, string? ActualType, bool? VerifiedInSavedModel = null);
+/// <summary>Structured conversion warning: a stable machine code plus the host's English message and subject (layer, id, ...).</summary>
+public sealed record ConversionWarning(string Code, string Message, string? Subject = null);
+
 public sealed record BuildRevitModelResponse(bool Succeeded, string? OutputRvtPath, IReadOnlyList<RevitBuildPassSummary> Passes, IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors, long ElapsedMs, BuildOutcome Outcome = BuildOutcome.Failed, IReadOnlyList<RevitBuildElementEvidence>? ElementEvidence = null);
 public sealed record OpenRevitDocumentRequest(
     string Path,

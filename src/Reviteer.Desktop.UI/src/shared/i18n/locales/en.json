@@ -151,6 +151,37 @@
       "RevitBridge": "Sending Model to Revit"
     },
     "rulesReadonlyHint": "Read-only profile preview. Full rule editing arrives in Standards Manager.",
+    "warningCodes": {
+      "unmapped_layer": {
+        "group": "{{count}} unmapped layers",
+        "item": "Layer not mapped: {{subject}}"
+      },
+      "unhosted_opening": {
+        "group": "{{count}} openings without a wall",
+        "item": "Opening {{subject}} has no host wall"
+      },
+      "ambiguous_host": {
+        "group": "{{count}} openings with unclear host wall",
+        "item": "Opening {{subject}} matches several walls"
+      },
+      "dropped_entity": {
+        "group": "{{count}} drawing items skipped",
+        "item": "Drawing item {{subject}} was skipped"
+      },
+      "curved_skipped": {
+        "group": "{{count}} curved items skipped",
+        "item": "Curved item skipped: {{subject}}"
+      },
+      "defaulted": {
+        "group": "{{count}} defaults applied"
+      },
+      "other": {
+        "group": "{{count}} other notes"
+      }
+    },
+    "warningMoreCount": "+{{count}} more",
+    "warningViewAll": "View all ({{count}})",
+    "warningSheetTitle": "Conversion warnings",
     "defaultsHeading": "Key Defaults",
     "layerMappingsHeading": "Layer Mappings",
     "groundFloorHeight": "Ground Floor Height",
@@ -227,6 +258,35 @@
       "trueNorth": "True North: {{deg}}°",
       "xrefSummary": "XREFs: {{resolved}}/{{total}} resolved",
       "blockingTitle": "Build blocked until coordination is resolved:",
+      "unitStatus": {
+        "Verified": "Units verified",
+        "ExplicitOverride": "Units set by you",
+        "KnownDistanceVerified": "Units verified",
+        "UnitlessNeedsScale": "Units need a scale",
+        "ContradictoryUnits": "Units conflict"
+      },
+      "alignmentStatus": {
+        "Resolved": "aligned",
+        "Rebased": "re-centered",
+        "Unresolved": "alignment needs review",
+        "Blocked": "alignment blocked"
+      },
+      "alignmentMethods": {
+        "Identity": "No shift needed",
+        "DatumSheet": "Datum sheet",
+        "XrefInsert": "External reference position",
+        "ExplicitTransform": "Your transform",
+        "RegionBounds": "Drawing regions"
+      },
+      "summaryOk": "Units and alignment OK",
+      "summaryRebased": "Units OK, drawing re-centered",
+      "summaryUncertain": "Units OK, some regions need review",
+      "summaryBlocked": "Units or alignment need your attention",
+      "reviewDetails": "Review details",
+      "detailsTitle": "Units and alignment details",
+      "detailsDescription": "The evidence the converter used for each drawing.",
+      "evidenceUnits": "Units",
+      "evidenceAlignment": "Alignment",
       "resolveAction": "Resolve",
       "editRoleAction": "Edit role",
       "uncertainRolesTitle": "Uncertain region roles — review before Build:",
@@ -262,6 +322,7 @@
     "plan": "2D Plan",
     "bim": "3D BIM",
     "fit": "Fit",
+    "viewMenu": "View",
     "grid": "Grid",
     "xref": "XREF",
     "labels": "Labels",

@@ -141,6 +141,24 @@ describe('ViewportCanvas states, worker errors, and stale response handling', ()
     expect(screen.queryByTestId('viewport-scene')).not.toBeInTheDocument();
   });
 
+  it('renders an in-flow info header without a made-up scale and groups view toggles in one menu (FE-17, FE-18)', async () => {
+    vi.spyOn(photinoBridge, 'invoke').mockResolvedValue(null);
+    renderViewport();
+    await screen.findByTestId('viewport-state-empty');
+
+    expect(screen.queryByText(/1:50/)).not.toBeInTheDocument();
+    const header = screen.getByText(/COORDS/).parentElement!.parentElement!;
+    expect(header.className).not.toContain('absolute');
+
+    for (const name of ['Grid', 'XREF', 'Labels']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    fireEvent.keyDown(screen.getByRole('button', { name: 'View' }), { key: 'Enter' });
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Grid' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'XREF' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Labels' })).toBeInTheDocument();
+  });
+
   it('offers an Add drawing call to action in the empty viewer', async () => {
     vi.spyOn(photinoBridge, 'invoke').mockResolvedValue(null);
     useProjectImportStore.setState({ files: [] });

@@ -1,5 +1,11 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, Compass, GitBranch, Loader2 } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  CoordinationEvidenceSheet,
+  isUnitOk,
+  useFileStatusText,
+} from '@/features/project-import/components/CoordinationEvidenceSheet';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
@@ -14,6 +20,8 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
   const files = useProjectImportStore((s) => s.files);
   const decision = useProjectImportStore((s) => s.coordinationDecision);
   const setEditingId = useProjectImportStore((s) => s.setEditingCoordinationFileId);
+  const fileStatusText = useFileStatusText();
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   if (files.length === 0) {
     return null;
@@ -81,13 +89,26 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
         </Badge>
       </div>
 
+      <div className="flex items-center justify-between gap-2" data-testid="coordination-summary-line">
+        <p className="min-w-0 text-sm font-medium text-foreground">
+          {!decision.canBuild
+            ? t('projectImport.coordination.summaryBlocked')
+            : decision.alignmentStatus === 'Rebased'
+              ? t('projectImport.coordination.summaryRebased')
+              : uncertainRegions.length > 0
+                ? t('projectImport.coordination.summaryUncertain')
+                : t('projectImport.coordination.summaryOk')}
+        </p>
+        <Button type="button" size="xs" variant="outline" className="shrink-0" onClick={() => setDetailsOpen(true)}>
+          {t('projectImport.coordination.reviewDetails')}
+        </Button>
+      </div>
+      <CoordinationEvidenceSheet decision={decision} open={detailsOpen} onOpenChange={setDetailsOpen} />
+
       <ul className="space-y-1">
         {decision.files.map((summary) => {
           const queued = files.find((f) => f.path.toLowerCase() === summary.path.toLowerCase());
-          const unitOk =
-            summary.unitStatus !== 'UnitlessNeedsScale' &&
-            summary.unitStatus !== 'ContradictoryUnits' &&
-            summary.blockingReasons.length === 0;
+          const unitOk = isUnitOk(summary);
           return (
             <li
               key={summary.fileId}
@@ -97,8 +118,8 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
                 <p className="truncate font-medium text-foreground">
                   {`${summary.fileName} · ${t(`projectImport.coordination.roles.${summary.role}`)}`}
                 </p>
-                <p className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {summary.unitEvidence} · {summary.alignmentMethod}
+                <p className="truncate text-xs text-muted-foreground">
+                  {fileStatusText(summary)}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">

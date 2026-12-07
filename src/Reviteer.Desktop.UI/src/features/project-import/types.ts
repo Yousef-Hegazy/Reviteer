@@ -5,6 +5,7 @@ import type {
   CadCoordinationDecision,
   CadFileCoordinationOverride,
   CadFileRole,
+  ConversionWarning,
   FirmProfile,
 } from '@/shared/contracts/generated';
 
@@ -83,6 +84,7 @@ export interface ConversionResultPayload {
   readonly advisories?: readonly ComplianceAdvisory[];
   readonly sources?: readonly QaSourceEvidence[];
   readonly warnings: readonly string[];
+  readonly warningItems?: readonly ConversionWarning[];
 }
 
 export type ConversionOutcomeKind =
@@ -107,6 +109,7 @@ export interface ConversionJobSnapshot {
 export interface ValidationOutcome {
   readonly valid: boolean;
   readonly warnings: readonly string[];
+  readonly warningItems?: readonly ConversionWarning[];
   readonly errors: readonly string[];
   readonly revision?: number;
   readonly fingerprint?: string;

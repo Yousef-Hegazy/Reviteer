@@ -180,14 +180,16 @@ describe('ViewportLabelsOverlay', () => {
     expect(useViewportStore.getState().selected).toBe('ins-1');
 
     // Toggle Labels off -> overlay unmounts cleanly
-    const labelsToggle = screen.getByRole('button', { name: 'Labels' });
-    expect(labelsToggle).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(labelsToggle);
-    expect(labelsToggle).toHaveAttribute('aria-pressed', 'false');
+    const toggleLabelsInViewMenu = () => {
+      fireEvent.keyDown(screen.getByRole('button', { name: 'View' }), { key: 'Enter' });
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Labels' }));
+    };
+    toggleLabelsInViewMenu();
+    expect(useViewportStore.getState().labels).toBe(false);
     expect(screen.queryByTestId('viewport-labels-overlay')).not.toBeInTheDocument();
 
     // Toggle Labels back on -> overlay returns
-    fireEvent.click(labelsToggle);
+    toggleLabelsInViewMenu();
     expect(await screen.findByTestId('viewport-labels-overlay')).toBeInTheDocument();
   });
 });

@@ -57,7 +57,8 @@ public sealed record LocalBuildStatusResult(
     IReadOnlyList<string> Warnings,
     IReadOnlyList<string> Errors,
     bool WarningsTruncated,
-    bool ErrorsTruncated);
+    bool ErrorsTruncated,
+    IReadOnlyList<ConversionWarning>? WarningItems = null);
 
 public sealed record LocalBuildCancelResult(string JobId, string Status, bool Cancelled);
 

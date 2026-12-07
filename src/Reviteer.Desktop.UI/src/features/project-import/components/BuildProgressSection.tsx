@@ -3,14 +3,12 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
-  ChevronDown,
   Clock,
   ExternalLink,
   Loader2,
   XCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import {
   useLaunchRevitMutation,
   useRegisterRevitAddinMutation,
@@ -27,13 +25,14 @@ import { NoMappedLayersAlert } from '@/features/project-import/components/NoMapp
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
 import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import { Badge } from '@/shared/ui/badge';
+import { WarningSummary } from '@/features/project-import/components/WarningSummary';
+import { countWarningsByCode } from '@/features/project-import/warningGroups';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { isNativeHost } from '@/shared/bridge/photinoBridge';
 import type { PipelineStageItem } from '@/features/project-import/types';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 import { Progress } from '@/shared/ui/progress';
 
 function formatElapsed(elapsedMs: number): string {
@@ -87,6 +86,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
   const percent = useProjectImportStore((s) => s.percent);
   const stages = useProjectImportStore((s) => s.stages);
   const warnings = useProjectImportStore((s) => s.warnings);
+  const warningItems = useProjectImportStore((s) => s.warningItems);
   const error = useProjectImportStore((s) => s.error);
   const outputPath = useProjectImportStore((s) => s.outputPath);
   const outputFileExistsOnDisk = useProjectImportStore((s) => s.outputFileExistsOnDisk);
@@ -114,11 +114,8 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
   const revit = useRevitStatus();
   const revitInfo = revit.data ?? jobRevitAvailability;
   const revitVersion = revitInfo?.preferredVersion ?? '2027';
-  const unmapped = warnings.filter(w => w.startsWith('Unmapped layer:'));
-  const unhostedOpenings = warnings.filter(w => w.startsWith('Unhosted opening:'));
-  const remainingWarnings = warnings.filter(w => !w.startsWith('Unmapped layer:') && !w.startsWith('Unhosted opening:'));
-  const defaultedWarnings = remainingWarnings.filter((warning) => /\b(default(?:ed)?|assumption)\b/i.test(warning));
-  const otherWarnings = remainingWarnings.filter((warning) => !defaultedWarnings.includes(warning));
+  const unmappedCount = countWarningsByCode(warnings, warningItems, 'unmapped_layer');
+  const unhostedOpeningCount = countWarningsByCode(warnings, warningItems, 'unhosted_opening');
 
   if (jobStatus === 'idle') {
     return null;
@@ -144,8 +141,8 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
     buildSucceeded &&
     (lastResult?.build.outcome === 'Partial' || localOutcome.includes('partial') || (localBuildStatus?.totalSkipped ?? 0) > 0 ||
       passes.some((p) => p.skippedCount > 0) ||
-      unmapped.length > 0 ||
-      unhostedOpenings.length > 0);
+      unmappedCount > 0 ||
+      unhostedOpeningCount > 0);
   const isUsableBuild =
     jobStatus === 'completed' && buildSucceeded && !isPartialBuild;
 
@@ -161,58 +158,6 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
           : jobStatus === 'failed' || jobStatus === 'cancelled'
             ? 'bg-status-red'
             : 'bg-primary';
-
-  const warningDetails = (
-    <div className="space-y-2">
-      {unmapped.length > 0 && (
-        <section className="space-y-1.5 rounded-md border border-status-amber-border bg-card p-2">
-          <h4 className="font-semibold">{t('projectImport.layerMappingsHeading')} ({unmapped.length})</h4>
-          <ul className="space-y-1">
-            {unmapped.map((warning) => <li key={warning} className="whitespace-normal break-words"><bdi dir="auto">{warning}</bdi></li>)}
-          </ul>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            className="h-auto max-w-full whitespace-normal break-words py-1 text-start"
-            onClick={() => usePreflightStore.getState().setDrawerOpen(true)}
-          >
-            {t('preflight.reviewLayers', { count: unmapped.length })}
-          </Button>
-        </section>
-      )}
-      {unhostedOpenings.length > 0 && (
-        <section className="space-y-1 rounded-md border border-status-amber-border bg-card p-2">
-          <h4 className="font-semibold">{t('projectImport.warningGroupUnhosted', {
-            count: unhostedOpenings.length,
-            defaultValue: `Unhosted openings (${unhostedOpenings.length})`,
-          })}</h4>
-          <p className="whitespace-normal break-words">
-            {t('projectImport.unhostedOpeningsSummary', { count: unhostedOpenings.length })}
-          </p>
-        </section>
-      )}
-      {defaultedWarnings.length > 0 && (
-        <section className="space-y-1 rounded-md border border-status-amber-border bg-card p-2">
-          <h4 className="font-semibold">{t('projectImport.defaultsHeading')} ({defaultedWarnings.length})</h4>
-          <ul className="space-y-1">
-            {defaultedWarnings.map((warning) => <li key={warning} className="whitespace-normal break-words"><bdi dir="auto">{warning}</bdi></li>)}
-          </ul>
-        </section>
-      )}
-      {otherWarnings.length > 0 && (
-        <section className="space-y-1 rounded-md border border-status-amber-border bg-card p-2">
-          <h4 className="font-semibold">{t('projectImport.warningGroupOther', {
-            count: otherWarnings.length,
-            defaultValue: `Other notes (${otherWarnings.length})`,
-          })}</h4>
-          <ul className="space-y-1">
-            {otherWarnings.map((warning) => <li key={warning} className="whitespace-normal break-words"><bdi dir="auto">{warning}</bdi></li>)}
-          </ul>
-        </section>
-      )}
-    </div>
-  );
 
   return (
     <section
@@ -399,24 +344,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
         ))}
       </ul>}
 
-      {warnings.length > 0 && (
-        <Collapsible className="rounded-md border border-status-amber-border bg-status-amber-bg text-status-amber">
-          <CollapsibleTrigger asChild>
-            <Button type="button" variant="ghost" size="sm"
-              className="group h-auto w-full justify-start whitespace-normal px-2 py-1.5 text-start text-xs text-status-amber">
-              <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1">{t('guided.warningCount', { count: warnings.length })}</span>
-              <ChevronDown className="size-3.5 shrink-0 group-data-[state=open]:rotate-180" aria-hidden="true" />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="border-t border-status-amber-border p-2 text-xs">
-            <div role="region" aria-label={t('guided.warningDetails')} tabIndex={0}
-              className="max-h-32 space-y-2 overflow-y-auto overscroll-contain focus-visible:outline-ring">
-              {warningDetails}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+      <WarningSummary warnings={warnings} items={warningItems} />
 
       {error === 'REVIT_NOT_CONNECTED' && <div className="min-w-0 space-y-2 rounded-md border bg-card p-3 text-xs">
         {revitInfo?.state === 'addin_not_registered' || revitInfo?.state === 'addin_assembly_missing' ? (
