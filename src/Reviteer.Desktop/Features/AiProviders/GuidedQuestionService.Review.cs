@@ -156,9 +156,16 @@ public sealed partial class GuidedQuestionService
                 CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
                     preflight.BuildSummary.BuildableGeometryCount, false, GuidedIntentReason.BuildPlanUnavailable), null, progress);
         if (fullBuildBlocked)
-            return PublishSimplifiedRecovery(intent, GuidedIntentReason.EvidenceRequired,
+        {
+            // Nothing is unresolved, so what remains is content the builder cannot use (dropped geometry, ignored
+            // layers). No answer or AI turn can change that: offer "Build what is ready" (still needs explicit consent).
+            intent.Session.ProposePartialExport();
+            lock (intent.Sync) intent.BuildScope = GuidedBuildScopeState.PartialExportProposed;
+            return PublishSimplifiedRecovery(intent, GuidedIntentReason.PartialExportApprovalRequired,
                 CreateFirstRecoveryBlocker(intent, current, preflightEvidence, mappingEvidence,
-                    preflight.BuildSummary.BuildableGeometryCount, true, GuidedIntentReason.EvidenceRequired), null, progress);
+                    preflight.BuildSummary.BuildableGeometryCount, true, GuidedIntentReason.EvidenceRequired),
+                CreatePartialExportProposal(current, preflight, mappingEvidence, localReview), progress);
+        }
         if (partialProposal is not null)
             return PublishSimplifiedRecovery(intent, GuidedIntentReason.PartialExportApprovalRequired,
                 null, partialProposal, progress);
@@ -232,6 +239,8 @@ public sealed partial class GuidedQuestionService
     private static int CountUnresolvedMappings(ConversionPreview current) => current.Diagnostics
         .Where(diagnostic => diagnostic.Severity == PreflightSeverity.Amber &&
             diagnostic.ReasonCode != PreflightReasonCodes.FallbackFamily &&
+            // A deviation is geometry the builder dropped for its (already chosen) category, not a mapping decision.
+            diagnostic.ReasonCode != PreflightReasonCodes.Deviation &&
             !string.Equals(diagnostic.SuggestedRemappings.FirstOrDefault()?.Category, "Ignore", StringComparison.OrdinalIgnoreCase))
         .Select(diagnostic => diagnostic.ElementId)
         .Distinct(StringComparer.Ordinal)

@@ -11,15 +11,16 @@ public sealed class ConversionQuestionsTests
     public void BatchAndStreamShareTheRetryCap()
     {
         var intent = new ConversionQuestionSession();
-        for (var order = 1; order <= 5; order++)
+        const int limit = ConversionQuestionSession.QuestionLimit;
+        for (var order = 1; order <= limit; order++)
         {
             Assert.Single(intent.Accept(Question(order), incremental: true, EvidenceIds));
         }
 
         Assert.Empty(intent.Accept(Question(1), incremental: true, EvidenceIds));
         Assert.True(intent.Answer("decision-1", "verify"));
-        Assert.Empty(intent.Accept($$"""{"version":1,"questions":[{{Question(6)}}]}""", incremental: false, EvidenceIds));
-        Assert.Equal(5, intent.GetHistory().Count);
+        Assert.Empty(intent.Accept($$"""{"version":1,"questions":[{{Question(limit + 1)}}]}""", incremental: false, EvidenceIds));
+        Assert.Equal(limit, intent.GetHistory().Count);
     }
 
     [Fact]
@@ -66,10 +67,11 @@ public sealed class ConversionQuestionsTests
     public void OverflowBeyondTheLimitIsTraced()
     {
         var session = new ConversionQuestionSession();
-        var payload = $$"""{"version":1,"questions":[{{SimpleQuestion(1)}},{{SimpleQuestion(2)}},{{SimpleQuestion(3)}},{{SimpleQuestion(4)}},{{SimpleQuestion(5)}},{{SimpleQuestion(6)}}]}""";
+        const int limit = ConversionQuestionSession.QuestionLimit;
+        var payload = $$"""{"version":1,"questions":[{{string.Join(",", Enumerable.Range(1, limit + 1).Select(order => SimpleQuestion(order)))}}]}""";
 
-        Assert.Equal(5, session.Accept(payload, incremental: false, EvidenceIds).Count);
-        Assert.Contains(session.DrainDiagnostics(), note => note.Contains("'q6'", StringComparison.Ordinal) && note.Contains("limit", StringComparison.Ordinal));
+        Assert.Equal(limit, session.Accept(payload, incremental: false, EvidenceIds).Count);
+        Assert.Contains(session.DrainDiagnostics(), note => note.Contains($"'q{limit + 1}'", StringComparison.Ordinal) && note.Contains("limit", StringComparison.Ordinal));
         Assert.Empty(session.DrainDiagnostics());
     }
 
@@ -275,7 +277,8 @@ public sealed class ConversionQuestionsTests
     public void ReplayOnReconnectPreservesOneCardPerIdChoicesAndFiveQuestionCap(bool incremental)
     {
         var session = new ConversionQuestionSession();
-        for (var order = 1; order <= 5; order++)
+        const int limit = ConversionQuestionSession.QuestionLimit;
+        for (var order = 1; order <= limit; order++)
         {
             Assert.Single(session.Accept(Question(order), incremental: true, EvidenceIds));
         }
@@ -284,22 +287,22 @@ public sealed class ConversionQuestionsTests
 
         var replayPayload = incremental
             ? Question(1)
-            : $$"""{"version":1,"questions":[{{Question(1)}},{{Question(2)}},{{Question(3)}},{{Question(4)}},{{Question(5)}}]}""";
+            : $$"""{"version":1,"questions":[{{string.Join(",", Enumerable.Range(1, limit).Select(order => Question(order)))}}]}""";
         var replayed = session.Accept(replayPayload, incremental, EvidenceIds);
         Assert.Empty(replayed);
 
         var overflowPayload = incremental
-            ? Question(6)
-            : $$"""{"version":1,"questions":[{{Question(6)}}]}""";
+            ? Question(limit + 1)
+            : $$"""{"version":1,"questions":[{{Question(limit + 1)}}]}""";
         Assert.Empty(session.Accept(overflowPayload, incremental, EvidenceIds));
 
         var history = session.GetHistory();
-        Assert.Equal(5, history.Count);
-        Assert.Equal(5, history.Select(q => q.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(limit, history.Count);
+        Assert.Equal(limit, history.Select(q => q.Id).Distinct(StringComparer.Ordinal).Count());
         var answers = session.GetAnswers();
         Assert.Equal("verify", answers["decision-1"]);
         Assert.Equal("keep", answers["decision-2"]);
-        Assert.Equal(5, session.GetHistory().Count);
+        Assert.Equal(limit, session.GetHistory().Count);
     }
 
     [Fact]
@@ -396,22 +399,45 @@ public sealed class ConversionQuestionsTests
                   "evidenceIds": [],
                   "uncertainty": ""
                 },
-                {{SimpleQuestion(2)}},
-                {{SimpleQuestion(3)}},
-                {{SimpleQuestion(4)}},
-                {{SimpleQuestion(5)}},
-                {{SimpleQuestion(6)}}
+                {{string.Join(",", Enumerable.Range(2, ConversionQuestionSession.QuestionLimit).Select(order => SimpleQuestion(order)))}}
               ]
             }
             """;
 
         var published = session.Accept(payload, incremental: false, EvidenceIds);
 
-        Assert.Equal(5, published.Count);
+        Assert.Equal(ConversionQuestionSession.QuestionLimit, published.Count);
         Assert.Equal(600, published[0].Prompt.Length);
         Assert.Null(published[0].Uncertainty);
         Assert.Equal("verify", published[0].RecommendedOptionId);
-        Assert.Equal(5, session.GetHistory().Count);
+        Assert.Equal(ConversionQuestionSession.QuestionLimit, session.GetHistory().Count);
+    }
+
+    [Fact]
+    public void Accept_CapsAPayloadLargerThanTheQuestionLimit()
+    {
+        var session = new ConversionQuestionSession();
+        var total = ConversionQuestionSession.QuestionLimit + 2;
+        var payload = $$"""{"version":1,"questions":[{{string.Join(",", Enumerable.Range(1, total).Select(order => SimpleQuestion(order)))}}]}""";
+
+        var published = session.Accept(payload, incremental: false, EvidenceIds);
+
+        Assert.Equal(ConversionQuestionSession.QuestionLimit, published.Count);
+        Assert.Equal(ConversionQuestionSession.QuestionLimit, session.GetHistory().Count);
+        Assert.True(session.QuestionLimitReached);
+    }
+
+    [Fact]
+    public void ProposePartialExport_FlipsFullBuildRequiredAndMarksPartialExportProposed()
+    {
+        var session = new ConversionQuestionSession();
+        Assert.True(session.FullBuildRequired);
+        Assert.False(session.PartialExportProposed);
+
+        session.ProposePartialExport();
+
+        Assert.False(session.FullBuildRequired);
+        Assert.True(session.PartialExportProposed);
     }
 
     [Theory]

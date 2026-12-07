@@ -121,7 +121,8 @@ public sealed partial class GuidedQuestionService
                 item.ReasonCode != PreflightReasonCodes.FallbackFamily)
             .Where(item => selectedQuestion is null || !hasFocusedEvidence || focusedSourceIds.Contains(item.ElementId))
             .Where(item => fullBuildBlocked || !IsIgnoredDiagnostic(item) || buildableGeometryCount == 0)
-            .OrderBy(item => item.ReasonCode, StringComparer.Ordinal)
+            .OrderBy(item => item.ReasonCode == PreflightReasonCodes.Deviation)
+            .ThenBy(item => item.ReasonCode, StringComparer.Ordinal)
             .ThenBy(item => layerByElementId.GetValueOrDefault(item.ElementId), StringComparer.Ordinal)
             .ThenBy(item => item.ElementId, StringComparer.Ordinal)
             .ToArray();
@@ -148,7 +149,8 @@ public sealed partial class GuidedQuestionService
         }
         if (diagnostic is not null)
         {
-            var excluded = fullBuildBlocked && IsIgnoredDiagnostic(diagnostic);
+            var excluded = diagnostic.ReasonCode == PreflightReasonCodes.Deviation ||
+                (fullBuildBlocked && IsIgnoredDiagnostic(diagnostic));
             var missingMapping = diagnostic.ReasonCode == PreflightReasonCodes.UnmappedLayer;
             var kind = excluded
                 ? GuidedRecoveryBlockerKind.ExcludedContent

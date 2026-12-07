@@ -103,7 +103,7 @@ public sealed partial class ConversionQuestionSession
                     continue;
                 }
 
-                if (stagedDecisionIds.Count >= 5)
+                if (stagedDecisionIds.Count >= QuestionLimit)
                 {
                     overflow = true;
                     dropped.Add($"question '{rawQuestion.Id}': dropped, over the {QuestionLimit}-question limit");

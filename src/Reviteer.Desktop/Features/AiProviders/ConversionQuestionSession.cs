@@ -6,7 +6,7 @@ namespace Reviteer.Desktop.Features.AiProviders;
 public sealed partial class ConversionQuestionSession
 {
     internal const int ProtocolVersion = 1;
-    internal const int QuestionLimit = 5;
+    internal const int QuestionLimit = 10;
     private string? jobId;
     private bool questionLimitExceeded;
     private bool fullBuildRequired = true;
@@ -28,6 +28,16 @@ public sealed partial class ConversionQuestionSession
     public bool HasVerificationPending
     {
         get { lock (sync) return statuses.ContainsValue(GuidedDecisionStatus.VerificationPending); }
+    }
+
+    /// <summary>The host proposes a partial export itself when only unbuildable content remains.</summary>
+    internal void ProposePartialExport()
+    {
+        lock (sync)
+        {
+            fullBuildRequired = false;
+            partialExportProposed = true;
+        }
     }
 
     internal bool FullBuildRequired
