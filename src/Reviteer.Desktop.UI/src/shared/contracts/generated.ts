@@ -438,6 +438,12 @@ export interface ConversionQuestionOption {
   readonly effect: GuidedQuestionOptionEffect;
 }
 
+export interface ConversionWarning {
+  readonly code: string;
+  readonly message: string;
+  readonly subject?: string | null;
+}
+
 export interface CoordinateControlPoint {
   readonly name: string;
   readonly surveyMm: Point3;
@@ -862,6 +868,7 @@ export interface LocalBuildStatusResult {
   readonly errors: ReadonlyArray<string>;
   readonly warningsTruncated: boolean;
   readonly errorsTruncated: boolean;
+  readonly warningItems?: ReadonlyArray<ConversionWarning> | null;
 }
 
 export interface LocalMappingApplyRequest {

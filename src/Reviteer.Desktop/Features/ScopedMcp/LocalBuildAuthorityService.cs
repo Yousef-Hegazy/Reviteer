@@ -165,7 +165,8 @@ public sealed class LocalBuildAuthorityService(
             status.Warnings,
             status.Errors,
             status.WarningsTruncated,
-            status.ErrorsTruncated);
+            status.ErrorsTruncated,
+            Reviteer.Desktop.Features.ConversionPipeline.ConversionWarningClassifier.ClassifyAll(status.Warnings));
     }
 
     public async Task<LocalBuildCancelResult> CancelBuildAsync(

@@ -1,3 +1,4 @@
+import { classifyWarnings } from '@/features/project-import/__tests__/warningFixtures';
 import '@/shared/i18n/i18n';
 import i18n from '@/shared/i18n/i18n';
 import { DirectionProvider } from '@radix-ui/react-direction';
@@ -72,22 +73,23 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['en', 'ar'] as const)('keeps Simplified warning details collapsed in %s', async (locale) => {
+  it.each(['en', 'ar'] as const)('keeps Simplified warning details in a sheet in %s', async (locale) => {
     await i18n.changeLanguage(locale);
     const warning = '[Stairs] Confirm the stair direction.';
     useProjectImportStore.setState({
       jobStatus: 'validated',
       warnings: [warning, 'Unmapped layer: TX'],
+      warningItems: Object.fromEntries(
+        classifyWarnings([warning, 'Unmapped layer: TX']).map((w) => [w.message, w]),
+      ),
     });
     renderAcceptanceUi(locale, true);
 
-    const toggle = screen.getByRole('button', { name: i18n.t('guided.warningCount', { count: 2 }) });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('warning-summary')).toHaveTextContent(i18n.t('guided.warningCount', { count: 2 }));
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('region', { name: i18n.t('guided.warningDetails') })).toHaveTextContent(warning);
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('projectImport.warningViewAll', { count: 2 }) }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent(warning);
     expect(screen.getByRole('button', { name: i18n.t('preflight.reviewLayers', { count: 1 }) })).toBeInTheDocument();
   });
 
@@ -247,6 +249,7 @@ describe('EN/AR keyboard review of drawer and progress states', () => {
           runMode: 'build',
           percent: 100,
           warnings: ['Unmapped layer: A-MISC'],
+          warningItems: { 'Unmapped layer: A-MISC': { code: 'unmapped_layer', message: 'Unmapped layer: A-MISC', subject: 'A-MISC' } },
           lastResult: {
             build: {
               succeeded: true,

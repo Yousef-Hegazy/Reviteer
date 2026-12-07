@@ -4,7 +4,7 @@ import { clearConversionPreview } from '@/features/project-import/api/previewSes
 import { DEFAULT_FIRM_PROFILES } from '@/features/project-import/api/presets';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import type { RevitAvailabilityStatus } from '@/features/health-shell/api/useRevitStatus';
-import type { CadCoordinationDecision, CadFileRole, LocalBuildStatusResult } from '@/shared/contracts/generated';
+import type { CadCoordinationDecision, CadFileRole, ConversionWarning, LocalBuildStatusResult } from '@/shared/contracts/generated';
 import type {
   CadFileCoordinationPatch,
   CadFileKind,
@@ -54,6 +54,7 @@ function idleInputReset(validationRevision: number) {
     percent: 0,
     stages: createInitialStages(),
     warnings: [] as string[],
+    warningItems: {} as Record<string, ConversionWarning>,
     error: null,
     outcomeKind: null as ConversionOutcomeKind | null,
     outputFileExistsOnDisk: null as boolean | null,
@@ -62,6 +63,16 @@ function idleInputReset(validationRevision: number) {
     startedAtMs: null,
     lastResult: null,
   };
+}
+
+function mergeWarningItems(
+  current: Record<string, ConversionWarning>,
+  items: readonly ConversionWarning[] | null | undefined,
+): Record<string, ConversionWarning> {
+  if (!items || items.length === 0) return current;
+  const next = { ...current };
+  for (const item of items) next[item.message.trim()] = item;
+  return next;
 }
 
 function dedupeStrings(items: readonly string[]): string[] {
@@ -189,6 +200,8 @@ export interface ProjectImportState {
   percent: number;
   stages: PipelineStageItem[];
   warnings: string[];
+  /** Host-classified warnings keyed by trimmed message; the UI groups and localizes by `code`. */
+  warningItems: Record<string, ConversionWarning>;
   error: string | null;
   outcomeKind: ConversionOutcomeKind | null;
   outputFileExistsOnDisk: boolean | null;
@@ -301,6 +314,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
   percent: 0,
   stages: createInitialStages(),
   warnings: [],
+  warningItems: {},
   error: null,
   outcomeKind: null,
   outputFileExistsOnDisk: null,
@@ -604,6 +618,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
                 : 'failed',
         })),
         warnings: dedupeStrings(outcome.warnings),
+        warningItems: mergeWarningItems({}, outcome.warningItems),
         error: outcome.errors[0] ?? null,
         coordinationDecision: outcome.coordination ?? state.coordinationDecision,
         validatedInputKey: outcome.valid ? (inputKey ?? state.activeInputKey) : null,
@@ -741,6 +756,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         percent: nextPercent,
         stages: nextStages,
         warnings: combinedWarnings,
+        warningItems: mergeWarningItems(state.warningItems, snapshot.result?.warningItems),
         error: snapshot.error ?? buildError ?? state.error,
         outcomeKind: snapshot.outcomeKind ?? state.outcomeKind,
         outputFileExistsOnDisk: snapshot.outputFileExistsOnDisk ?? state.outputFileExistsOnDisk,
@@ -768,6 +784,7 @@ export const useProjectImportStore = create<ProjectImportState>()((set) => ({
         percent: status === 'completed' ? 100 : Math.max(0, Math.min(100, snapshot.progressPercent)),
         stages: advanceStages(state.stages, progressStage, localWarnings.length > 0, status, skipped),
         warnings: localWarnings,
+        warningItems: mergeWarningItems(state.warningItems, snapshot.warningItems),
         error: summarizeErrors(snapshot.errors) ?? state.error,
         outcomeKind: localOutcomeKind(snapshot.outcomeKind),
         outputFileExistsOnDisk: snapshot.outputFileExistsOnDisk ?? state.outputFileExistsOnDisk,

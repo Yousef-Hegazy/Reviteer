@@ -17,6 +17,7 @@ import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore'
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { createQueryClient } from '@/shared/query/queryClient';
 import { TooltipProvider } from '@/shared/ui/tooltip';
+import { classifyWarnings } from '@/features/project-import/__tests__/warningFixtures';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -196,6 +197,7 @@ function layerMapperReply(
     return {
       valid: true,
       warnings: state.mapped ? [] : ['Unmapped layer: A-WALL-TEMP', 'Unmapped layer: S-COLM'],
+      warningItems: classifyWarnings(state.mapped ? [] : ['Unmapped layer: A-WALL-TEMP', 'Unmapped layer: S-COLM']),
       errors: [],
       revision: 11,
       fingerprint: 'sidebar-fingerprint-11',
@@ -291,6 +293,7 @@ function invalidationReply(method: string, ctx: InvalidationCounters) {
     return {
       valid: true,
       warnings: ctx.mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
+      warningItems: classifyWarnings(ctx.mapped ? [] : ['Unmapped layer: A-WALL-TEMP']),
       errors: [],
     };
   }
@@ -463,28 +466,29 @@ describe('ProjectImportSidebar', () => {
     expect(usePreflightStore.getState().drawerOpen).toBe(true);
   });
 
-  it('groups warnings by cause and keeps the detail list collapsed until requested', () => {
+  it('summarizes warnings by host code with counts and lists all of them in a sheet', () => {
+    const warnings = [
+      'Unmapped layer: A-WALL-EXT',
+      'Unhosted opening: opening-000001',
+      '2 CAD hatch layers defaulted',
+    ];
     useProjectImportStore.setState({
       jobStatus: 'completed',
       percent: 100,
-      warnings: [
-        'Unmapped layer: A-WALL-EXT',
-        'Unhosted opening: opening-000001',
-        '2 CAD hatch layers defaulted',
-      ],
+      warnings,
+      warningItems: Object.fromEntries(classifyWarnings(warnings).map((w) => [w.message, w])),
     });
 
     renderSidebar();
 
-    const warnings = screen.getByRole('button', { name: 'Warnings (3)' });
-    expect(warnings).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('2 CAD hatch layers defaulted')).not.toBeInTheDocument();
+    expect(screen.getByTestId('warning-summary')).toBeInTheDocument();
+    expect(screen.getByText('1 unmapped layers')).toBeInTheDocument();
+    expect(screen.queryByText('Layer not mapped: A-WALL-EXT')).not.toBeInTheDocument();
 
-    fireEvent.click(warnings);
+    fireEvent.click(screen.getByRole('button', { name: /View all \(3\)/ }));
 
-    expect(screen.getByText(/Layer Mappings/)).toBeInTheDocument();
-    expect(screen.getByText(/Key Defaults/)).toBeInTheDocument();
-    expect(screen.getByText('1 unhosted openings — skipped or review in Exceptions')).toBeInTheDocument();
+    expect(screen.getByText('Layer not mapped: A-WALL-EXT')).toBeInTheDocument();
+    expect(screen.getByText('Opening opening-000001 has no host wall')).toBeInTheDocument();
     expect(screen.getByText('2 CAD hatch layers defaulted')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Review & Map/i })).toBeEnabled();
   });
@@ -524,7 +528,7 @@ describe('ProjectImportSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accept & Build in Revit' }));
 
     await waitFor(() => expect(screen.getByText('100%')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Warnings (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: /View all \(1\)/ }));
     expect(screen.getByText('2 CAD hatch layers defaulted')).toBeInTheDocument();
   });
 
@@ -565,7 +569,7 @@ describe('ProjectImportSidebar', () => {
     expect(noMappedText.className).toContain('whitespace-normal');
     expect(noMappedText.className).toContain('break-words');
 
-    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
+    fireEvent.click(screen.getByRole('button', { name: /View all/ }));
     fireEvent.click(screen.getByRole('button', { name: /2 unmapped layers — Review & Map/i }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog.className).toContain('right-0');
@@ -622,32 +626,23 @@ describe('ProjectImportSidebar', () => {
     await waitFor(() => expect(useProjectImportStore.getState().jobStatus).toBe('completed'));
   });
 
-  it('collapses repeated Unhosted opening warnings into a single summary line', () => {
+  it('collapses repeated unhosted opening warnings into one counted group', () => {
+    const warnings = [
+      ...Array.from({ length: 8 }, (_, i) => `Unhosted opening: opening-00000${i + 1}`),
+      '2 CAD hatch layers defaulted',
+    ];
     useProjectImportStore.setState({
       jobStatus: 'completed',
       percent: 100,
-      warnings: [
-        'Unhosted opening: opening-000001',
-        'Unhosted opening: opening-000002',
-        'Unhosted opening: opening-000003',
-        'Unhosted opening: opening-000004',
-        'Unhosted opening: opening-000005',
-        'Unhosted opening: opening-000006',
-        'Unhosted opening: opening-000007',
-        'Unhosted opening: opening-000008',
-        '2 CAD hatch layers defaulted',
-      ],
+      warnings,
+      warningItems: Object.fromEntries(classifyWarnings(warnings).map((w) => [w.message, w])),
     });
 
     renderSidebar();
 
-    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
-    expect(
-      screen.getByText('8 unhosted openings — skipped or review in Exceptions'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('2 CAD hatch layers defaulted')).toBeInTheDocument();
+    expect(screen.getByText('8 openings without a wall')).toBeInTheDocument();
+    expect(screen.getByText('1 defaults applied')).toBeInTheDocument();
     expect(screen.queryByText(/opening-000001/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/opening-000008/)).not.toBeInTheDocument();
   });
 
   it('shows explicit loading for delayed diagnostics and keeps validation separate from build success', async () => {
@@ -662,6 +657,7 @@ describe('ProjectImportSidebar', () => {
         return {
           valid: true,
           warnings: ['Unmapped layer: A-WALL-TEMP'],
+          warningItems: classifyWarnings(['Unmapped layer: A-WALL-TEMP']),
           errors: [],
         };
       }
@@ -696,7 +692,7 @@ describe('ProjectImportSidebar', () => {
     expect(screen.queryByText('Revit build succeeded')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Warnings/ }));
+    fireEvent.click(screen.getByRole('button', { name: /View all/ }));
     fireEvent.click(screen.getByRole('button', { name: /1 unmapped layers — Review & Map/i }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getAllByText('Loading pre-flight diagnostics…').length).toBeGreaterThan(0);
@@ -744,6 +740,7 @@ describe('ProjectImportSidebar', () => {
         return {
           valid: true,
           warnings: ['Unmapped layer: A-WALL-TEMP'],
+          warningItems: classifyWarnings(['Unmapped layer: A-WALL-TEMP']),
           errors: [],
         };
       }
@@ -883,6 +880,7 @@ describe('ProjectImportSidebar', () => {
         return {
           valid: true,
           warnings: mapped ? [] : ['Unmapped layer: A-WALL-TEMP'],
+          warningItems: classifyWarnings(mapped ? [] : ['Unmapped layer: A-WALL-TEMP']),
           errors: [],
           revision: 11,
           fingerprint: 'sidebar-fingerprint-11',
@@ -953,7 +951,7 @@ describe('ProjectImportSidebar', () => {
     await waitFor(() => expect(screen.getByText('Units: mm')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /^Validate$/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Warnings/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /View all/ }));
     fireEvent.click(await screen.findByRole('button', { name: /1 unmapped layers — Review & Map/i }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText('0 Ready').length).toBeGreaterThan(0));
@@ -1085,7 +1083,7 @@ describe('ProjectImportSidebar', () => {
       if (method === 'conversion.validate') {
         validatePhase += 1;
         if (validatePhase !== 2) {
-          return { valid: true, warnings: ['Unmapped layer: A-OLD'], errors: [] };
+          return { valid: true, warnings: ['Unmapped layer: A-OLD'], warningItems: classifyWarnings(['Unmapped layer: A-OLD']), errors: [] };
         }
         return new Promise((resolve) => {
           resolveValidate = resolve;
@@ -1154,7 +1152,7 @@ describe('ProjectImportSidebar', () => {
     expect(useProjectImportStore.getState().jobStatus).toBe('idle');
 
     await act(async () => {
-      resolveValidate?.({ valid: true, warnings: ['Late stale warning'], errors: [] });
+      resolveValidate?.({ valid: true, warnings: ['Late stale warning'], warningItems: classifyWarnings(['Late stale warning']), errors: [] });
     });
     await waitFor(() => {
       expect(useProjectImportStore.getState().jobStatus).toBe('idle');
@@ -1197,7 +1195,7 @@ describe('ProjectImportSidebar', () => {
         throw new Error("No browser mock registered for IPC method 'profiles.list'.");
       }
       if (method === 'conversion.validate') {
-        return { valid: true, warnings: ['Unmapped layer: HH'], errors: [] };
+        return { valid: true, warnings: ['Unmapped layer: HH'], warningItems: classifyWarnings(['Unmapped layer: HH']), errors: [] };
       }
       if (method === 'conversion.getPreview') {
         return previewFixture;

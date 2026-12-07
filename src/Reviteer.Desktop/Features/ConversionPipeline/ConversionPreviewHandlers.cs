@@ -59,6 +59,7 @@ public sealed class ValidateConversionHandler(PreviewSession session) : IOrdered
         {
             valid,
             warnings,
+            warningItems = ConversionWarningClassifier.ClassifyAll(warnings),
             errors,
             revision = session.CurrentRevision,
             fingerprint = preview.Fingerprint,

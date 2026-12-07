@@ -1,0 +1,22 @@
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ConversionPipeline.Tests;
+
+public sealed class ConversionWarningClassifierTests
+{
+    [Theory]
+    [InlineData("Unmapped layer: A-WALL 01", "unmapped_layer", "A-WALL 01")]
+    [InlineData("Unhosted opening: D12 (source: layer X)", "unhosted_opening", "D12")]
+    [InlineData("Ambiguous host for opening D3: multiple candidate walls (a, b); selected 'a'.", "ambiguous_host", "D3")]
+    [InlineData("Dropped entity E7 on layer 'X' (Wall): too short", "dropped_entity", "E7")]
+    [InlineData("Wall height defaulted to 3000 mm", "defaulted", null)]
+    [InlineData("Something else entirely", "other", null)]
+    public void ClassifiesByStableCode(string message, string code, string? subject)
+    {
+        var result = ConversionWarningClassifier.Classify(message);
+        Assert.Equal(code, result.Code);
+        Assert.Equal(subject, result.Subject);
+        Assert.Equal(message, result.Message);
+    }
+}

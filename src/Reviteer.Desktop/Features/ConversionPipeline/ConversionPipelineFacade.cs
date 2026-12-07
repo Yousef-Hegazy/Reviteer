@@ -27,6 +27,7 @@ public sealed record ConversionResult(BuildRevitModelResponse Build, IReadOnlyLi
     public IReadOnlyList<QaSourceEvidence> Sources { get; init; } = [];
     public IReadOnlyList<HeightDiagnostic> Heights { get; init; } = [];
     public IReadOnlyList<PreflightDiagnostic> Preflight { get; init; } = [];
+    public IReadOnlyList<ConversionWarning> WarningItems => ConversionWarningClassifier.ClassifyAll(Warnings);
 }
 
 public sealed class OutputFileExistsException(string outputPath)
