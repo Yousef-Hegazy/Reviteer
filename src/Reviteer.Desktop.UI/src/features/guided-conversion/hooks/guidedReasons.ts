@@ -13,7 +13,13 @@ export function recoveryKey(reason: GuidedIntentReason | undefined) {
     case 'MappingReviewRequired': return 'guided.mappingReviewRequired';
     case 'EvidenceRequired': return 'guided.answerNeedsReview';
     case 'PreviewChanged': return 'guided.stale';
-    default: return 'guided.needsAdvanced';
+    case 'AnswerQuestionUnknown': return 'guided.answerRejected.questionUnknown';
+    case 'AnswerOptionUnknown': return 'guided.answerRejected.optionUnknown';
+    case 'AnswerCardOutdated': return 'guided.answerRejected.cardOutdated';
+    case 'AnswerNotReady': return 'guided.answerRejected.notReady';
+    case 'AnswerAlreadyDecided': return 'guided.answerRejected.alreadyDecided';
+    case 'AnswerNoteTooLong': return 'guided.answerRejected.noteTooLong';
+    default: return 'guided.reviewStuck';
   }
 }
 

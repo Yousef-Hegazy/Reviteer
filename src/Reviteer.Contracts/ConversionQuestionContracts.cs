@@ -9,7 +9,7 @@ public enum GuidedDecisionStatus { Open, VerificationPending, LocalReviewRequire
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentState>))]
 public enum GuidedIntentState { Preparing, AwaitingAnswer, Checking, SimplifiedRecovery, ReadyForApproval, AdvancedRequired, Building, Completed, Retryable, Failed, Cancelled }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedIntentReason>))]
-public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable, MappingReviewRequired, PartialExportApprovalRequired }
+public enum GuidedIntentReason { None, QuestionsAvailable, VerificationRequired, DecisionDeferred, EvidenceRequired, ReviewReady, QuestionLimitReached, ProviderFailure, BudgetExhausted, InvalidProviderResponse, ToolFailure, ToolBlocked, ToolLoopDetected, IncompleteResponse, PreviewChanged, BuildAccepted, BuildFailed, Cancelled, NoBuildableOutput, BuildPlanUnavailable, MappingReviewRequired, PartialExportApprovalRequired, AnswerQuestionUnknown, AnswerOptionUnknown, AnswerCardOutdated, AnswerNotReady, AnswerAlreadyDecided, AnswerNoteTooLong }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedNextAction>))]
 public enum GuidedNextAction { None, AnswerQuestion, ContinueCheck, ResolveLocalBlocker, ReviewPartialExport, ReviewInAdvanced, ApproveBuild, MonitorBuild, Retry }
 [JsonConverter(typeof(JsonStringEnumConverter<GuidedDeliveryMode>))]

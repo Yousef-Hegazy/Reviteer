@@ -618,7 +618,7 @@ export type GuidedDecisionStatus = 'Open' | 'VerificationPending' | 'LocalReview
 
 export type GuidedDeliveryMode = 'NativeEvents' | 'AppManagedBatch';
 
-export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable' | 'MappingReviewRequired' | 'PartialExportApprovalRequired';
+export type GuidedIntentReason = 'None' | 'QuestionsAvailable' | 'VerificationRequired' | 'DecisionDeferred' | 'EvidenceRequired' | 'ReviewReady' | 'QuestionLimitReached' | 'ProviderFailure' | 'BudgetExhausted' | 'InvalidProviderResponse' | 'ToolFailure' | 'ToolBlocked' | 'ToolLoopDetected' | 'IncompleteResponse' | 'PreviewChanged' | 'BuildAccepted' | 'BuildFailed' | 'Cancelled' | 'NoBuildableOutput' | 'BuildPlanUnavailable' | 'MappingReviewRequired' | 'PartialExportApprovalRequired' | 'AnswerQuestionUnknown' | 'AnswerOptionUnknown' | 'AnswerCardOutdated' | 'AnswerNotReady' | 'AnswerAlreadyDecided' | 'AnswerNoteTooLong';
 
 export interface GuidedIntentSnapshot {
   readonly version: number;

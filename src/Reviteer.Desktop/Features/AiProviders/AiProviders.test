@@ -2753,7 +2753,7 @@ public sealed class AiProvidersTests
             var blocked = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(blockedAnswer.PayloadJson!,
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             Assert.False(blocked.Accepted);
-            Assert.Equal(GuidedIntentReason.EvidenceRequired, blocked.RejectionReason);
+            Assert.Equal(GuidedIntentReason.AnswerNotReady, blocked.RejectionReason);
             Assert.Equal(1, providerCalls);
 
             var answerPayload = JsonSerializer.Serialize(new
@@ -2830,7 +2830,7 @@ public sealed class AiProvidersTests
                 {
                     new { id = "opt-use-profile", label = "Use current profile mapping" },
                     new { id = "opt-verify", label = "Verify" },
-                    new { id = "defer", label = "Continue in Advanced" }
+                    new { id = "defer", label = "Resolve in Advanced" }
                 },
                 recommendedOptionId = "opt-use-profile",
                 rationale = "The current profile has a concrete mapping",
@@ -2862,7 +2862,7 @@ public sealed class AiProvidersTests
                             new { id = "opt-wait", label = "Wait — resolve all layers before building" },
                             new { id = "opt-verify", label = "Verify the wall mapping" },
                             new { id = "opt-partial", label = "Allow partial export" },
-                            new { id = "defer", label = "Continue in Advanced" }
+                            new { id = "defer", label = "Resolve in Advanced" }
                         },
                         recommendedOptionId = "opt-wait",
                         rationale = "The full build still needs verified layer evidence.",
@@ -3045,12 +3045,22 @@ public sealed class AiProvidersTests
             Assert.True(doubleClickResult.Duplicate);
             Assert.Equal(4, providerCalls);
 
-            var handoff = await handler.HandleAsync(new IpcRequestEnvelope("handoff-after-wait", "ai.guidedQuestions",
-                JsonSerializer.Serialize(new { operation = "handoff", intentId })), ct);
-            using var handoffDocument = JsonDocument.Parse(handoff.PayloadJson!);
-            Assert.Equal("AdvancedRequired", handoffDocument.RootElement.GetProperty("state").GetString());
-            Assert.Equal("ReviewInAdvanced", handoffDocument.RootElement.GetProperty("nextAction").GetString());
-            Assert.Equal(5, handoffDocument.RootElement.GetProperty("questions").GetArrayLength());
+            // GUIDE-01/02/05: there is no hand-off operation; a stray request is refused and changes nothing, so
+            // leaving and returning to Simplified keeps the session and its pending answers exactly as they were.
+            await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(new IpcRequestEnvelope("handoff-after-wait",
+                "ai.guidedQuestions", JsonSerializer.Serialize(new { operation = "handoff", intentId })), ct));
+            var afterRoundTrip = await handler.HandleAsync(new IpcRequestEnvelope("snapshot-after-round-trip", "ai.guidedQuestions",
+                JsonSerializer.Serialize(new { operation = "snapshot", intentId, sinceSequence = 0 })), ct);
+            var afterSnapshot = JsonSerializer.Deserialize<GuidedIntentSnapshot>(afterRoundTrip.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.NotEqual(GuidedIntentState.AdvancedRequired, afterSnapshot.State);
+            Assert.NotEqual(GuidedNextAction.ReviewInAdvanced, afterSnapshot.NextAction);
+            Assert.Equal(5, afterSnapshot.Questions.Count);
+            var replayAfterRoundTrip = await handler.HandleAsync(new IpcRequestEnvelope("answer-four-replay-2", "ai.guidedQuestions", waitPayload), ct);
+            var replayedAfter = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(replayAfterRoundTrip.PayloadJson!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.True(replayedAfter.Accepted);
+            Assert.True(replayedAfter.Duplicate);
             Assert.Equal(4, providerCalls);
         }
         finally

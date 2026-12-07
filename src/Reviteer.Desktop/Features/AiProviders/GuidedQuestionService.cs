@@ -66,7 +66,6 @@ public sealed partial class GuidedQuestionService(
         public AiProviderErrorCode ErrorCode { get; set; }
         public string? ErrorDetail { get; set; }
         public bool Retryable { get; set; }
-        public bool Suspended { get; set; }
         public string? Locale { get; set; }
         public CancellationTokenSource? ActiveRun { get; set; }
         public string? ActiveOperationId { get; set; }
@@ -146,19 +145,9 @@ public sealed partial class GuidedQuestionService(
                 await CloseAsync(intent!, token).ConfigureAwait(false);
                 return EmptySnapshot(payload.IntentId, payload.SinceSequence ?? 0, GuidedIntentReason.PreviewChanged, AiProviderErrorCode.None);
             }
-            if (payload.Operation == "handoff")
-            {
-                await CloseBudgetAsync(intent!, token).ConfigureAwait(false);
-                lock (intent!.Sync) intent.Suspended = true;
-                var reason = intent.Session.GetUnresolvedDecisions().FirstOrDefault()?.Reason ?? GuidedIntentReason.EvidenceRequired;
-                return PublishState(intent!, GuidedIntentState.AdvancedRequired, reason, GuidedNextAction.ReviewInAdvanced,
-                    progress, AiProviderErrorCode.None, retryable: false);
-            }
             if (payload.Operation is not ("run" or "answer" or "revalidate"))
                 return PublishState(intent!, GuidedIntentState.Failed, GuidedIntentReason.InvalidProviderResponse,
                     GuidedNextAction.Retry, progress, AiProviderErrorCode.ValidationError, retryable: false);
-            if (intent!.Suspended)
-                return Snapshot(intent.Id, payload.SinceSequence ?? 0);
             if (!TryNormalizeOperationId(payload.OperationId, out var operationId))
             {
                 if (payload.Operation == "answer")
@@ -190,6 +179,7 @@ public sealed partial class GuidedQuestionService(
             {
                 var changed = false;
                 var invalidNote = payload.Note is { Length: > 600 };
+                var rejection = GuidedIntentReason.EvidenceRequired;
                 var accepted = !invalidNote && payload.CardRevision is { } cardRevision && !string.IsNullOrWhiteSpace(payload.QuestionId) &&
                     !string.IsNullOrWhiteSpace(payload.OptionId) &&
                     intent.Session.TryCompleteLocalEvidence(payload.QuestionId, payload.OptionId, cardRevision, payload.Note);
@@ -197,14 +187,15 @@ public sealed partial class GuidedQuestionService(
                 if (!accepted && payload.CardRevision is { } answerRevision && !string.IsNullOrWhiteSpace(payload.QuestionId) &&
                     !string.IsNullOrWhiteSpace(payload.OptionId) && !invalidNote)
                 {
-                    accepted = intent.Session.TryAnswer(payload.QuestionId, payload.OptionId, answerRevision, out changed);
+                    accepted = intent.Session.TryAnswer(payload.QuestionId, payload.OptionId, answerRevision, out changed, out rejection);
                     if (accepted && changed && !string.IsNullOrWhiteSpace(payload.Note))
                         intent.Session.TryCompleteLocalEvidence(payload.QuestionId, payload.OptionId, answerRevision, payload.Note);
                 }
 
                 if (invalidNote || !accepted)
                 {
-                    response = new GuidedQuestionAnswerResponse(false, false, operationId, Snapshot(intent.Id), GuidedIntentReason.EvidenceRequired);
+                    response = new GuidedQuestionAnswerResponse(false, false, operationId, Snapshot(intent.Id),
+                        invalidNote ? GuidedIntentReason.AnswerNoteTooLong : rejection);
                 }
                 else if (!changed)
                 {

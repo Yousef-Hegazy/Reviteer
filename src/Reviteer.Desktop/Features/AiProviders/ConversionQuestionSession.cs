@@ -9,12 +9,10 @@ public sealed partial class ConversionQuestionSession
     internal const int QuestionLimit = 5;
     private string? jobId;
     private bool questionLimitExceeded;
-    private bool requiresAdvancedReview;
     private bool fullBuildRequired = true;
     private bool hasWaitedForFullBuild;
     private bool partialExportProposed;
     private bool hasLocallyVerifiedInformation;
-    private GuidedIntentReason advancedReviewReason = GuidedIntentReason.DecisionDeferred;
 
     private readonly object sync = new();
     private readonly Dictionary<string, ConversionQuestion> questions = new(StringComparer.Ordinal);
@@ -26,11 +24,6 @@ public sealed partial class ConversionQuestionSession
     private readonly HashSet<string> assumptions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> applyFailures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> answerTexts = new(StringComparer.Ordinal);
-
-    public bool RequiresAdvancedReview
-    {
-        get { lock (sync) return requiresAdvancedReview; }
-    }
 
     public bool HasVerificationPending
     {
@@ -86,11 +79,6 @@ public sealed partial class ConversionQuestionSession
         return record.Status == GuidedDecisionStatus.Blocked && record.Question.DependencyIds.Any(id =>
             questionByDecisionId.TryGetValue(id, out var dependencyId) &&
             statuses.TryGetValue(dependencyId, out var dependencyStatus) && dependencyStatus == GuidedDecisionStatus.Deferred);
-    }
-
-    internal GuidedIntentReason AdvancedReviewReason
-    {
-        get { lock (sync) return advancedReviewReason; }
     }
 
     internal bool QuestionLimitExceeded
@@ -184,17 +172,34 @@ public sealed partial class ConversionQuestionSession
 
     public bool Answer(string questionId, string optionId, long? cardRevision) => TryAnswer(questionId, optionId, cardRevision, out _);
 
-    internal bool TryAnswer(string questionId, string optionId, long? cardRevision, out bool changed)
+    internal bool TryAnswer(string questionId, string optionId, long? cardRevision, out bool changed) =>
+        TryAnswer(questionId, optionId, cardRevision, out changed, out _);
+
+    /// <summary>Answers a question; a refusal says exactly why (GUIDE-02).</summary>
+    internal bool TryAnswer(string questionId, string optionId, long? cardRevision, out bool changed, out GuidedIntentReason rejection)
     {
         lock (sync)
         {
             changed = false;
-            if (!questions.TryGetValue(questionId, out var question) ||
-                (cardRevision.HasValue && cardRevision.Value != question.CardRevision) ||
-                requiresRevalidation.Contains(questionId) ||
-                question.Options.FirstOrDefault(option => option.Id == optionId) is not { } selected ||
-                !DependenciesResolved(question))
+            rejection = GuidedIntentReason.None;
+            if (!questions.TryGetValue(questionId, out var question))
             {
+                rejection = GuidedIntentReason.AnswerQuestionUnknown;
+                return false;
+            }
+            if (cardRevision.HasValue && cardRevision.Value != question.CardRevision)
+            {
+                rejection = GuidedIntentReason.AnswerCardOutdated;
+                return false;
+            }
+            if (requiresRevalidation.Contains(questionId) || !DependenciesResolved(question))
+            {
+                rejection = GuidedIntentReason.AnswerNotReady;
+                return false;
+            }
+            if (question.Options.FirstOrDefault(option => option.Id == optionId) is not { } selected)
+            {
+                rejection = GuidedIntentReason.AnswerOptionUnknown;
                 return false;
             }
 
@@ -210,7 +215,10 @@ public sealed partial class ConversionQuestionSession
             if (selectedOptions.TryGetValue(questionId, out var priorOption) && priorOption == optionId)
                 return true;
             if (currentStatus != GuidedDecisionStatus.Open)
+            {
+                rejection = GuidedIntentReason.AnswerAlreadyDecided;
                 return false;
+            }
 
             selectedOptions[questionId] = optionId;
             answers[question.DecisionId!] = optionId;
@@ -233,8 +241,11 @@ public sealed partial class ConversionQuestionSession
                 fullBuildRequired = false;
                 partialExportProposed = true;
             }
-            // A deferred decision is parked inside the simplified flow (defaulted, shown as a note).
-            // Advanced review is entered only through an explicit user hand-off.
+            else if (selected.Action == GuidedQuestionAction.Defer)
+            {
+                // "Decide later" stays inside Simplified as a visible assumption (GUIDE-03).
+                assumptions.Add(questionId);
+            }
 
             if (selected.Action == GuidedQuestionAction.Resolve && selected.Effect is
                 GuidedQuestionOptionEffect.ChangeMapping or GuidedQuestionOptionEffect.Exclude)
