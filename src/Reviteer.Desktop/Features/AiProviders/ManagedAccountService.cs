@@ -19,6 +19,8 @@ public sealed class ManagedAccountService : IDisposable
     // Mirrors the gateway's better-auth session lifetime (1 hour, refresh disabled). Only used when the server
     // session cannot be inspected right after sign-in; the server-reported expiry always takes precedence.
     private static readonly TimeSpan FallbackSessionLifetime = TimeSpan.FromHours(1);
+    private const int SignInAttempts = 3;
+    private static readonly TimeSpan SignInRetryDelay = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RevocationTimeout = TimeSpan.FromSeconds(5);
 
     private readonly ManagedAiGatewayOptions options;
@@ -103,10 +105,10 @@ public sealed class ManagedAccountService : IDisposable
         var route = request.CreateAccount ? "/api/auth/sign-up/email" : "/api/auth/sign-in/email";
         var endpoint = new Uri(baseUri, route);
 
-        // The serverless gateway/DB can be cold on the first call: retry once on a timeout, network error or 5xx.
+        // The serverless gateway/DB can be cold on the first call: retry on a timeout, network error or 5xx.
         HttpResponseMessage? response = null;
         string body = "";
-        for (var attempt = 1; attempt <= 2; attempt++)
+        for (var attempt = 1; attempt <= SignInAttempts; attempt++)
         {
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint);
             httpRequest.Headers.TryAddWithoutValidation("Origin", baseUri.GetLeftPart(UriPartial.Authority));
@@ -123,15 +125,17 @@ public sealed class ManagedAccountService : IDisposable
             catch (Exception ex) when (ex is HttpRequestException
                 || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
-                if (attempt == 2)
+                if (attempt == SignInAttempts)
                 {
                     throw new InvalidOperationException("The account service did not respond. It may still be starting; try again.", ex);
                 }
 
+                await Task.Delay(SignInRetryDelay, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
-            if ((int)response.StatusCode < 500 || attempt == 2) break;
+            if ((int)response.StatusCode < 500 || attempt == SignInAttempts) break;
+            await Task.Delay(SignInRetryDelay, cancellationToken).ConfigureAwait(false);
         }
 
         using var finalResponse = response!;

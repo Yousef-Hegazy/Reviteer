@@ -168,16 +168,16 @@ async function handleAuthenticated(c: RequestContext, pool: Pool, admission: Adm
         const output = bounded(body.maxOutputTokens, 1, 16_384)
         const outbound = providerPayload(body, rate.model, output)
         const input = estimateInputTokens(new TextEncoder().encode(JSON.stringify(outbound)).length)
-        const estimatedMicroUsd = attemptCeiling(rate, input, output)
-        if (estimatedMicroUsd > jobCap) throw new BudgetError('attempt_budget_exceeded', 402, { estimatedMicroUsd })
+        // Admin bypass: nothing is charged, so the spend caps never apply. Clamp the quote so the desktop's own
+        // policy ceiling (which mirrors the cap) still accepts it.
+        const estimatedMicroUsd = Math.min(attemptCeiling(rate, input, output), jobCap)
         id(body.attemptId)
         id(body.rateVersion)
         return c.json({ estimatedMicroUsd, remainingMicroUsd: jobCap, rateVersion: rate.version, model: rate.model })
       }
       const budget = requestedBudget(body, id(body.jobId))
-      const estimate = budget.policy === MANAGED_JOB_POLICY ? jobCap
-        : cost(rate, budget.maxInput, budget.maxOutput) * budget.maxAttempts + cost(rate, 0, 0, budget.ocrPages)
-      if (estimate > jobCap) throw new BudgetError('job_budget_exceeded', 402, { estimatedMicroUsd: estimate })
+      const estimate = Math.min(budget.policy === MANAGED_JOB_POLICY ? jobCap
+        : cost(rate, budget.maxInput, budget.maxOutput) * budget.maxAttempts + cost(rate, 0, 0, budget.ocrPages), jobCap)
       return c.json({ estimatedMicroUsd: estimate, remainingJobs: 999_999,
         remainingMicroUsd: estimate, rateVersion: rate.version, model: rate.model })
     }

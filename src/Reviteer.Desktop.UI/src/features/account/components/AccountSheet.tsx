@@ -64,8 +64,8 @@ export function AccountSheet() {
         createAccount,
       });
     } catch {
-      // The failure is already exposed through signIn.error and rendered as a localized alert.
-      setPassword('');
+      // The failure is already exposed through signIn.error and rendered as a localized alert. Keep what the
+      // user typed so a transient failure (cold gateway/database) can be retried with one click.
       return;
     }
     resetForm();
