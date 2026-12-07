@@ -8,7 +8,7 @@ namespace Reviteer.Desktop.Features.AiProviders.Tests;
 public sealed class ManagedSessionLifecycleTests : IDisposable
 {
     private const string ProxyBaseUrl = "https://proxy.reviteer.invalid";
-    private const string SessionToken = "session-lifecycle-test-token";
+    private const string SessionToken = "session-lifecycle-test-token.sig";
 
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"reviteer-session-{Guid.NewGuid():N}");
 
@@ -63,6 +63,36 @@ public sealed class ManagedSessionLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task SignInWithUnsignedBodyTokenFailsVisiblyAndSavesNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+        using var handler = new GatewayStubHandler(expiresAt: DateTimeOffset.UtcNow.AddMinutes(30)) { Token = "unsigned-raw-token" };
+        var service = CreateService(provider, handler);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct));
+
+        Assert.Contains("signed session token", error.Message, StringComparison.Ordinal);
+        Assert.Null(await provider.GetSessionCredentialAsync(ct));
+    }
+
+    [Fact]
+    public async Task SignInRejectedByGatewayStatusFailsWithTheGatewayReason()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var provider = new DefaultManagedSessionCredentialProvider(Path.Combine(directory, "managed-session.bin"));
+        using var handler = new GatewayStubHandler(expiresAt: DateTimeOffset.UtcNow.AddMinutes(30)) { RejectStatus = true };
+        var service = CreateService(provider, handler);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SignInAsync(new AccountSignInRequest("pilot@reviteer.app", "pw12345678"), ct));
+
+        Assert.Contains("session_required", error.Message, StringComparison.Ordinal);
+        Assert.Null(await provider.GetSessionCredentialAsync(ct));
+    }
+
+    [Fact]
     public async Task SignOutRevokesServerSessionBeforeClearingLocalSession()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -112,6 +142,10 @@ public sealed class ManagedSessionLifecycleTests : IDisposable
 
         public bool FailSignOut { get; init; }
 
+        public string Token { get; init; } = SessionToken;
+
+        public bool RejectStatus { get; init; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -121,9 +155,17 @@ public sealed class ManagedSessionLifecycleTests : IDisposable
             {
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("{\"token\":\"" + SessionToken + "\",\"user\":{\"email\":\"pilot@reviteer.app\"}}", Encoding.UTF8, "application/json"),
+                    Content = new StringContent("{\"token\":\"" + Token + "\",\"user\":{\"email\":\"pilot@reviteer.app\"}}", Encoding.UTF8, "application/json"),
                 };
                 return Task.FromResult(response);
+            }
+
+            if (path == "/v1/ai/status" && RejectStatus)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                {
+                    Content = new StringContent("{\"reason\":\"session_required\"}", Encoding.UTF8, "application/json"),
+                });
             }
 
             if (path == "/api/auth/get-session")

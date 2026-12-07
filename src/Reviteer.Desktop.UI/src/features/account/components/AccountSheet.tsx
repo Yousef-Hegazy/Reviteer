@@ -68,6 +68,8 @@ export function AccountSheet() {
       // user typed so a transient failure (cold gateway/database) can be retried with one click.
       return;
     }
+    // Never drop what the user typed unless the host really signed them in.
+    if (!result?.signedIn) return;
     resetForm();
     if (returnToSend && result?.entitled) {
       finishFromSend();

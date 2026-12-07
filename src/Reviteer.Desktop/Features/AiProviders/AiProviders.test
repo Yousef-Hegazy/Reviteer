@@ -828,7 +828,7 @@ public sealed class AiProvidersTests
         var ct = TestContext.Current.CancellationToken;
         var tempDir = Directory.CreateTempSubdirectory("reviteer-auth-test-");
         var sessionFile = Path.Combine(tempDir.FullName, "managed-session.bin");
-        const string secretBearer = "better-auth-secret-token-xyz";
+        const string secretBearer = "better-auth-secret-token.xyz";
         try
         {
             using var handler = new StubHttpMessageHandler((req, _, _) =>
@@ -903,7 +903,7 @@ public sealed class AiProvidersTests
                 if (req.RequestUri!.AbsolutePath == "/api/auth/sign-in/email")
                 {
                     var response = JsonResponse(HttpStatusCode.OK, """{"user":{"email":"pilot@reviteer.app","name":"Pilot User"}}""");
-                    response.Headers.Add("set-auth-token", "restart-token-123");
+                    response.Headers.Add("set-auth-token", "restart-token.123");
                     return response;
                 }
                 if (req.RequestUri.AbsolutePath == "/v1/ai/status")

@@ -150,6 +150,13 @@ public sealed class ManagedAccountService : IDisposable
         {
             throw new InvalidOperationException("Authentication succeeded but no session token was returned.");
         }
+        // The gateway only accepts the signed bearer token from the set-auth-token header ("<token>.<signature>").
+        // The body's raw token would be saved, rejected with 401 on the next call and then silently wiped.
+        if (!token.Contains('.', StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "The account service did not return a signed session token (set-auth-token header missing), so the AI gateway would reject it.");
+        }
 
         ExtractUserProfile(body, email);
         var expiresAtUtc = await FetchServerSessionExpiryAsync(token, cancellationToken).ConfigureAwait(false)
@@ -166,7 +173,14 @@ public sealed class ManagedAccountService : IDisposable
         enrollmentIssue = await deviceKeys.EnrollAsync(
             httpClient, baseUri, token, deviceHash, cachedEmail ?? email, cancellationToken).ConfigureAwait(false);
 
-        return await QueryStatusWithTokenAsync(token, deviceHash, cancellationToken).ConfigureAwait(false);
+        var status = await QueryStatusWithTokenAsync(token, deviceHash, cancellationToken).ConfigureAwait(false);
+        if (!status.SignedIn)
+        {
+            // Report it as a failed sign-in so the UI shows why and keeps what the user typed.
+            throw new InvalidOperationException(
+                $"Signed in, but the AI gateway rejected the new session: {status.StatusReason ?? "unknown reason"}");
+        }
+        return status;
     }
 
     public async Task<AccountSessionStatus> SignOutAsync(CancellationToken cancellationToken)
@@ -256,10 +270,13 @@ public sealed class ManagedAccountService : IDisposable
             using var response = await httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
+                var rejection = ExtractAuthError(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
                 sessionProvider.ClearSession();
                 cachedEmail = null;
                 cachedDisplayName = null;
-                return SignedOutStatus("Session expired. Please sign in again.");
+                return SignedOutStatus(rejection is null
+                    ? "Session expired. Please sign in again."
+                    : $"Session rejected by the AI gateway ({rejection}). Please sign in again.");
             }
 
             if (!response.IsSuccessStatusCode)
@@ -366,6 +383,8 @@ public sealed class ManagedAccountService : IDisposable
                 return msg.GetString();
             if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
                 return err.GetString();
+            if (doc.RootElement.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String)
+                return reason.GetString();
         }
         catch (JsonException)
         {
