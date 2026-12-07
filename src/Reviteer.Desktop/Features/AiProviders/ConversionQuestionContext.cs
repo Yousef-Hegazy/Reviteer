@@ -41,8 +41,10 @@ public sealed record ConversionQuestionContext(
     {
         if (items.Count <= MaxEvidenceItems) return items;
         var real = items.Where(item => item.Id is not ("preflight-truncated" or EvidenceTruncatedId)).ToList();
-        var kept = real.Where(item => item.Id.StartsWith("profile-map-", StringComparison.Ordinal))
-            .Concat(real.Where(item => !item.Id.StartsWith("profile-map-", StringComparison.Ordinal)))
+        var profileMap = real.Where(item => item.Id.StartsWith("profile-map-", StringComparison.Ordinal)).ToList();
+        var layerFacts = real.Where(item => item.Id.StartsWith("layer-facts-", StringComparison.Ordinal)).ToList();
+        var kept = profileMap.Concat(layerFacts)
+            .Concat(real.Except(profileMap).Except(layerFacts))
             .Take(MaxEvidenceItems - 1).ToList();
         kept.Add(new ConversionEvidence(EvidenceTruncatedId, items[0].Decision,
             $"{Math.Max(1, real.Count - kept.Count)} additional evidence items are not included in the guided evidence summary."));

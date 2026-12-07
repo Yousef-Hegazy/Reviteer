@@ -994,6 +994,57 @@ export interface McpGetStandardsProfileResponse {
   readonly truncated: boolean;
 }
 
+export interface McpLayerSampleRequest {
+  readonly fileScopeId: string;
+  readonly layer: string;
+  readonly kind: string;
+  readonly n: number;
+  readonly expectedRevision?: number | null;
+}
+
+export interface McpLayerSampleResponse {
+  readonly fileScopeId: string;
+  readonly revision: number;
+  readonly layer: string;
+  readonly kind: string;
+  readonly items: ReadonlyArray<string>;
+  readonly total: number;
+}
+
+export interface McpLayerSummary {
+  readonly layer: string;
+  readonly entityCount: number;
+  readonly entityTypes: Readonly<Record<string, number>>;
+  readonly sampleTexts: ReadonlyArray<McpLayerTextSample>;
+  readonly blockNames: ReadonlyArray<string>;
+  readonly boundsMm: ReadonlyArray<number>;
+  readonly parallelPairs: number;
+  readonly medianPairSpacingMm?: number | null;
+  readonly contentHint?: string | null;
+}
+
+export interface McpLayerTextSample {
+  readonly text: string;
+  readonly textHeightMm?: number | null;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface McpLayersRequest {
+  readonly fileScopeId: string;
+  readonly expectedRevision?: number | null;
+  readonly maxItems: number;
+  readonly offset: number;
+}
+
+export interface McpLayersResponse {
+  readonly fileScopeId: string;
+  readonly revision: number;
+  readonly layers: ReadonlyArray<McpLayerSummary>;
+  readonly totalLayers: number;
+  readonly truncated: boolean;
+}
+
 export interface McpListStandardsRequest {
   readonly maxItems: number;
   readonly offset: number;

@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ConversionPipeline.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <AssemblyMetadata Include="Reviteer.ManagedAiGatewayUrl" Value="$(ManagedAiGatewayDefaultUrl)" />
   </ItemGroup>
 

@@ -48,7 +48,7 @@ public sealed partial class GuidedQuestionService
         }
 
         var profileMatched = elements.Where(element => profileRules.Any(rule =>
-                rule.Category == element.Category && element.Layers.Contains(rule.Layer, StringComparer.OrdinalIgnoreCase)))
+                rule.Category == element.Category && element.Layers.Any(layer => LayerRuleMatches(rule.Layer, layer))))
             .ToArray();
         var overrideMatched = elements.Where(element => settings.Tier1.Any(item =>
                 !string.Equals(item.Category, "Ignore", StringComparison.OrdinalIgnoreCase) &&
@@ -59,7 +59,7 @@ public sealed partial class GuidedQuestionService
             .ToArray();
 
         var mappingPairs = profileMatched.SelectMany(element => profileRules
-                .Where(rule => rule.Category == element.Category && element.Layers.Contains(rule.Layer, StringComparer.OrdinalIgnoreCase))
+                .Where(rule => rule.Category == element.Category && element.Layers.Any(layer => LayerRuleMatches(rule.Layer, layer)))
                 .Select(rule => (rule.Category, rule.Layer)))
             .Distinct()
             .OrderBy(item => item.Category, StringComparer.Ordinal)
@@ -78,7 +78,7 @@ public sealed partial class GuidedQuestionService
         var sourceElementIds = mappingPairs.ToDictionary(
             mapping => StableEvidenceId("profile-map", mapping.Category.ToUpperInvariant(), mapping.Layer.Trim().ToUpperInvariant()),
             mapping => (IReadOnlyList<string>)current.RawCadGraph.Entities
-                .Where(entity => string.Equals(entity.Layer, mapping.Layer, StringComparison.OrdinalIgnoreCase))
+                .Where(entity => LayerRuleMatches(mapping.Layer, entity.Layer))
                 .Select(entity => entity.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
             StringComparer.Ordinal);
         var source = (profileMatched.Length > 0, overrideMatched.Length > 0) switch
@@ -163,6 +163,12 @@ public sealed partial class GuidedQuestionService
         foreach (var stair in model.Stairs) Add(stair.Id, "Stairs", stair.SourceLayer, stair.SourceEntityIds);
         return result;
     }
+
+    /// <summary>Profile layer entries are exact names or wildcard/regex patterns.</summary>
+    private static bool LayerRuleMatches(string rule, string layer) =>
+        LayerNamePattern.IsPattern(rule)
+            ? LayerNamePattern.Create(rule).IsMatch(layer)
+            : string.Equals(rule, layer, StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeCategory(string category) => category switch
     {

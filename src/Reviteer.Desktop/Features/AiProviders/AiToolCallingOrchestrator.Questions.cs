@@ -235,9 +235,11 @@ public sealed partial class AiToolCallingOrchestrator
             {
                 ConversionAiPhase.PostBuild => tool.Name == "reviteer.build.status",
                 ConversionAiPhase.PlanSummary => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or
-                    "reviteer.standards.get" or "reviteer.preflight.get",
+                    "reviteer.standards.get" or "reviteer.preflight.get" or
+                    "reviteer.layers.summary" or "reviteer.layers.sample",
                 _ => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or "reviteer.standards.get" or
-                    "reviteer.preflight.get" or "reviteer.mapping.propose"
+                    "reviteer.preflight.get" or "reviteer.mapping.propose" or
+                    "reviteer.layers.summary" or "reviteer.layers.sample"
             };
             if (!allowed)
                 continue;
@@ -248,6 +250,8 @@ public sealed partial class AiToolCallingOrchestrator
                 "reviteer.standards.list" => """{"type":"object","properties":{"maxItems":{"type":"integer"},"offset":{"type":"integer"}},"additionalProperties":false}""",
                 "reviteer.standards.get" => """{"type":"object","properties":{"profileId":{"type":"string"},"maxLayerRules":{"type":"integer"},"offset":{"type":"integer"}},"required":["profileId"],"additionalProperties":false}""",
                 "reviteer.preflight.get" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"maxItems":{"type":"integer"},"offset":{"type":"integer"},"severityFilter":{"type":"string"}},"required":["fileScopeId"],"additionalProperties":false}""",
+                "reviteer.layers.summary" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"maxItems":{"type":"integer"},"offset":{"type":"integer"}},"required":["fileScopeId"],"additionalProperties":false}""",
+                "reviteer.layers.sample" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"layer":{"type":"string"},"kind":{"type":"string"},"n":{"type":"integer"},"expectedRevision":{"type":"integer"}},"required":["fileScopeId","layer"],"additionalProperties":false}""",
                 "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedFingerprint":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string"},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","expectedFingerprint","proposals"],"additionalProperties":false}""",
                 "reviteer.build.status" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{},"additionalProperties":true}"""

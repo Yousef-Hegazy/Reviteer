@@ -18,6 +18,8 @@ public static class ScopedMcpRegistration
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, StandardsListMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, StandardsGetMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, PreflightGetMcpTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, LayersSummaryMcpTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, LayersSampleMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, MappingProposeMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, MappingApplyMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, BuildStartMcpTool>());

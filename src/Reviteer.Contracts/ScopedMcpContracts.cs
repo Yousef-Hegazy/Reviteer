@@ -282,3 +282,45 @@ public sealed record McpReopenQaResponse(
     IReadOnlyList<string> Discrepancies,
     string? Message,
     IReadOnlyList<McpReopenLevelEvidence>? ReopenedLevels = null);
+
+public sealed record McpLayersRequest(
+    string FileScopeId,
+    long? ExpectedRevision = null,
+    int MaxItems = 50,
+    int Offset = 0);
+
+public sealed record McpLayerTextSample(string Text, double? TextHeightMm, double X, double Y);
+
+/// <summary>Raw per-layer drawing facts (never the DWG itself): entity mix, sample texts, blocks, extent and wall-pair spacing.</summary>
+public sealed record McpLayerSummary(
+    string Layer,
+    int EntityCount,
+    IReadOnlyDictionary<string, int> EntityTypes,
+    IReadOnlyList<McpLayerTextSample> SampleTexts,
+    IReadOnlyList<string> BlockNames,
+    IReadOnlyList<double> BoundsMm,
+    int ParallelPairs,
+    double? MedianPairSpacingMm,
+    string? ContentHint);
+
+public sealed record McpLayersResponse(
+    string FileScopeId,
+    long Revision,
+    IReadOnlyList<McpLayerSummary> Layers,
+    int TotalLayers,
+    bool Truncated);
+
+public sealed record McpLayerSampleRequest(
+    string FileScopeId,
+    string Layer,
+    string Kind = "text",
+    int N = 8,
+    long? ExpectedRevision = null);
+
+public sealed record McpLayerSampleResponse(
+    string FileScopeId,
+    long Revision,
+    string Layer,
+    string Kind,
+    IReadOnlyList<string> Items,
+    int Total);

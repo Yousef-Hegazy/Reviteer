@@ -1,0 +1,85 @@
+using System.Text.Json;
+using Reviteer.Contracts;
+using Reviteer.Desktop.Features.AiProviders;
+using Reviteer.Desktop.Features.ConversionPipeline;
+using Reviteer.Enrichment.Features.ConversionSkills;
+using Reviteer.Enrichment.Features.PreflightDiagnostics;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ScopedMcp.Tests;
+
+public sealed class LayerFactsTests
+{
+    private static CadEntity Text(string id, string layer, string text, double h = 250) =>
+        new(id, layer, "TEXT", [new Point3(100, 200, 0)], text) { TextHeightMm = h };
+    private static CadEntity Line(string id, string layer, double y) =>
+        new(id, layer, "LINE", [new Point3(0, y, 0), new Point3(4000, y, 0)]);
+
+    private static RawCadGraph Graph()
+    {
+        var entities = new List<CadEntity>();
+        for (var i = 0; i < 12; i++) entities.Add(Text($"t{i}", "HH", $"{2.5 + i * 0.1:0.00}"));
+        for (var i = 0; i < 3; i++) { entities.Add(Line($"a{i}", "WALLG", i * 3000)); entities.Add(Line($"b{i}", "WALLG", i * 3000 + 200)); }
+        entities.Add(new CadEntity("i1", "DR", "INSERT", [new Point3(5, 5, 0)], BlockName: "D90"));
+        return new RawCadGraph { Layers = [new("HH", 1), new("WALLG", 2), new("DR", 3)], Entities = entities };
+    }
+
+    [Fact]
+    public void InventoryReportsRawFactsPerLayer()
+    {
+        var summaries = LayerRawInventory.Summarize(Graph());
+        var hh = summaries.Single(x => x.Layer == "HH");
+        Assert.Equal(12, hh.EntityCount);
+        Assert.Equal(12, hh.EntityTypes["TEXT"]);
+        Assert.Equal(LayerRawInventory.MaxSampleTexts, hh.SampleTexts.Count);
+        Assert.All(hh.SampleTexts, sample => Assert.Equal(250, sample.TextHeightMm));
+        Assert.StartsWith("HeightAnnotations", hh.ContentHint);
+        var walls = summaries.Single(x => x.Layer == "WALLG");
+        Assert.Equal(3, walls.ParallelPairs);
+        Assert.Equal(200, walls.MedianPairSpacingMm);
+        Assert.Equal(new[] { 0d, 0d, 4000d, 6200d }, walls.BoundsMm);
+        Assert.Equal("D90 x1", summaries.Single(x => x.Layer == "DR").BlockNames.Single());
+        Assert.All(summaries, s => Assert.True(LayerRawInventory.ToFact(s).Length <= 300));
+    }
+
+    [Fact]
+    public void SampleReturnsBoundedItemsOfTheRequestedKind()
+    {
+        var items = LayerRawInventory.Sample(Graph(), "hh", "text", 3);
+        Assert.Equal(3, items.Count);
+        Assert.Contains("\"2.50\"", items[0]);
+        Assert.Single(LayerRawInventory.Sample(Graph(), "DR", "block", 50));
+        Assert.Empty(LayerRawInventory.Sample(Graph(), "HH", "line", 5));
+    }
+
+    [Fact]
+    public void LayerFactEvidenceIsBuiltForTheDrawingAndIgnoredLayersStayInEvidenceAsLowPriority()
+    {
+        var graph = Graph();
+        var diagnostics = new[]
+        {
+            new PreflightDiagnostic("a0", PreflightSeverity.Amber, "UNMAPPED_LAYER", [new SuggestedRemapping("Walls", "")]),
+            new PreflightDiagnostic("t0", PreflightSeverity.Amber, "UNMAPPED_LAYER", [new SuggestedRemapping("Ignore", "")]),
+        };
+        var preview = new ConversionPreview(graph, new SemanticBuildingModel(), diagnostics, []);
+        var facts = GuidedQuestionService.BuildLayerRawEvidence(preview);
+        Assert.Equal(3, facts.Count);
+        Assert.All(facts, f => Assert.StartsWith("layer-facts-", f.Id));
+        Assert.Contains(facts, f => f.Fact.Contains("'HH'") && f.Fact.Contains("\"2.50\"(h250)"));
+
+        var preflight = GuidedQuestionService.BuildGuidedPreflightEvidence(preview);
+        Assert.Equal(2, preflight.Count);
+        Assert.False(preflight[0].LowPriority);
+        Assert.True(preflight[1].LowPriority);
+        Assert.Contains("'HH'", preflight[1].Evidence.Fact);
+        Assert.Contains("low priority", preflight[1].Evidence.Fact);
+    }
+
+    [Fact]
+    public void CapEvidenceKeepsLayerFactsAheadOfOtherEvidence()
+    {
+        var items = Enumerable.Range(0, 40).Select(i => new ConversionEvidence($"preflight-{i:00}", ConversionDecision.WallsAndFamilies, "x"))
+            .Append(new ConversionEvidence("layer-facts-z", ConversionDecision.WallsAndFamilies, "facts")).ToArray();
+        Assert.Contains(ConversionQuestionContext.CapEvidence(items), e => e.Id == "layer-facts-z");
+    }
+}

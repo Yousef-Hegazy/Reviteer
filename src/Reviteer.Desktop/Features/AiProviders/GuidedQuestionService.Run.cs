@@ -66,7 +66,7 @@ public sealed partial class GuidedQuestionService
         var preflightEvidence = BuildGuidedPreflightEvidence(current);
         var evidence = preflightEvidence.Select(item => item.Evidence).ToList();
 
-        if (evidence.Count == 0 && string.IsNullOrWhiteSpace(payload.Note) &&
+        if (preflightEvidence.All(item => item.LowPriority) && string.IsNullOrWhiteSpace(payload.Note) &&
             !intent.Session.HasVerificationPending && !intent.Session.HasQueuedQuestions &&
             intent.Session.GetQuestionRecords().Count == 0)
         {
@@ -76,6 +76,7 @@ public sealed partial class GuidedQuestionService
         var request = preview.ActiveRequest;
         var mappingEvidence = await BuildGuidedMappingEvidenceAsync(current, request, token).ConfigureAwait(false);
         evidence.AddRange(mappingEvidence.Evidence);
+        evidence.AddRange(BuildLayerRawEvidence(current));
         var approvedRules = await LoadApprovedRulesAsync(request.ProfilePath, token).ConfigureAwait(false);
         var levelNames = current.SemanticModel.Levels.Select(level => level.Name)
             .Where(name => !string.IsNullOrWhiteSpace(name)).Take(12).ToArray();
