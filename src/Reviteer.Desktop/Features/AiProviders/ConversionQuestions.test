@@ -195,6 +195,18 @@ public sealed class ConversionQuestionsTests
     }
 
     [Fact]
+    public void SystemPromptTellsTheModelToVerifySuggestionsAgainstRawLayerFacts()
+    {
+        var context = new ConversionQuestionContext("en", [new ConversionEvidence("preflight-1", ConversionDecision.Openings, "fact")], [], new());
+        var system = context.BuildMessages()[0].Content;
+        Assert.Contains("Do not trust the app's classification", system);
+        Assert.Contains("Verify every suggested category against the raw layer facts", system);
+        Assert.Contains("reviteer.layers.sample", system);
+        Assert.Contains("corrected mapping", system);
+        Assert.Contains("only when the raw facts are genuinely ambiguous", system);
+    }
+
+    [Fact]
     public void ArabicFiveQuestionBatchIsAcceptedAndArabicTextUsesTheLowerLimit()
     {
         var longArabic = new string('ع', 550);

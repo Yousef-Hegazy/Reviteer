@@ -111,6 +111,15 @@ public sealed record ConversionQuestionContext(
             When MCP tools and mcpScope are provided, use only the read-only tools to inspect readiness, standards and preflight evidence.
             You may call the mapping proposal tool to validate the CAD-to-Revit mappings you recommend; valid proposals are shown to the
             user as a plan they approve, and are never applied by you.
+            Do not trust the app's classification. Each evidence item that says "suggested" or "app guessed" is a guess by the host.
+            Verify every suggested category against the raw layer facts (evidence ids starting layer-facts-, or the
+            reviteer.layers.summary and reviteer.layers.sample tools): entity types, sample texts, block names, extent and parallel-pair
+            spacing. Numeric texts with level-like values (for example 3.20 or 2.90) are height annotations, short words inside closed
+            regions are room labels, parallel line pairs about 100-500 mm apart are walls, and blocks with an arc plus a line are doors.
+            When the facts disagree with a suggestion, do not ask a generic question: state the corrected mapping with the evidence,
+            validate it with the mapping proposal tool (category HeightAnnotations assigns a text layer as height information), and make
+            the corrected mapping the recommended option. Ask the user only when the raw facts are genuinely ambiguous.
+            Layers the app guessed as ignore are low priority but may be misclassified: check their raw facts too.
             Never apply mappings, start a build, claim a build job, authorize export, or request approval. Those actions require
             a separate local review step owned by the host. No approval token, output path, or mutation capability is provided here.
             Return a JSON object with version:1 and questions:[...]. Each question has version:1, id (stable ASCII slug),
