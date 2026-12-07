@@ -200,6 +200,8 @@ public sealed class ConversionQuestionsTests
         Assert.Contains("Verify every suggested category against the raw layer facts", system);
         Assert.Contains("reviteer.layers.sample", system);
         Assert.Contains("corrected mapping", system);
+        Assert.Contains("Investigate before you ask", system);
+        Assert.Contains("reviteer.drawing.*", system);
         Assert.Contains("only when the raw facts are genuinely ambiguous", system);
     }
 

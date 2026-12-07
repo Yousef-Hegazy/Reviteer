@@ -43,7 +43,7 @@ public sealed partial class AiToolCallingOrchestrator
                 Messages = messages,
                 Tools = tools.Count > 0 ? tools : null,
                 ResponseFormat = stream || tools.Count > 0 ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject,
-                MaxToolRounds = tools.Count > 0 ? 12 : 1,
+                MaxToolRounds = tools.Count > 0 ? MaxInvestigationRounds : 1,
                 MaxOutputTokens = maxOutput
             };
             var result = await RunGuidedTurnAsync(guidedRequest, questions, stream, maxOutput, cancellationToken)
@@ -216,6 +216,15 @@ public sealed partial class AiToolCallingOrchestrator
         }
     }
 
+    // Raw DWG/DXF upload is not attempted: DeepSeek cannot read DWG and a DXF export exceeds its input limit.
+    // The model pulls slices through reviteer.drawing.* instead (docs/ai-response-diagnostics.md, "Why tools, not file upload").
+    /// <summary>Investigation budget: the model may chain many small drawing.* reads before it asks (NFR-12 still caps tokens).</summary>
+    internal const int MaxInvestigationRounds = 16;
+
+    private static bool IsDrawingTool(string name) => name.StartsWith("reviteer.drawing.", StringComparison.Ordinal);
+
+    private const string DrawingToolSchema = """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"layer":{"type":"string"},"kind":{"type":"string"},"pattern":{"type":"string"},"bboxMm":{"type":"array","items":{"type":"number"}},"x":{"type":"number"},"y":{"type":"number"},"radiusMm":{"type":"number"},"page":{"type":"integer"},"pageSize":{"type":"integer"}},"required":["fileScopeId"],"additionalProperties":false}""";
+
     internal static IReadOnlyList<AiToolDefinition> BuildScopedMcpReadOnlyToolDefinitions(
         ScopedMcpToolHost? host, ConversionAiPhase phase = ConversionAiPhase.Questions)
     {
@@ -230,10 +239,10 @@ public sealed partial class AiToolCallingOrchestrator
                 ConversionAiPhase.PostBuild => tool.Name == "reviteer.build.status",
                 ConversionAiPhase.PlanSummary => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or
                     "reviteer.standards.get" or "reviteer.preflight.get" or
-                    "reviteer.layers.summary" or "reviteer.layers.sample",
+                    "reviteer.layers.summary" or "reviteer.layers.sample" || IsDrawingTool(tool.Name),
                 _ => tool.Name is "reviteer.readiness.check" or "reviteer.standards.list" or "reviteer.standards.get" or
                     "reviteer.preflight.get" or "reviteer.mapping.propose" or
-                    "reviteer.layers.summary" or "reviteer.layers.sample"
+                    "reviteer.layers.summary" or "reviteer.layers.sample" || IsDrawingTool(tool.Name)
             };
             if (!allowed)
                 continue;
@@ -246,6 +255,8 @@ public sealed partial class AiToolCallingOrchestrator
                 "reviteer.preflight.get" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"maxItems":{"type":"integer"},"offset":{"type":"integer"},"severityFilter":{"type":"string"}},"required":["fileScopeId"],"additionalProperties":false}""",
                 "reviteer.layers.summary" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"maxItems":{"type":"integer"},"offset":{"type":"integer"}},"required":["fileScopeId"],"additionalProperties":false}""",
                 "reviteer.layers.sample" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"layer":{"type":"string"},"kind":{"type":"string"},"n":{"type":"integer"},"expectedRevision":{"type":"integer"}},"required":["fileScopeId","layer"],"additionalProperties":false}""",
+                "reviteer.drawing.overview" or "reviteer.drawing.layers" or "reviteer.drawing.entities" or "reviteer.drawing.texts" or
+                    "reviteer.drawing.blocks" or "reviteer.drawing.nearby" or "reviteer.drawing.measure" => DrawingToolSchema,
                 "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"expectedFingerprint":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string"},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","expectedFingerprint","proposals"],"additionalProperties":false}""",
                 "reviteer.build.status" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{},"additionalProperties":true}"""

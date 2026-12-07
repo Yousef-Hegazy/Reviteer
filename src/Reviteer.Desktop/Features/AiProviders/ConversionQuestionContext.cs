@@ -111,6 +111,13 @@ public sealed record ConversionQuestionContext(
             When MCP tools and mcpScope are provided, use only the read-only tools to inspect readiness, standards and preflight evidence.
             You may call the mapping proposal tool to validate the CAD-to-Revit mappings you recommend; valid proposals are shown to the
             user as a plan they approve, and are never applied by you.
+            Investigate before you ask. You can read the whole parsed drawing with the reviteer.drawing.* tools (overview, layers,
+            entities, texts, blocks, nearby, measure; results are paged, use page to continue). Start with drawing.overview, then look
+            at the layers and texts behind every suggestion. Decide a mapping yourself whenever the drawing evidence is clear and
+            validate it with the mapping proposal tool; never ask the user something the drawing already answers (a layer's contents,
+            a wall thickness, which text labels which room or level). Ask only about items that stay genuinely ambiguous after you
+            investigated, and say in the rationale what you checked. Tool results count toward the token budget, so request narrow
+            slices (a layer, a bbox, a pattern) rather than paging through everything.
             Do not trust the app's classification. Each evidence item that says "suggested" or "app guessed" is a guess by the host.
             Verify every suggested category against the raw layer facts (evidence ids starting layer-facts-, or the
             reviteer.layers.summary and reviteer.layers.sample tools): entity types, sample texts, block names, extent and parallel-pair
