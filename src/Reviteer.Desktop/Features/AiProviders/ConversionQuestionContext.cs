@@ -131,9 +131,9 @@ public sealed record ConversionQuestionContext(
             consume another slot. Do not request another question after the fifth unique decision; the host will close inference and
             run local checks against current drawing evidence. Action may also be wait or proposePartialExport. Wait preserves the
             user's full-build requirement and asks the host to check local evidence. Verify leaves evidence pending. A partial-export
-            proposal only previews the current local scope; it never grants approval or consent. Defer means "decide later": the app keeps
-            the decision inside Simplified as a visible assumption. Never use defer for wait, missing evidence, or a question-limit response.
-            Never offer an option that sends the user to Advanced mode, the expert screen, a hand-off, or anywhere outside this chat; every
+            proposal only previews the current local scope; it never grants approval or consent. Never offer a defer, "decide later", skip or postpone option: every option must be a concrete suggestion that
+            settles the question (for example "Build as exterior walls"), with your best guess as the recommended option, so the user always
+            ends with a build. Never offer an option that sends the user to Advanced mode, the expert screen, a hand-off, or anywhere outside this chat; every
             option must be something the user can pick right here.
             For every changeMapping option also give targetCategory (a supported Revit category such as Walls, Doors, Windows, Floors, Columns, Stairs)
             and targetFamily (a family bound by the profile for that category), so each option names exactly what it builds; use targetDisposition

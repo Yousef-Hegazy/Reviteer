@@ -614,7 +614,7 @@ public sealed class AiProvidersTests
             using var store = new ProviderProfileStore(Path.Combine(folder.FullName, "profiles.json"));
             var profile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Test", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), token);
-            const string question = """{"version":1,"id":"door-width","decisionId":"door-width","order":1,"dependencyIds":[],"prompt":"Check D?","options":[{"id":"resolve","label":"Use standard","action":"resolve"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm width"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":null}""";
+            const string question = """{"version":1,"id":"door-width","decisionId":"door-width","order":1,"dependencyIds":[],"prompt":"Check D?","options":[{"id":"resolve","label":"Use standard","action":"resolve"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm width"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":null}""";
             var pretty = "```json\n" + JsonSerializer.Serialize(JsonDocument.Parse(question).RootElement, new JsonSerializerOptions { WriteIndented = true }) + "\n```\n";
             var text = shape == "empty" ? "" : pretty;
             using var handler = new StubHttpMessageHandler((_, _, _) =>
@@ -659,7 +659,7 @@ public sealed class AiProvidersTests
             using var store = new ProviderProfileStore(Path.Combine(folder.FullName, "profiles.json"));
             var profile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Test", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), token);
-            const string question = """{"version":1,"id":"door-width","decisionId":"door-width","order":1,"dependencyIds":[],"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use standard","action":"resolve"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"defer","label":"أجّل","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":null}""";
+            const string question = """{"version":1,"id":"door-width","decisionId":"door-width","order":1,"dependencyIds":[],"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use standard","action":"resolve"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":null}""";
             using var handler = new StubHttpMessageHandler((_, body, _) =>
             {
                 using var sent = JsonDocument.Parse(body!);
@@ -1971,7 +1971,7 @@ public sealed class AiProvidersTests
             var profile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
             var providerCalls = 0;
-            const string question = """{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Use the current wall mapping?","options":[{"id":"resolve","label":"Use the current profile mapping","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall mapping"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"resolve","rationale":"A wall mapping is needed","evidenceIds":[],"uncertainty":null}]}""";
+            const string question = """{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Use the current wall mapping?","options":[{"id":"resolve","label":"Use the current profile mapping","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall mapping"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"resolve","rationale":"A wall mapping is needed","evidenceIds":[],"uncertainty":null}]}""";
             const string empty = """{"version":1,"questions":[]}""";
             using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
             {
@@ -2693,7 +2693,7 @@ public sealed class AiProvidersTests
             var profile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
             var providerCalls = 0;
-            const string firstBatch = """{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Resolve the wall type?","options":[{"id":"resolve","label":"Use mapped type","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall type"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"resolve","rationale":"A wall type is required","evidenceIds":[],"uncertainty":null},{"version":1,"id":"decision-2","decisionId":"decision-2","order":2,"dependencyIds":["decision-1"],"prompt":"Confirm the dependent wall height?","options":[{"id":"resolve","label":"Use profile height","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall height"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Height depends on the selected wall type","evidenceIds":[],"uncertainty":null}]}""";
+            const string firstBatch = """{"version":1,"questions":[{"version":1,"id":"decision-1","decisionId":"decision-1","order":1,"dependencyIds":[],"prompt":"Resolve the wall type?","options":[{"id":"resolve","label":"Use mapped type","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall type"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"resolve","rationale":"A wall type is required","evidenceIds":[],"uncertainty":null},{"version":1,"id":"decision-2","decisionId":"decision-2","order":2,"dependencyIds":["decision-1"],"prompt":"Confirm the dependent wall height?","options":[{"id":"resolve","label":"Use profile height","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Confirm the wall height"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"verify","rationale":"Height depends on the selected wall type","evidenceIds":[],"uncertainty":null}]}""";
             const string revalidatedQuestion = """{"version":1,"questions":[]}""";
             using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
             {
@@ -3194,7 +3194,7 @@ public sealed class AiProvidersTests
             using var store = new ProviderProfileStore(Path.Combine(tempRoot, "profiles.json"));
             var profile = await store.SavePersonalProfileAsync(
                 new SavePersonalProviderProfileRequest(null, "Work", AiProviderKind.PersonalDeepSeek, "deepseek-chat", TestKeyAlpha), ct);
-            const string question = """{"version":1,"questions":[{"version":1,"id":"partial-scope","order":1,"dependencyIds":[],"prompt":"How should excluded content be handled?","options":[{"id":"opt-partial","label":"Allow partial export"},{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-partial","rationale":"One wall can be built while one ignored layer remains excluded","evidenceIds":[],"uncertainty":null}]}""";
+            const string question = """{"version":1,"questions":[{"version":1,"id":"partial-scope","order":1,"dependencyIds":[],"prompt":"How should excluded content be handled?","options":[{"id":"opt-partial","label":"Allow partial export"},{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"opt-partial","rationale":"One wall can be built while one ignored layer remains excluded","evidenceIds":[],"uncertainty":null}]}""";
             var providerCalls = 0;
             using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
             {
@@ -3303,7 +3303,7 @@ public sealed class AiProvidersTests
                 string.Join('\u001f', "WallsAndFamilies", PreflightReasonCodes.UnmappedLayer,
                     "A-WALL", "", "Walls", "verified-wall")));
             var preflightEvidenceId = $"preflight-{Convert.ToHexString(preflightEvidenceHash.AsSpan(0, 10)).ToLowerInvariant()}";
-            var questionPayload = $$"""{"version":1,"id":"verify-wall","order":1,"dependencyIds":[],"prompt":"Verify the mapped wall evidence","options":[{"id":"opt-verify","label":"Verify"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-verify","rationale":"Local drawing evidence is missing","evidenceIds":["{{preflightEvidenceId}}"],"uncertainty":"The source layer is unmapped"}""";
+            var questionPayload = $$"""{"version":1,"id":"verify-wall","order":1,"dependencyIds":[],"prompt":"Verify the mapped wall evidence","options":[{"id":"opt-verify","label":"Verify"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"opt-verify","rationale":"Local drawing evidence is missing","evidenceIds":["{{preflightEvidenceId}}"],"uncertainty":"The source layer is unmapped"}""";
             using var httpHandler = new StubHttpMessageHandler((_, _, _) =>
             {
                 providerCalls++;

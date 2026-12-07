@@ -266,7 +266,8 @@ public sealed partial class ConversionQuestionSession
                 verificationTask = $"Provide verified information for: {prompt}";
             if (verificationTask is { Length: > 240 })
                 verificationTask = verificationTask[..240];
-            if (action != GuidedQuestionAction.Defer && PointsToAdvanced(optionId, label))
+            // Simplified never offers "decide later" or a way out of the chat: only concrete choices (GUIDE-03).
+            if (action == GuidedQuestionAction.Defer || PointsToAdvanced(optionId, label))
             {
                 droppedOptionIds.Add(optionId);
                 continue;
@@ -368,7 +369,6 @@ public sealed partial class ConversionQuestionSession
         GuidedQuestionAction.Verify => locale == "ar" ? "تحقق من المعلومات" : "Verify the information",
         GuidedQuestionAction.Wait => locale == "ar" ? "انتظر — حل كل الطبقات قبل البناء" : "Wait — resolve all layers before building",
         GuidedQuestionAction.ProposePartialExport => locale == "ar" ? "اقتراح تصدير جزئي للمراجعة" : "Propose partial export for review",
-        GuidedQuestionAction.Defer => locale == "ar" ? "قرر لاحقاً" : "Decide later",
         _ => label
     };
 

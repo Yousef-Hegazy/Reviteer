@@ -150,7 +150,7 @@ public sealed class ConversionQuestionsTests
     [Fact]
     public void RecordedLegacyQuestionsInferStableIdsAndReservedActionsFromOptionIds()
     {
-        const string question = """{"version":1,"id":"build-scope","order":1,"dependencyIds":[],"prompt":"How should the current scope proceed?","options":[{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"opt-verify","label":"Verify the wall evidence"},{"id":"opt-partial","label":"Allow partial export"},{"id":"defer","label":"Continue in Advanced"}],"recommendedOptionId":"opt-wait","rationale":"The host needs a local decision","evidenceIds":[],"uncertainty":null}""";
+        const string question = """{"version":1,"id":"build-scope","order":1,"dependencyIds":[],"prompt":"How should the current scope proceed?","options":[{"id":"opt-wait","label":"Wait — resolve all layers before building"},{"id":"opt-verify","label":"Verify the wall evidence"},{"id":"opt-partial","label":"Allow partial export"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"opt-wait","rationale":"The host needs a local decision","evidenceIds":[],"uncertainty":null}""";
         var waitSession = new ConversionQuestionSession();
 
         var accepted = Assert.Single(waitSession.Accept(question, incremental: true, EvidenceIds));
@@ -160,7 +160,6 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(GuidedQuestionAction.Verify, Assert.Single(accepted.Options.Where(option => option.Id == "opt-verify")).Action);
         Assert.False(string.IsNullOrWhiteSpace(accepted.Options.Single(option => option.Id == "opt-verify").VerificationTask));
         Assert.Equal(GuidedQuestionAction.ProposePartialExport, Assert.Single(accepted.Options.Where(option => option.Id == "opt-partial")).Action);
-        Assert.Equal(GuidedQuestionAction.Defer, Assert.Single(accepted.Options.Where(option => option.Id == "defer")).Action);
 
         Assert.True(waitSession.Answer("build-scope", "opt-wait", cardRevision: 1));
     }
@@ -240,7 +239,7 @@ public sealed class ConversionQuestionsTests
         var dependencies = dependencyId is null
             ? "[]"
             : System.Text.Json.JsonSerializer.Serialize(new[] { dependencyId });
-        return $$"""{"version":1,"id":"decision-{{order}}","decisionId":"decision-{{order}}","order":{{order}},"dependencyIds":{{dependencies}},"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use selected option","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
+        return $$"""{"version":1,"id":"decision-{{order}}","decisionId":"decision-{{order}}","order":{{order}},"dependencyIds":{{dependencies}},"prompt":"تحقق من D?","options":[{"id":"resolve","label":"Use selected option","action":"resolve","effect":"keepExistingMapping"},{"id":"verify","label":"تحقق","action":"verify","verificationTask":"Confirm width from preflight evidence"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"verify","rationale":"Width missing","evidenceIds":["A-WALL"],"uncertainty":"Width unknown"}""";
     }
 
     [Theory]
@@ -279,7 +278,7 @@ public sealed class ConversionQuestionsTests
             Assert.Single(session.Accept(Question(order), incremental: true, EvidenceIds));
         }
         Assert.True(session.Answer("decision-1", "verify"));
-        Assert.True(session.Answer("decision-2", "defer"));
+        Assert.True(session.Answer("decision-2", "keep"));
 
         var replayPayload = incremental
             ? Question(1)
@@ -297,7 +296,7 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(5, history.Select(q => q.Id).Distinct(StringComparer.Ordinal).Count());
         var answers = session.GetAnswers();
         Assert.Equal("verify", answers["decision-1"]);
-        Assert.Equal("defer", answers["decision-2"]);
+        Assert.Equal("keep", answers["decision-2"]);
         Assert.Equal(5, session.GetHistory().Count);
     }
 
@@ -335,7 +334,7 @@ public sealed class ConversionQuestionsTests
                   "prompt": "Confirm wall height?\nLine 2",
                   "options": [
                     { "id": "verify", "label": "Use 3200 mm", "action": "verify", "verificationTask": "Confirm width from preflight evidence" },
-                    { "id": "defer", "label": "Defer", "action": "defer" }
+                    { "id": "keep", "label": "Keep the suggested mapping", "action": "resolve" }
                   ],
                   "recommendedOptionId": "verify",
                   "rationale": "Matches\nlevel height.",
@@ -351,7 +350,7 @@ public sealed class ConversionQuestionsTests
                   "prompt": "Map A-WALL-INTR to Interior Wall?",
                   "options": [
                     { "id": "verify", "label": "Yes", "action": "verify", "verificationTask": "Confirm wall type from preflight evidence" },
-                    { "id": "defer", "label": "Defer", "action": "defer" }
+                    { "id": "keep", "label": "Keep the suggested mapping", "action": "resolve" }
                   ],
                   "recommendedOptionId": "verify",
                   "rationale": "Standard mapping",
@@ -388,7 +387,7 @@ public sealed class ConversionQuestionsTests
                   "dependencyIds": [],
                   "options": [
                     { "id": "verify", "label": "Verify", "action": "verify", "verificationTask": "Confirm the supplied evidence" },
-                    { "id": "defer", "label": "Defer", "action": "defer" }
+                    { "id": "keep", "label": "Keep the suggested mapping", "action": "resolve" }
                   ],
                   "recommendedOptionId": "verify",
                   "rationale": "Width needs confirmation",
@@ -447,24 +446,23 @@ public sealed class ConversionQuestionsTests
     private static ConversionQuestionSession SessionWithEffect(string effect, string evidenceId = "A-WALL")
     {
         var session = new ConversionQuestionSession();
-        var json = $$"""{"version":1,"id":"map","decisionId":"map","order":1,"dependencyIds":[],"prompt":"Map?","options":[{"id":"resolve","label":"Apply","action":"resolve","effect":"{{effect}}"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Check it"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"resolve","rationale":"Needed","evidenceIds":["{{evidenceId}}"],"uncertainty":null}""";
+        var json = $$"""{"version":1,"id":"map","decisionId":"map","order":1,"dependencyIds":[],"prompt":"Map?","options":[{"id":"resolve","label":"Apply","action":"resolve","effect":"{{effect}}"},{"id":"verify","label":"Verify","action":"verify","verificationTask":"Check it"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"resolve","rationale":"Needed","evidenceIds":["{{evidenceId}}"],"uncertainty":null}""";
         var supplied = new HashSet<string>(["A-WALL", ProfileMapId], StringComparer.Ordinal);
         Assert.Single(session.Accept(json, incremental: true, supplied));
         return session;
     }
 
     [Fact]
-    public void ProviderOptionsThatSendTheUserToAdvancedAreDroppedAndDeferBecomesDecideLater()
+    public void ProviderOptionsThatSendTheUserToAdvancedOrDeferAreDropped()
     {
-        // GUIDE-03: the parser drops "go to Advanced" options and relabels the reserved defer action.
-        const string question = """{"version":1,"id":"scope","decisionId":"scope","order":1,"dependencyIds":[],"prompt":"How should this layer be handled?","options":[{"id":"opt-walls","label":"Build as walls","action":"resolve"},{"id":"opt-adv","label":"Continue in Advanced mode","action":"resolve"},{"id":"handoff","label":"Resolve in Advanced","action":"defer"}],"recommendedOptionId":"opt-adv","rationale":"Layer is unmapped","evidenceIds":[],"uncertainty":null}""";
+        // GUIDE-03: the parser drops "go to Advanced" and "decide later" options.
+        const string question = """{"version":1,"id":"scope","decisionId":"scope","order":1,"dependencyIds":[],"prompt":"How should this layer be handled?","options":[{"id":"opt-walls","label":"Build as walls","action":"resolve"},{"id":"opt-doors","label":"Build as doors","action":"resolve"},{"id":"opt-adv","label":"Continue in Advanced mode","action":"resolve"},{"id":"handoff","label":"Resolve in Advanced","action":"defer"}],"recommendedOptionId":"opt-adv","rationale":"Layer is unmapped","evidenceIds":[],"uncertainty":null}""";
         var session = new ConversionQuestionSession();
 
         var accepted = Assert.Single(session.Accept(question, incremental: true, EvidenceIds));
 
         Assert.DoesNotContain(accepted.Options, option => option.Id == "opt-adv");
-        Assert.Equal(["opt-walls", "handoff"], accepted.Options.Select(option => option.Id));
-        Assert.Equal("Decide later", accepted.Options.Single(option => option.Id == "handoff").Label);
+        Assert.Equal(["opt-walls", "opt-doors"], accepted.Options.Select(option => option.Id));
         Assert.DoesNotContain(accepted.Options, option => option.Label.Contains("Advanced", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("opt-walls", accepted.RecommendedOptionId);
     }
@@ -486,18 +484,6 @@ public sealed class ConversionQuestionsTests
     }
 
     private static string SourceFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
-
-    [Fact]
-    public void DecideLaterIsKeptInSimplifiedAsAVisibleAssumption()
-    {
-        var session = SessionWithEffect("unverified");
-
-        Assert.True(session.Answer("map", "defer", cardRevision: 1));
-
-        var record = Assert.Single(session.GetQuestionRecords());
-        Assert.True(record.IsAssumption);
-        Assert.Equal(GuidedDecisionStatus.Deferred, record.Status);
-    }
 
     [Fact]
     public void RejectedAnswersReturnThePreciseReason()
@@ -529,16 +515,6 @@ public sealed class ConversionQuestionsTests
 
         Assert.True(session.Answer("decision-2", "resolve", cardRevision: 1));
         Assert.True(session.Answer("decision-3", "resolve", cardRevision: 1));
-    }
-
-    [Fact]
-    public void DeferredDecisionIsParkedInsideSimplifiedWithoutForcingAdvanced()
-    {
-        var session = SessionWithEffect("unverified");
-
-        Assert.True(session.Answer("map", "defer", cardRevision: 1));
-        Assert.Empty(session.GetUnresolvedDecisions());
-        Assert.Equal(1, session.ParkedDecisionCount);
     }
 
     [Fact]
@@ -691,5 +667,5 @@ public sealed class ConversionQuestionsTests
     }
 
     private static string SimpleQuestion(int order) =>
-        $$"""{"version":1,"id":"q{{order}}","decisionId":"q{{order}}","order":{{order}},"dependencyIds":[],"prompt":"Q{{order}}?","options":[{"id":"accept","label":"Accept","action":"resolve"},{"id":"defer","label":"Defer","action":"defer"}],"recommendedOptionId":"accept","rationale":"No additional source needed","evidenceIds":[],"uncertainty":null}""";
+        $$"""{"version":1,"id":"q{{order}}","decisionId":"q{{order}}","order":{{order}},"dependencyIds":[],"prompt":"Q{{order}}?","options":[{"id":"accept","label":"Accept","action":"resolve"},{"id":"keep","label":"Keep the suggested mapping","action":"resolve"}],"recommendedOptionId":"accept","rationale":"No additional source needed","evidenceIds":[],"uncertainty":null}""";
 }
