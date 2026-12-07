@@ -48,6 +48,29 @@ public sealed class SetOutputPathHandler(PreviewSession session, McpScopeRegistr
     }
 }
 
+public sealed record ResolveFreeOutputRequest(string OutputPath);
+
+/// <summary>
+/// Returns the output path to build to: the requested path when it is free, otherwise the next free
+/// "Name (2).rvt". It is a read-only check; it never retargets the session or touches the file system.
+/// </summary>
+public sealed class ResolveFreeOutputHandler(McpScopeRegistry registry) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "conversion.resolveFreeOutput";
+
+    public Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Deserialize<ResolveFreeOutputRequest>(request.PayloadJson ?? "null", Options)
+            ?? throw new JsonException("Payload is required.");
+        var validated = registry.ValidateOutput(payload.OutputPath);
+        var free = OutputPathResolver.NextFreePath(validated, registry.ValidateOutput);
+        var renamed = !string.Equals(free, validated, StringComparison.OrdinalIgnoreCase);
+        return Task.FromResult(new IpcResponseEnvelope(request.Id, true,
+            JsonSerializer.Serialize(new { outputPath = free, renamed, originalPath = validated }, Options)));
+    }
+}
+
 public sealed class ValidateConversionHandler(PreviewSession session) : IOrderedIpcRequestHandler
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);

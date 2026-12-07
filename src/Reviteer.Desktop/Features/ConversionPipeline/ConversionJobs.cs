@@ -331,6 +331,7 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<IIpcRequestHandler, ClearPreviewHandler>();
         services.TryAddSingleton<Reviteer.Desktop.Features.ScopedMcp.McpScopeRegistry>();
         services.AddSingleton<IIpcRequestHandler, SetOutputPathHandler>();
+        services.AddSingleton<IIpcRequestHandler, ResolveFreeOutputHandler>();
         services.AddSingleton<IIpcRequestHandler, GetConversionPreviewHandler>();
         services.AddSingleton<IIpcRequestHandler, GetConversionPreviewChunkHandler>();
         services.AddSingleton<IIpcRequestHandler, CancelConversionPreviewHandler>();

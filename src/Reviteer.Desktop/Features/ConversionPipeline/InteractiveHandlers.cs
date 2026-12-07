@@ -111,6 +111,26 @@ public sealed class NativeCadPicker : ICadPicker, IOutputPicker, IPdfPicker
 public static class OutputPathResolver
 {
     /// <summary>
+    /// Simplified never asks about an existing output: the next free readable name is used instead
+    /// (<c>Drawing.rvt</c> -> <c>Drawing (2).rvt</c>) and an existing file is never overwritten (GUIDE-06).
+    /// </summary>
+    public static string NextFreePath(string outputPath, Func<string, string> validate, Func<string, bool>? exists = null)
+    {
+        exists ??= File.Exists;
+        if (!exists(outputPath)) return outputPath;
+        var directory = Path.GetDirectoryName(outputPath) ?? throw new InvalidDataException("Invalid output directory.");
+        var stem = Path.GetFileNameWithoutExtension(outputPath);
+        var extension = Path.GetExtension(outputPath);
+        for (var suffix = 2; suffix < 10_000; suffix++)
+        {
+            var candidate = validate(Path.Combine(directory, $"{stem} ({suffix}){extension}"));
+            if (!exists(candidate)) return candidate;
+        }
+
+        throw new InvalidOperationException("No free output name is available.");
+    }
+
+    /// <summary>
     /// <paramref name="OutputPath"/> is stable per CAD set (<c>{stem}.rvt</c>) so repeated runs target the same model.
     /// <paramref name="DefaultOutputExists"/> tells the UI to ask Overwrite / Save as new / Change folder.
     /// <paramref name="AutoRenamedFrom"/> is only set when the caller explicitly asked for a new file.

@@ -206,6 +206,42 @@ public sealed class InteractiveHandlersTests
     }
 
     [Fact]
+    public void SimplifiedPicksTheNextFreeReadableOutputNameAndNeverTheExistingFile()
+    {
+        // GUIDE-06: Drawing.rvt -> Drawing (2).rvt -> Drawing (3).rvt without ever asking or overwriting.
+        var root = Path.Combine(Path.GetTempPath(), "reviteer-free-output-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var requested = Path.Combine(root, "Drawing.rvt");
+            Assert.Equal(requested, OutputPathResolver.NextFreePath(requested, path => path));
+
+            File.WriteAllText(requested, "existing");
+            var second = OutputPathResolver.NextFreePath(requested, path => path);
+            Assert.Equal(Path.Combine(root, "Drawing (2).rvt"), second);
+
+            File.WriteAllText(second, "existing");
+            Assert.Equal(Path.Combine(root, "Drawing (3).rvt"), OutputPathResolver.NextFreePath(requested, path => path));
+            Assert.Equal("existing", File.ReadAllText(requested));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FreeNameIsCheckedAgainOnEveryCallSoARaceNeverReusesATakenName()
+    {
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\work\Drawing.rvt" };
+        var first = OutputPathResolver.NextFreePath(@"C:\work\Drawing.rvt", path => path, taken.Contains);
+        Assert.Equal(@"C:\work\Drawing (2).rvt", first);
+
+        taken.Add(first);
+        Assert.Equal(@"C:\work\Drawing (3).rvt", OutputPathResolver.NextFreePath(@"C:\work\Drawing.rvt", path => path, taken.Contains));
+    }
+
+    [Fact]
     public async Task OutputPathResolverKeepsStableNameUnlessSaveAsNewIsRequested()
     {
         using var fixture = new Fixture();

@@ -49,3 +49,21 @@ export async function setPreviewOutputPath(outputPath: string): Promise<boolean>
     return false;
   }
 }
+
+export interface FreeOutputResolution {
+  readonly outputPath: string;
+  readonly renamed: boolean;
+  readonly originalPath: string;
+}
+
+/** Simplified never asks about an existing output: the host returns the next free "Name (2).rvt" (GUIDE-06). */
+export async function resolveFreeOutputPath(outputPath: string): Promise<FreeOutputResolution> {
+  try {
+    return await photinoBridge.invoke<FreeOutputResolution>('conversion.resolveFreeOutput', { outputPath }, 10_000);
+  } catch (error) {
+    if (isBrowserFallbackError(error) || !isNativeHost()) {
+      return { outputPath, renamed: false, originalPath: outputPath };
+    }
+    throw error;
+  }
+}

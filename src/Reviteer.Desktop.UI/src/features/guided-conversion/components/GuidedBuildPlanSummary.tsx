@@ -55,9 +55,6 @@ export function GuidedBuildPlanSummary({ plan, t }: GuidedBuildPlanSummaryProps)
       {plan.partialExportAvailable && (
         <p className="text-status-amber">{t('guided.partialExportAvailable')}</p>
       )}
-      {plan.outputExists && (
-        <p className="text-status-amber">{t('guided.outputExists')}</p>
-      )}
     </section>
   );
 }
