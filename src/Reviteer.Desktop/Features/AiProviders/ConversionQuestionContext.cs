@@ -18,8 +18,10 @@ public sealed record ConversionQuestionContext(
     IReadOnlyList<ApprovedConversionRule> ApprovedRules,
     ConversionQuestionSession Session,
     IProgress<ConversionQuestion>? Progress = null,
-    int InputTokenBudget = 131072,
-    int OutputTokenBudget = 65536,
+    // No client-side token cap: spend is governed by the gateway ledger (managed) or the user's own key.
+    // Runaway loops stay bounded by MaxAttempts and the per-request payload limit.
+    int InputTokenBudget = int.MaxValue,
+    int OutputTokenBudget = int.MaxValue,
     bool PreferStreaming = true,
     int MaxAttempts = 8,
     string? UserNote = null,
