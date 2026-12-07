@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { CAD_ROLES, SCALE_PRESETS, parseOptionalNumber, resolveScalePresetValue } from '@/features/project-import/components/cadCoordinationOptions';
+import { CoordinationRegionsSection } from '@/features/project-import/components/CoordinationRegionsSection';
+import { CoordinationTransformFields } from '@/features/project-import/components/CoordinationTransformFields';
 import { KnownDistanceCheckField } from '@/features/project-import/components/KnownDistanceCheckField';
 import { useCoordinationDecision } from '@/features/project-import/api/useConversionPipeline';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { QueuedCadFile } from '@/features/project-import/types';
-import type { CadFileRole, CadRegionOverride, CadRegionRole, KnownDistanceCheck } from '@/shared/contracts/generated';
-import { Badge } from '@/shared/ui/badge';
+import type { CadFileRole, CadRegionOverride, KnownDistanceCheck } from '@/shared/contracts/generated';
 import { Button } from '@/shared/ui/button';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
@@ -26,49 +28,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/shared/ui/sheet';
-
-const CAD_ROLES: readonly CadFileRole[] = [
-  'PrimaryPlan',
-  'Building',
-  'FloorPlan',
-  'Xref',
-  'SiteSurvey',
-  'Elevation',
-  'Section',
-  'Detail',
-  'Reference',
-];
-
-const REGION_ROLES: readonly CadRegionRole[] = [
-  'Building',
-  'Storey',
-  'SectionElevation',
-  'Detail',
-  'Reference',
-];
-
-const SCALE_PRESETS: ReadonlyArray<{ value: string; labelKey: string; scale?: number }> = [
-  { value: 'auto', labelKey: 'projectImport.coordination.scaleAuto' },
-  { value: '1', labelKey: 'projectImport.coordination.scaleMm', scale: 1 },
-  { value: '10', labelKey: 'projectImport.coordination.scaleCm', scale: 10 },
-  { value: '1000', labelKey: 'projectImport.coordination.scaleM', scale: 1000 },
-  { value: '25.4', labelKey: 'projectImport.coordination.scaleIn', scale: 25.4 },
-  { value: '304.8', labelKey: 'projectImport.coordination.scaleFt', scale: 304.8 },
-  { value: 'custom', labelKey: 'projectImport.coordination.scaleCustom' },
-];
-
-function resolveScalePresetValue(scale: number | null | undefined): string {
-  if (!scale || !Number.isFinite(scale)) return 'auto';
-  const match = SCALE_PRESETS.find((p) => p.scale !== undefined && Math.abs(p.scale - scale) < 1e-6);
-  return match ? match.value : 'custom';
-}
-
-function parseOptionalNumber(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 export function CadFileCoordinationSheet() {
   const { t, i18n } = useTranslation();
@@ -332,177 +291,17 @@ export function CadFileCoordinationSheet() {
 
             <Separator />
 
-            <div className="space-y-2">
-              <h4 className="text-xs font-semibold text-foreground">
-                {t('projectImport.coordination.transformSection')}
-              </h4>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="col-span-2 space-y-1">
-                  <Label htmlFor="coord-level-name" className="text-xs text-muted-foreground">
-                    {t('projectImport.coordination.levelNameLabel')}
-                  </Label>
-                  <Input
-                    id="coord-level-name"
-                    value={levelInput}
-                    onChange={(e) => setLevelInput(e.target.value)}
-                    onBlur={commitTransforms}
-                    placeholder={t('projectImport.coordination.levelNamePlaceholder')}
-                    className="text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="coord-tx" className="text-xs text-muted-foreground">
-                    {t('projectImport.coordination.translationXLabel')}
-                  </Label>
-                  <Input
-                    id="coord-tx"
-                    type="number"
-                    step="any"
-                    value={txInput}
-                    onChange={(e) => setTxInput(e.target.value)}
-                    onBlur={commitTransforms}
-                    className="font-mono text-xs tabular-nums"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="coord-ty" className="text-xs text-muted-foreground">
-                    {t('projectImport.coordination.translationYLabel')}
-                  </Label>
-                  <Input
-                    id="coord-ty"
-                    type="number"
-                    step="any"
-                    value={tyInput}
-                    onChange={(e) => setTyInput(e.target.value)}
-                    onBlur={commitTransforms}
-                    className="font-mono text-xs tabular-nums"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="coord-elev" className="text-xs text-muted-foreground">
-                    {t('projectImport.coordination.elevationLabel')}
-                  </Label>
-                  <Input
-                    id="coord-elev"
-                    type="number"
-                    step="any"
-                    value={elevInput}
-                    onChange={(e) => setElevInput(e.target.value)}
-                    onBlur={commitTransforms}
-                    className="font-mono text-xs tabular-nums"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="coord-rot" className="text-xs text-muted-foreground">
-                    {t('projectImport.coordination.rotationLabel')}
-                  </Label>
-                  <Input
-                    id="coord-rot"
-                    type="number"
-                    step="any"
-                    value={rotInput}
-                    onChange={(e) => setRotInput(e.target.value)}
-                    onBlur={commitTransforms}
-                    className="font-mono text-xs tabular-nums"
-                  />
-                </div>
-              </div>
-            </div>
+            <CoordinationTransformFields
+              values={{ level: levelInput, tx: txInput, ty: tyInput, elev: elevInput, rot: rotInput }}
+              onChange={(key, value) => {
+                const setters = { level: setLevelInput, tx: setTxInput, ty: setTyInput, elev: setElevInput, rot: setRotInput };
+                setters[key](value);
+              }}
+              onCommit={commitTransforms}
+            />
 
             {fileRegions.length > 0 && (
-              <>
-                <Separator />
-                <div className="space-y-2" data-testid="coordination-regions-section">
-                  <h4 className="text-xs font-semibold text-foreground">
-                    {t('projectImport.coordination.regionsSection')}
-                  </h4>
-                  <ul className="space-y-2">
-                    {fileRegions.map((region) => {
-                      const regionOv = ov?.regions?.find((r) => r.regionId === region.regionId);
-                      const activeRegionRole = regionOv?.role ?? region.role;
-                      return (
-                        <li
-                          key={region.regionId}
-                          className="space-y-1.5 rounded-md border border-border bg-muted p-2 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="font-mono text-xs font-medium text-foreground">
-                                {region.regionId}
-                              </span>
-                              {region.roleConfidence === 'Uncertain' && (
-                                <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg px-1 py-0 text-xs font-medium text-status-amber">
-                                  {t('projectImport.coordination.uncertainRoleBadge')}
-                                </Badge>
-                              )}
-                            </div>
-                            <span className="truncate text-xs text-muted-foreground">
-                              {region.sampleText ?? `${region.elementCount} entities`}
-                            </span>
-                          </div>
-                          {(region.roleUncertaintyReason || region.roleEvidence) && (
-                            <p className="text-xs text-muted-foreground">
-                              {region.roleUncertaintyReason ?? region.roleEvidence}
-                            </p>
-                          )}
-                          <div className="grid grid-cols-3 gap-1.5">
-                            <Select
-                              value={activeRegionRole}
-                              onValueChange={(value) =>
-                                updateRegionOverride(region.regionId, { role: value as CadRegionRole })
-                              }
-                            >
-                              <SelectTrigger
-                                aria-label={t('projectImport.coordination.regionRoleLabel', { id: region.regionId })}
-                                className="h-7 text-xs"
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {REGION_ROLES.map((role) => (
-                                  <SelectItem key={role} value={role}>
-                                    {t(`projectImport.coordination.regionRoles.${role}`)}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <Input
-                              value={regionOv?.levelName ?? region.assignedLevelName ?? ''}
-                              onChange={(e) =>
-                                updateRegionOverride(region.regionId, {
-                                  levelName: e.target.value || null,
-                                })
-                              }
-                              placeholder={t('projectImport.coordination.levelNameLabel')}
-                              aria-label={t('projectImport.coordination.regionLevelLabel', { id: region.regionId })}
-                              className="h-7 text-xs"
-                            />
-                            <Input
-                              type="number"
-                              step="any"
-                              value={
-                                regionOv?.elevationMm !== undefined && regionOv?.elevationMm !== null
-                                  ? String(regionOv.elevationMm)
-                                  : region.assignedElevationMm !== undefined && region.assignedElevationMm !== null
-                                    ? String(region.assignedElevationMm)
-                                    : ''
-                              }
-                              onChange={(e) =>
-                                updateRegionOverride(region.regionId, {
-                                  elevationMm: parseOptionalNumber(e.target.value),
-                                })
-                              }
-                              placeholder={t('projectImport.coordination.elevationLabel')}
-                              aria-label={t('projectImport.coordination.regionElevationLabel', { id: region.regionId })}
-                              className="h-7 font-mono text-xs tabular-nums"
-                            />
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              </>
+              <CoordinationRegionsSection regions={fileRegions} overrides={ov?.regions} onUpdate={updateRegionOverride} />
             )}
           </div>
         </div>
