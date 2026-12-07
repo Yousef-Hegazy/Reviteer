@@ -28,9 +28,8 @@ public sealed partial class ConversionQuestionSession
         lock (sync)
         {
             dispatchNumber = dispatchCount;
-            if (dispatchCount >= maxAttempts || chargedInput + input > inputBudget || chargedOutput + output > outputBudget)
-                return false;
-
+            // No session-wide cap: usage is only counted. Spend is governed by the gateway (managed) or the user's key;
+            // a single turn is still bounded by its round limit in the tool-calling loop.
             dispatchNumber = ++dispatchCount;
             chargedInput += input;
             chargedOutput += output;

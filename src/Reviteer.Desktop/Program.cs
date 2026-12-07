@@ -26,7 +26,8 @@ public static partial class Program
         System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         var crashLog = new CrashLog(CrashLog.DefaultDirectory);
         RegisterCrashHandlers(crashLog);
-        using var serviceProvider = BuildServiceProvider();
+        // Not `using`: RevitIpcClient is IAsyncDisposable-only, so a sync Dispose() throws at shutdown.
+        var serviceProvider = BuildServiceProvider();
         var dispatcher = serviceProvider.GetRequiredService<IpcDispatcher>();
         var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Reviteer.Desktop");
 
@@ -119,6 +120,7 @@ public static partial class Program
         dispatcher.Complete();
         // Bounded wait on a wait handle (no sync-over-async): jobs unwind after cancellation or we give up.
         ((IAsyncResult)Task.WhenAll(dispatchTask, watchdogTask)).AsyncWaitHandle.WaitOne(ShutdownTimeout);
+        ((IAsyncResult)serviceProvider.DisposeAsync().AsTask()).AsyncWaitHandle.WaitOne(ShutdownTimeout);
     }
 
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(10);

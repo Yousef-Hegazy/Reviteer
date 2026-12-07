@@ -177,7 +177,7 @@ public sealed class AiOrchestratorRecoveryTests
     }
 
     [Fact]
-    public async Task ExhaustedAttemptCapReportsAttemptLimitNotQuota()
+    public async Task SessionHasNoCumulativeDispatchCap()
     {
         var token = TestContext.Current.CancellationToken;
         var client = new Client(_ => Text(EmptyQuestions));
@@ -190,8 +190,7 @@ public sealed class AiOrchestratorRecoveryTests
 
             var second = await orchestrator.ExecuteAsync(request, token);
 
-            Assert.False(second.Succeeded);
-            Assert.Equal(AiProviderErrorCode.AttemptLimitReached, second.ErrorCode);
+            Assert.True(second.Succeeded, second.ErrorMessage);
         }
         finally { store.Dispose(); dir.Delete(recursive: true); }
     }
