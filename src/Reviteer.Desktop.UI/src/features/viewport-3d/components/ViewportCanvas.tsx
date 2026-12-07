@@ -16,6 +16,7 @@ import {
   useViewportModelQuery,
   VIEWPORT_PREVIEW_QUERY_KEY,
 } from '@/features/viewport-3d/api/useViewportModelQuery';
+import { ViewportToolbar } from '@/features/viewport-3d/components/ViewportToolbar';
 import { ViewportScene } from '@/features/viewport-3d/components/ViewportScene';
 import {
   ViewportLabelsOverlay,
@@ -77,17 +78,8 @@ export function ViewportCanvas() {
   const previewProgress = useViewportStore((s) => s.previewProgress);
   const previewCancelled = useViewportStore((s) => s.previewCancelled);
   const setPreviewCancelled = useViewportStore((s) => s.setPreviewCancelled);
-  const mode = useShellStore((s) => s.cameraMode);
-  const setMode = useShellStore((s) => s.setCameraMode);
-  const grid = useViewportStore((s) => s.grid);
-  const toggleGrid = useViewportStore((s) => s.toggleGrid);
-  const xref = useViewportStore((s) => s.xref);
-  const toggleXref = useViewportStore((s) => s.toggleXref);
   const labelsVisible = useViewportStore((s) => s.labels);
-  const toggleLabels = useViewportStore((s) => s.toggleLabels);
-  const zoom = useViewportStore((s) => s.zoom);
-  const setZoom = useViewportStore((s) => s.setZoom);
-  const fit = useViewportStore((s) => s.fit);
+  const mode = useShellStore((s) => s.cameraMode);
   const selected = useViewportStore((s) => s.selected);
 
   useEffect(() => {
@@ -315,15 +307,15 @@ export function ViewportCanvas() {
 
   return (
     <div
-      className="relative h-full w-full flex-1 bg-viewport-bg"
+      className="flex h-full w-full flex-1 flex-col bg-viewport-bg"
       data-viewport-state={viewportState}
     >
-      <div className="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-2 text-xs">
         <span>
           {preview === previewFixture
             ? t('viewport.level')
             : (preview?.levelName ?? preview?.semanticModel.levels[0]?.name ?? t('viewport.level'))}{' '}
-          · 1:50 · {t('viewport.units')}
+          · {t('viewport.units')}
         </span>
         <Coordinates />
         <span className="font-mono tabular-nums">
@@ -336,6 +328,7 @@ export function ViewportCanvas() {
         <PreflightStatusTrigger />
       </div>
 
+      <div className="relative min-h-0 flex-1">
       <Canvas frameloop="demand" dpr={[1, 2]} onPointerMissed={() => useViewportStore.getState().select(null)}>
         {isReady && workerState.status === 'ready' && preview && (
           <ViewportScene data={workerState.data} preview={preview} labelProjectorRef={labelProjectorRef} />
@@ -480,20 +473,7 @@ export function ViewportCanvas() {
 
       <AmberExceptionDrawer />
 
-      <div
-        role="group"
-        aria-label={t('viewport.projection')}
-        className="absolute bottom-4 start-1/2 z-10 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-lg border bg-card p-1 shadow-md rtl:translate-x-1/2"
-      >
-        <Button type="button" size="sm" variant={mode === '2d' ? 'default' : 'ghost'} aria-pressed={mode === '2d'} onClick={() => setMode('2d')}>{t('viewport.plan')}</Button>
-        <Button type="button" size="sm" variant={mode === '3d' ? 'default' : 'ghost'} aria-pressed={mode === '3d'} onClick={() => setMode('3d')}>{t('viewport.bim')}</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={fit}>{t('viewport.fit')}</Button>
-        <Button type="button" size="sm" variant={grid ? 'secondary' : 'ghost'} aria-pressed={grid} onClick={toggleGrid}>{t('viewport.grid')}</Button>
-        <Button type="button" size="sm" variant={xref ? 'secondary' : 'ghost'} aria-pressed={xref} onClick={toggleXref}>{t('viewport.xref')}</Button>
-        <Button type="button" size="sm" variant={labelsVisible ? 'secondary' : 'ghost'} aria-pressed={labelsVisible} onClick={toggleLabels}>{t('viewport.labels')}</Button>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={t('viewport.zoomOut')} onClick={() => setZoom(zoom - 25)}>−</Button>
-        <span className="font-mono text-xs tabular-nums">{zoom}%</span>
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={t('viewport.zoomIn')} onClick={() => setZoom(zoom + 25)}>+</Button>
+      <ViewportToolbar />
       </div>
     </div>
   );
