@@ -393,7 +393,7 @@ public sealed partial class ManagedDeepSeekGatewayClient : IAiProviderClient, ID
 #endif
 
     /// <summary>Gateway URL stamped into the assembly by the ManagedAiGatewayDefaultUrl MSBuild property.</summary>
-    internal static string? BakedGatewayUrl { get; } = System.Reflection.CustomAttributeExtensions
+    public static string? BakedGatewayUrl { get; } = System.Reflection.CustomAttributeExtensions
         .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(typeof(ManagedDeepSeekGatewayClient).Assembly)
         .FirstOrDefault(a => a.Key == "Reviteer.ManagedAiGatewayUrl")?.Value is { Length: > 0 } baked ? baked : null;
 

@@ -50,7 +50,7 @@ public sealed class LongBuildResilienceTests
     public async Task StalledRunningBuildReportsOutcomeUnknownInsteadOfCancelling()
     {
         var ct = TestContext.Current.CancellationToken;
-        var dispatcher = NewDispatcher(new BuildActivity(), TimeSpan.FromMilliseconds(100));
+        var dispatcher = NewDispatcher(new BuildActivity(), TimeSpan.FromMilliseconds(1500)); // generous: the command must start running before the idle timeout fires
         var release = new ManualResetEventSlim();
         var started = new ManualResetEventSlim();
         var task = dispatcher.EnqueueAsync("buildModel", _ => { started.Set(); release.WaitHandle.WaitOne(TimeSpan.FromSeconds(30)); return 1; }, ct);

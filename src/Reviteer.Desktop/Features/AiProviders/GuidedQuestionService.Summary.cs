@@ -48,7 +48,11 @@ public sealed partial class GuidedQuestionService
             plan.BuiltCategories,
             proposedMappings = intent.MappingPlan?.Proposals.Select(p => new
             {
-                p.CadLayer, p.Category, p.Family, p.LevelName, p.AffectedElementCount
+                p.CadLayer,
+                p.Category,
+                p.Family,
+                p.LevelName,
+                p.AffectedElementCount
             }),
             unresolvedDecisions = intent.Session.GetUnresolvedDecisions().Count
         }, Json);
