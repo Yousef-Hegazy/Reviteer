@@ -127,4 +127,10 @@ export const packages = [
   { id: 'WP38', wave: 5, model: 'sonnet', title: 'Sign-in back in the account menu and no first-try timeout',
     paths: ['src/Reviteer.Desktop.UI/src/features/account/', 'src/Reviteer.Desktop.UI/src/features/health-shell/', 'src/Reviteer.Desktop.UI/src/shared/bridge/photinoBridge.ts', 'src/Reviteer.Desktop/Features/AiProviders/ManagedDeepSeekGatewayClient.Budget.cs', 'src/Reviteer.Desktop/Features/AiProviders/ManagedAccountService.cs'],
     reqs: 'FR-23, FR-24', deps: [] },
+  { id: 'WP39', wave: 5, model: 'sonnet', title: 'Simplified never sends you to Advanced; no rejected answers',
+    paths: ['src/Reviteer.Desktop/Features/AiProviders/', 'src/Reviteer.Desktop.UI/src/features/guided-conversion/', 'src/Reviteer.Desktop.UI/src/shared/i18n/locales/', 'src/Reviteer.Contracts/ConversionQuestionContracts.cs'],
+    reqs: 'FR-17, FR-20, NFR-13', deps: [] },
+  { id: 'WP40', wave: 5, model: 'sonnet', title: 'AI can analyse the whole drawing through MCP tools',
+    paths: ['src/Reviteer.Desktop/Features/ScopedMcp/', 'src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionContext.cs', 'src/Reviteer.Desktop/Features/AiProviders/AiToolCallingOrchestrator', 'src/Reviteer.Desktop/Features/ConversionPipeline/PreviewSession', 'src/Reviteer.Contracts/ScopedMcpContracts.cs', 'docs/01_-_Reviteer_Product_&_System_Requirements_(FRD_+_NFRD).md', 'src/Reviteer.Desktop.UI/src/features/guided-conversion/components/'],
+    reqs: 'FR-18, FR-19, NFR-12, NFR-14', deps: ['WP39'] },
 ];

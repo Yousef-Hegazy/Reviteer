@@ -192,7 +192,16 @@
     "REG-14": 278,
     "REG-15": 279,
     "REG-16": 280,
-    "REG-17": 281
+    "REG-17": 281,
+    "GUIDE-01": 282,
+    "GUIDE-02": 283,
+    "GUIDE-03": 284,
+    "GUIDE-04": 285,
+    "GUIDE-05": 286,
+    "DRAW-01": 287,
+    "DRAW-02": 288,
+    "DRAW-03": 289,
+    "DRAW-04": 290
   },
   "packages": [
     {
@@ -1201,6 +1210,60 @@
         "REG-15",
         "REG-16",
         "REG-17"
+      ]
+    },
+    {
+      "id": "WP39",
+      "wave": 5,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "Simplified never sends you to Advanced; no rejected answers",
+      "deps": [],
+      "paths": [
+        "src/Reviteer.Desktop/Features/AiProviders/",
+        "src/Reviteer.Desktop.UI/src/features/guided-conversion/",
+        "src/Reviteer.Desktop.UI/src/shared/i18n/locales/",
+        "src/Reviteer.Contracts/ConversionQuestionContracts.cs"
+      ],
+      "reqs": "FR-17, FR-20, NFR-13",
+      "severity": "critical",
+      "prompt": "docs/audit/prompts/WP39.md",
+      "items": [
+        "GUIDE-01",
+        "GUIDE-02",
+        "GUIDE-03",
+        "GUIDE-04",
+        "GUIDE-05"
+      ]
+    },
+    {
+      "id": "WP40",
+      "wave": 5,
+      "model": "sonnet",
+      "manual": false,
+      "designGate": false,
+      "title": "AI can analyse the whole drawing through MCP tools",
+      "deps": [
+        "WP39"
+      ],
+      "paths": [
+        "src/Reviteer.Desktop/Features/ScopedMcp/",
+        "src/Reviteer.Desktop/Features/AiProviders/ConversionQuestionContext.cs",
+        "src/Reviteer.Desktop/Features/AiProviders/AiToolCallingOrchestrator",
+        "src/Reviteer.Desktop/Features/ConversionPipeline/PreviewSession",
+        "src/Reviteer.Contracts/ScopedMcpContracts.cs",
+        "docs/01_-_Reviteer_Product_&_System_Requirements_(FRD_+_NFRD).md",
+        "src/Reviteer.Desktop.UI/src/features/guided-conversion/components/"
+      ],
+      "reqs": "FR-18, FR-19, NFR-12, NFR-14",
+      "severity": "critical",
+      "prompt": "docs/audit/prompts/WP40.md",
+      "items": [
+        "DRAW-01",
+        "DRAW-02",
+        "DRAW-03",
+        "DRAW-04"
       ]
     }
   ]

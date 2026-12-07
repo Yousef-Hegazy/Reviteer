@@ -1,7 +1,7 @@
 # Reviteer audit — December 2026
 
-191 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
-Critical **15** · High **52** · Medium **85** · Low **39**.
+200 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
+Critical **18** · High **56** · Medium **87** · Low **39**.
 
 ## Why the AI "does not work"
 
@@ -70,6 +70,8 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | WP36 | 5 | sonnet | 8 | Real answer options with targets, free-text answers, applied choices | WP35 |
 | WP37 | 5 | sonnet | 6 | Recognise layers by content and give the AI raw layer facts | WP36 |
 | WP38 | 5 | sonnet | 4 | Sign-in back in the account menu and no first-try timeout | — |
+| WP39 | 5 | sonnet | 5 | Simplified never sends you to Advanced; no rejected answers | — |
+| WP40 | 5 | sonnet | 4 | AI can analyse the whole drawing through MCP tools | WP39 |
 
 ## All problems, in plain terms
 
@@ -458,6 +460,25 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | REG-15 | high | **Sign-in times out on the first try (10 s for four server calls).** The first sign-in fails while the server wakes up. | auth.signIn/status timeouts 60-90 s with "Connecting…" state; warm the gateway with a background status call at launch. | #279 |
 | REG-16 | high | **First AI cost check times out at 15 s with no retry.** The first Send of the day fails with a timeout. | First quote 30 s, retry once on timeout, message "AI service is starting, retrying…". | #280 |
 | REG-17 | medium | **Sign-in and send failures look the same.** You cannot tell if login or the AI failed. | Non-blocking signed-out banner with Sign in before Send; distinct messages for auth vs gateway errors. | #281 |
+
+### WP39 — Simplified never sends you to Advanced; no rejected answers
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| GUIDE-01 | critical | **Simplified mode keeps telling users to continue in Advanced.** People choose Simplified precisely to avoid the expert screen, yet every problem ends with a "Continue in Advanced" link, and the AI even offers it as an answer option. | Remove every Advanced handoff from Simplified: no link, no option, no guided.needsAdvanced/handoff copy, no automatic AdvancedRequired. The only way to Advanced is the header mode switch. Every blocked state gets an in-chat action (retry, answer differently, answer in own words, let the AI re-propose, skip with a visible assumption, build what is ready). | #282 |
+| GUIDE-02 | critical | **Host rejects valid answers after earlier answers were applied.** After you answer a few questions, the next answer (e.g. ST-VOID as a shaft) is refused with "the host could not accept this answer". | Reproduce in a test (answer 4 questions in order; earlier applies trigger revalidate). Fix the cause: stale CardRevision, requiresRevalidation flag left on unrelated questions, or dependency check. Applying an answer must only invalidate questions about the same layer/elements; others keep their revision. Return the precise reason when a rejection is still legitimate. | #283 |
+| GUIDE-03 | high | **AI prompt and parser allow "Continue in Advanced" / defer-to-Advanced options.** The AI offers "go to Advanced" as an answer. | Prompt forbids advanced/handoff options; parser drops them; defer becomes "decide later" kept in Simplified as a visible assumption. | #284 |
+| GUIDE-04 | high | **When questions run out, unresolved items have no in-chat path.** After the last question, leftovers end in a dead end. | After the limit the AI gets a follow-up turn with the leftovers to propose mappings itself; the user approves a single summary card; anything still unknown is listed as assumptions with "build what is ready". | #285 |
+| GUIDE-05 | medium | **No tests guarantee Simplified never routes to Advanced.** The handoff could come back. | Test every guided stage and recovery reason renders no Advanced link/option; host test that no path publishes AdvancedRequired in Simplified. | #286 |
+
+### WP40 — AI can analyse the whole drawing through MCP tools
+
+| ID | Severity | Problem | What the fix does | Issue |
+| --- | --- | --- | --- | --- |
+| DRAW-01 | critical | **The AI cannot look at the drawing itself, only pre-processed summaries.** If the app's pre-processing is wrong, the AI has no way to check, so you get wrong questions. | Host keeps the full parsed drawing (RawCadGraph, every layer/entity/text/block/xref with coordinates) for the session and exposes read-only MCP tools: drawing.overview, drawing.layers, drawing.entities(layer, kind, bbox, page), drawing.texts(layer, pattern, page), drawing.blocks, drawing.nearby(x,y,radius), drawing.measure(pairs, spacing histogram). Results paged and capped (<= 8 KB each). | #287 |
+| DRAW-02 | high | **AI is not instructed to investigate before asking.** The AI asks you things it could have found out itself. | Prompt: investigate with drawing.* tools first, decide mappings itself when evidence is clear, ask only genuinely ambiguous items; raise tool-round cap for investigation, keep token budget accounting (NFR-12). | #288 |
+| DRAW-03 | high | **Spec forbids sending drawing content; consent text must cover full-drawing analysis.** The developer decided the AI may analyse the whole drawing; the spec and consent must say so. | Update NFR-14/SEC-04 wording: parsed drawing content (not the DWG binary) may be sent to the selected provider with explicit consent; update consent copy EN/AR; DWG/RVT binaries still never leave the machine. | #289 |
+| DRAW-04 | medium | **Raw DWG/DXF upload is not viable and must not be attempted.** DeepSeek cannot read DWG binary and a DXF text export exceeds its input limit, so uploading the file would fail. | Document in code and ai-response-diagnostics.md why tool-based access replaces file upload; optional drawing.dxfSection(handle range) tool for raw DXF snippets of specific entities via ODA when needed. | #290 |
 
 ## Not a problem (by request)
 
