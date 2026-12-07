@@ -20,6 +20,7 @@ import { PREFLIGHT_QUERY_KEY } from '@/features/preflight-exceptions/api/usePref
 import { usePreflightStore } from '@/features/preflight-exceptions/store/usePreflightStore';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
+import type { CadCoordinationDecision } from '@/shared/contracts/generated';
 import type { ConversionStartRequest } from '@/features/project-import/types';
 import { VIEWPORT_PREVIEW_QUERY_KEY } from '@/features/viewport-3d/api/useViewportModelQuery';
 import { queryKeys } from '@/shared/query/queryClient';
@@ -51,7 +52,6 @@ export function useCadCoordinationQuery() {
   const { selectedProfile } = useCurrentConversionRequest();
   const files = useProjectImportStore((s) => s.files);
   const requireCoordinateAlignment = useProjectImportStore((s) => s.requireCoordinateAlignment);
-  const setCoordinationDecision = useProjectImportStore((s) => s.setCoordinationDecision);
   const arabicCadNormalization = useShellStore((s) => s.arabicCadNormalization);
   const overrides = buildCoordinationOverrides(files);
   const cadPaths = files.map((f) => f.path);
@@ -69,17 +69,17 @@ export function useCadCoordinationQuery() {
     queryFn: () => inspectCadCoordination(requestPayload),
   });
 
-  const coordinationDecision = useProjectImportStore((s) => s.coordinationDecision);
-
-  useEffect(() => {
-    if (files.length === 0) {
-      setCoordinationDecision(null);
-    } else if (query.data && coordinationDecision !== query.data) {
-      setCoordinationDecision(query.data);
-    }
-  }, [files.length, query.data, coordinationDecision, setCoordinationDecision]);
-
   return query;
+}
+
+/**
+ * Coordination decision for the current inputs. Derived from the TanStack Query result (the single source of
+ * truth for host inspection); the store value is only a fallback for the validation outcome (FE-33).
+ */
+export function useCoordinationDecision(): CadCoordinationDecision | null {
+  const query = useCadCoordinationQuery();
+  const stored = useProjectImportStore((s) => s.coordinationDecision);
+  return query.data ?? stored;
 }
 
 export function useBrowseCadMutation() {

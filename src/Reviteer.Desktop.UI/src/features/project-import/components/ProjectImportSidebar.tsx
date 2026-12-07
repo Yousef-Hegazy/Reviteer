@@ -51,7 +51,8 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
 
   const { request, inputKey, selectedProfile } = useCurrentConversionRequest();
   const coordinationQuery = useCadCoordinationQuery();
-  const coordinationDecision = useProjectImportStore((s) => s.coordinationDecision);
+  const storedCoordinationDecision = useProjectImportStore((s) => s.coordinationDecision);
+  const coordinationDecision = coordinationQuery.data ?? storedCoordinationDecision;
   const validateMutation = useValidateConversionMutation();
   const { review: reviewMutation, start: startMutation } = useBuildAuthority();
   const browseOutputMutation = useBrowseOutputMutation();

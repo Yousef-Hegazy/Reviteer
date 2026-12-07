@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KnownDistanceCheckField } from '@/features/project-import/components/KnownDistanceCheckField';
+import { useCoordinationDecision } from '@/features/project-import/api/useConversionPipeline';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { QueuedCadFile } from '@/features/project-import/types';
 import type { CadFileRole, CadRegionOverride, CadRegionRole, KnownDistanceCheck } from '@/shared/contracts/generated';
@@ -74,7 +75,7 @@ export function CadFileCoordinationSheet() {
   const isRtl = i18n.dir() === 'rtl';
   const files = useProjectImportStore((s) => s.files);
   const editingId = useProjectImportStore((s) => s.editingCoordinationFileId);
-  const decision = useProjectImportStore((s) => s.coordinationDecision);
+  const decision = useCoordinationDecision();
   const setEditingId = useProjectImportStore((s) => s.setEditingCoordinationFileId);
   const setFileCoordination = useProjectImportStore((s) => s.setFileCoordination);
 

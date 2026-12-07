@@ -7,6 +7,7 @@ import {
   useFileStatusText,
 } from '@/features/project-import/components/CoordinationEvidenceSheet';
 import { formatMeters } from '@/features/project-import/formatMeters';
+import { useCoordinationDecision } from '@/features/project-import/api/useConversionPipeline';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
@@ -20,7 +21,7 @@ export function CoordinationDecisionCard({ isFetching = false }: CoordinationDec
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
   const files = useProjectImportStore((s) => s.files);
-  const decision = useProjectImportStore((s) => s.coordinationDecision);
+  const decision = useCoordinationDecision();
   const setEditingId = useProjectImportStore((s) => s.setEditingCoordinationFileId);
   const fileStatusText = useFileStatusText();
   const [detailsOpen, setDetailsOpen] = useState(false);
