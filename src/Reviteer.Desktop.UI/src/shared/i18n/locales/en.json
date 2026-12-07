@@ -20,6 +20,11 @@
     "paneResizeGuided": "Resize assistant panel"
   },
   "account": {
+    "reviewsLeft": "{{count}} reviews left",
+    "connecting": "Connecting…",
+    "signedOutBanner": "Sign in to use the managed AI service.",
+    "signInTimeout": "Sign-in timed out. The service may still be waking up; try again.",
+    "signedOutBannerAction": "Sign in",
     "signInFailed": "The account request could not be completed. Check your details and try again.",
     "signOutFailed": "Could not sign out. Try again.",
     "errorDetails": "Technical details",

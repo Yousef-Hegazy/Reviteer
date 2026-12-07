@@ -70,7 +70,7 @@ it('renders sign-in and create-account toggle when signed out and submits auth.s
       password: 'secret1234',
       name: null,
       createAccount: false,
-    });
+    }, 75_000);
   });
 
   await screen.findByText('pilot@reviteer.app');

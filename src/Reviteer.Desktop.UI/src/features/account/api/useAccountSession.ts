@@ -5,6 +5,9 @@ import type { AccountSessionStatus, AccountSignInRequest } from '@/shared/contra
 
 export const ACCOUNT_STATUS_QUERY_KEY = ['account', 'status'] as const;
 
+/** The gateway can need a minute to wake (cold serverless DB); a 10 s default made first sign-in fail. */
+export const ACCOUNT_IPC_TIMEOUT_MS = 75_000;
+
 interface AccountSheetState {
   open: boolean;
   returnToSend: boolean;
@@ -31,14 +34,14 @@ export function useAccountSession() {
   const statusQuery = useQuery({
     queryKey: ACCOUNT_STATUS_QUERY_KEY,
     queryFn: async () =>
-      (await photinoBridge.invoke<AccountSessionStatus | undefined>('auth.status')) ?? null,
+      (await photinoBridge.invoke<AccountSessionStatus | undefined>('auth.status', undefined, ACCOUNT_IPC_TIMEOUT_MS)) ?? null,
     staleTime: 30_000,
     retry: false,
   });
 
   const signInMutation = useMutation({
     mutationFn: (request: AccountSignInRequest) =>
-      photinoBridge.invoke<AccountSessionStatus>('auth.signIn', request),
+      photinoBridge.invoke<AccountSessionStatus>('auth.signIn', request, ACCOUNT_IPC_TIMEOUT_MS),
     onSuccess: (data) => {
       queryClient.setQueryData(ACCOUNT_STATUS_QUERY_KEY, data);
       void queryClient.invalidateQueries({ queryKey: ['ai', 'providers', 'catalog'] });

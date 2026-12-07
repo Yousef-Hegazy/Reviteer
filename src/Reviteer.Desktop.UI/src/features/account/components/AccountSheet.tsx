@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
+import { IpcTimeoutError } from '@/shared/bridge/photinoBridge';
 import { describeUserFacingError } from '@/shared/bridge/userFacingError';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
@@ -31,7 +32,9 @@ export function AccountSheet() {
   const status = account.data;
   const translate = (key: string) => t(key);
   const mutationError = account.signIn.error
-    ? describeUserFacingError(account.signIn.error, 'account.signInFailed', translate)
+    ? account.signIn.error instanceof IpcTimeoutError
+      ? { message: t('account.signInTimeout'), detail: null }
+      : describeUserFacingError(account.signIn.error, 'account.signInFailed', translate)
     : account.signOut.error
       ? describeUserFacingError(account.signOut.error, 'account.signOutFailed', translate)
       : null;
@@ -207,7 +210,9 @@ export function AccountSheet() {
 
             <div className="flex flex-col gap-2">
               <Button type="submit" disabled={account.signIn.isPending}>
-                {createAccount ? t('account.createAccountSubmit') : t('account.signIn')}
+                {account.signIn.isPending
+                  ? t('account.connecting')
+                  : createAccount ? t('account.createAccountSubmit') : t('account.signIn')}
               </Button>
               <Button
                 type="button"

@@ -1,6 +1,6 @@
 import { User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useAccountSheetStore } from '@/features/account/api/useAccountSession';
+import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { type LocaleCode, useShellStore } from '@/shared/stores/useShellStore';
 import { resolveEffectiveTheme } from '@/shared/theme/applyTheme';
 import { Button } from '@/shared/ui/button';
@@ -22,6 +22,9 @@ export function AccountMenu() {
   const setTheme = useShellStore((s) => s.setTheme);
   const setLocale = useShellStore((s) => s.setLocale);
   const setAccountOpen = useAccountSheetStore((s) => s.setOpen);
+  // Mounting at launch also warms the gateway with a background status call.
+  const account = useAccountSession();
+  const status = account.data;
 
   return (
     <DropdownMenu>
@@ -37,9 +40,33 @@ export function AccountMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuItem onSelect={() => setAccountOpen(true)}>
-          {t('app.accountSettings')}
-        </DropdownMenuItem>
+        {status?.signedIn ? (
+          <>
+            <DropdownMenuLabel className="flex flex-col gap-0.5 font-normal">
+              <span className="truncate text-sm font-medium text-foreground">
+                {status.email ?? t('account.signedIn')}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {status.entitled ? t('account.entitledActive') : t('account.entitlementRequired')}
+                {' · '}
+                {t('account.reviewsLeft', { count: status.remainingJobs ?? 0 })}
+              </span>
+            </DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => setAccountOpen(true)}>
+              {t('app.accountSettings')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={account.signOut.isPending}
+              onSelect={() => void account.signOut.mutateAsync().catch(() => undefined)}
+            >
+              {t('account.signOut')}
+            </DropdownMenuItem>
+          </>
+        ) : (
+          <DropdownMenuItem onSelect={() => setAccountOpen(true)}>
+            {account.isLoading ? t('account.connecting') : t('account.signIn')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t('app.language')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup

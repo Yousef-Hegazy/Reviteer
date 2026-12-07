@@ -13,8 +13,8 @@ public sealed partial class ManagedDeepSeekGatewayClient
     private sealed record BudgetResponse(bool Succeeded, ManagedBudgetSummary Summary, string? RateVersion);
 
     private const int ManagedJobCeilingMicroUsd = 50_000;
-    // Cold serverless databases can take ~10 s to wake; 8 s made the first request of the day look like an outage.
-    private static readonly TimeSpan BudgetTimeout = TimeSpan.FromSeconds(15);
+    // Cold serverless databases can take ~10-20 s to wake; a short timeout made the first request of the day look like an outage.
+    private static readonly TimeSpan BudgetTimeout = TimeSpan.FromSeconds(30);
     private readonly ConcurrentDictionary<string, string> rateVersions = new(StringComparer.Ordinal);
     // The gateway keeps a closed job closed. After a close (cancel, failure) the same logical job reserves under a
     // fresh gateway job id, so a retry never hits job_conflict. Keys are the logical job ids callers use.
@@ -34,6 +34,22 @@ public sealed partial class ManagedDeepSeekGatewayClient
     }
 
     private async Task<BudgetResponse> SendBudgetDetailedAsync(
+        string operation,
+        JsonObject payload,
+        AiProviderExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        var first = await SendBudgetOnceAsync(operation, payload, context, cancellationToken).ConfigureAwait(false);
+        // The service may still be waking ("AI service is starting, retrying…"): a quote is idempotent, so retry once.
+        if (operation == "quote" && !first.Succeeded && first.Summary.Reason == "gateway_timeout"
+            && !cancellationToken.IsCancellationRequested)
+        {
+            return await SendBudgetOnceAsync(operation, payload, context, cancellationToken).ConfigureAwait(false);
+        }
+        return first;
+    }
+
+    private async Task<BudgetResponse> SendBudgetOnceAsync(
         string operation,
         JsonObject payload,
         AiProviderExecutionContext context,
@@ -80,7 +96,8 @@ public sealed partial class ManagedDeepSeekGatewayClient
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested
             && exception is HttpRequestException or JsonException or OperationCanceledException)
         {
-            return new(false, new(null, null, "gateway_unavailable"), null);
+            var timedOut = exception is OperationCanceledException && timeout.IsCancellationRequested;
+            return new(false, new(null, null, timedOut ? "gateway_timeout" : "gateway_unavailable"), null);
         }
     }
 
@@ -135,7 +152,7 @@ public sealed partial class ManagedDeepSeekGatewayClient
         "monthly_allowance_exhausted" or "job_budget_exceeded" or "global_budget_exceeded"
             or "attempt_budget_exceeded" => AiProviderErrorCode.QuotaExhausted,
         "session_required" or "entitlement_required" => AiProviderErrorCode.ManagedAuthRequired,
-        "gateway_unavailable" or "gateway_error" => AiProviderErrorCode.NetworkError,
+        "gateway_unavailable" or "gateway_timeout" or "gateway_error" => AiProviderErrorCode.NetworkError,
         "provider_disabled" or "provider_key_missing" or "managed_ai_unavailable" or "rate_policy_unavailable"
             => AiProviderErrorCode.ManagedProxyUnconfigured,
         "gateway_rejected" => AiProviderErrorCode.NetworkError,

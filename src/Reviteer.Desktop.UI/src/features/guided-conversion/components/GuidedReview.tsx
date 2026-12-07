@@ -291,6 +291,14 @@ export function GuidedReview({
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {children}
+        {managedSignedOut && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground">
+            <span>{t('account.signedOutBanner')}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => openAccountFromSend()}>
+              {t('account.signedOutBannerAction')}
+            </Button>
+          </div>
+        )}
         {intent && flow.current && snapshot && (
           <>
             <GuidedQuoteSummary t={t} language={language} budget={budget} providerKind={intent.provider.providerKind} />

@@ -81,7 +81,7 @@ it('shows the managed quote after prepare and requires a separate run action', a
   });
   renderReview(true, prepare, true);
 
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status', undefined, 75_000));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Use the ground floor.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions', expect.anything(), 120_000);
@@ -133,7 +133,7 @@ it('does not call run and shows budget refusal alert when prepare returns reason
   });
   renderReview(true, prepare);
 
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status'));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('auth.status', undefined, 75_000));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
