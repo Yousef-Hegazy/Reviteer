@@ -65,7 +65,7 @@ function ConfidenceDot({ rule }: { rule: ExtractedPdfRule }) {
         : '';
 
   return (
-    <div className="inline-flex items-center justify-end gap-1.5 font-mono text-[11px] tabular-nums text-foreground">
+    <div className="inline-flex items-center justify-end gap-1.5 font-mono text-xs tabular-nums text-foreground">
       <span className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
       <span>
         {rule.confidencePercent}%{suffix ? ` ${suffix}` : ''}
@@ -186,7 +186,7 @@ export function PdfRuleReviewSheet() {
                     })}
               </span>
             </div>
-            <span className="font-mono text-[11px]">
+            <span className="font-mono text-xs">
               {usedCloudOcr
                 ? t('standards.pdfSheet.modeCloud')
                 : t('standards.pdfSheet.modeOffline')}

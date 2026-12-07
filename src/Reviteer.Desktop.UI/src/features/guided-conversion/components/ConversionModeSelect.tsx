@@ -32,7 +32,7 @@ export function ConversionModeSelect() {
             className="flex-col items-start gap-0 px-3 py-1 text-xs"
           >
             <span>{t(item.label)}</span>
-            <span className="hidden text-[10px] font-normal text-muted-foreground xl:block">
+            <span className="hidden text-xs font-normal text-muted-foreground xl:block">
               {t(item.description)}
             </span>
           </TabsTrigger>

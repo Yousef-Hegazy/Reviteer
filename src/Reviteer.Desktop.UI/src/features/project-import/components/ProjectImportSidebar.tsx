@@ -182,7 +182,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
               <PanelLeftOpen className="size-4 rtl:rotate-180" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="right">{t('projectImport.expandSidebar')}</TooltipContent>
+          <TooltipContent side="end">{t('projectImport.expandSidebar')}</TooltipContent>
         </Tooltip>
       </aside>
     );
@@ -223,7 +223,7 @@ export function ProjectImportSidebar({ backgroundOnly = false }: { backgroundOnl
                 <PanelLeftClose className="size-4 rtl:rotate-180" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">{t('projectImport.collapseSidebar')}</TooltipContent>
+            <TooltipContent side="end">{t('projectImport.collapseSidebar')}</TooltipContent>
           </Tooltip>
         </div>
 

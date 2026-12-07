@@ -33,7 +33,7 @@ export function KnownDistanceCheckField({
       </h4>
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
-          <Label htmlFor="coord-measured-units" className="text-[11px] text-muted-foreground">
+          <Label htmlFor="coord-measured-units" className="text-xs text-muted-foreground">
             {t('projectImport.coordination.measuredUnitsLabel')}
           </Label>
           <Input
@@ -47,7 +47,7 @@ export function KnownDistanceCheckField({
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="coord-known-mm" className="text-[11px] text-muted-foreground">
+          <Label htmlFor="coord-known-mm" className="text-xs text-muted-foreground">
             {t('projectImport.coordination.knownMmLabel')}
           </Label>
           <Input
@@ -79,8 +79,8 @@ export function KnownDistanceCheckField({
           variant="outline"
           className={
             activeCheck.passed
-              ? 'border-status-green-border bg-status-green-bg font-mono text-[11px] text-status-green'
-              : 'border-status-red-border bg-status-red-bg font-mono text-[11px] text-status-red'
+              ? 'border-status-green-border bg-status-green-bg font-mono text-xs text-status-green'
+              : 'border-status-red-border bg-status-red-bg font-mono text-xs text-status-red'
           }
         >
           {t(

@@ -111,7 +111,7 @@ export function DrawerExceptionsBody({
             <AlertDescription className="gap-2 text-xs">
               <p className="font-medium">{t('preflight.diagnosticsLoadFailed')}</p>
               {diagnosticsError instanceof Error && diagnosticsError.message && (
-                <p className="font-mono text-[11px]">{diagnosticsError.message}</p>
+                <p className="font-mono text-xs">{diagnosticsError.message}</p>
               )}
               <Button
                 type="button"

@@ -337,7 +337,7 @@ export function CadFileCoordinationSheet() {
               </h4>
               <div className="grid grid-cols-2 gap-2">
                 <div className="col-span-2 space-y-1">
-                  <Label htmlFor="coord-level-name" className="text-[11px] text-muted-foreground">
+                  <Label htmlFor="coord-level-name" className="text-xs text-muted-foreground">
                     {t('projectImport.coordination.levelNameLabel')}
                   </Label>
                   <Input
@@ -345,12 +345,12 @@ export function CadFileCoordinationSheet() {
                     value={levelInput}
                     onChange={(e) => setLevelInput(e.target.value)}
                     onBlur={commitTransforms}
-                    placeholder="Level 1"
+                    placeholder={t('projectImport.coordination.levelNamePlaceholder')}
                     className="text-xs"
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="coord-tx" className="text-[11px] text-muted-foreground">
+                  <Label htmlFor="coord-tx" className="text-xs text-muted-foreground">
                     {t('projectImport.coordination.translationXLabel')}
                   </Label>
                   <Input
@@ -364,7 +364,7 @@ export function CadFileCoordinationSheet() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="coord-ty" className="text-[11px] text-muted-foreground">
+                  <Label htmlFor="coord-ty" className="text-xs text-muted-foreground">
                     {t('projectImport.coordination.translationYLabel')}
                   </Label>
                   <Input
@@ -378,7 +378,7 @@ export function CadFileCoordinationSheet() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="coord-elev" className="text-[11px] text-muted-foreground">
+                  <Label htmlFor="coord-elev" className="text-xs text-muted-foreground">
                     {t('projectImport.coordination.elevationLabel')}
                   </Label>
                   <Input
@@ -392,7 +392,7 @@ export function CadFileCoordinationSheet() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="coord-rot" className="text-[11px] text-muted-foreground">
+                  <Label htmlFor="coord-rot" className="text-xs text-muted-foreground">
                     {t('projectImport.coordination.rotationLabel')}
                   </Label>
                   <Input
@@ -426,21 +426,21 @@ export function CadFileCoordinationSheet() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="font-mono text-[11px] font-medium text-foreground">
+                              <span className="font-mono text-xs font-medium text-foreground">
                                 {region.regionId}
                               </span>
                               {region.roleConfidence === 'Uncertain' && (
-                                <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg px-1 py-0 text-[10px] font-medium text-status-amber">
+                                <Badge variant="outline" className="border-status-amber-border bg-status-amber-bg px-1 py-0 text-xs font-medium text-status-amber">
                                   {t('projectImport.coordination.uncertainRoleBadge')}
                                 </Badge>
                               )}
                             </div>
-                            <span className="truncate text-[11px] text-muted-foreground">
+                            <span className="truncate text-xs text-muted-foreground">
                               {region.sampleText ?? `${region.elementCount} entities`}
                             </span>
                           </div>
                           {(region.roleUncertaintyReason || region.roleEvidence) && (
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               {region.roleUncertaintyReason ?? region.roleEvidence}
                             </p>
                           )}
@@ -453,7 +453,7 @@ export function CadFileCoordinationSheet() {
                             >
                               <SelectTrigger
                                 aria-label={t('projectImport.coordination.regionRoleLabel', { id: region.regionId })}
-                                className="h-7 text-[11px]"
+                                className="h-7 text-xs"
                               >
                                 <SelectValue />
                               </SelectTrigger>
@@ -474,7 +474,7 @@ export function CadFileCoordinationSheet() {
                               }
                               placeholder={t('projectImport.coordination.levelNameLabel')}
                               aria-label={t('projectImport.coordination.regionLevelLabel', { id: region.regionId })}
-                              className="h-7 text-[11px]"
+                              className="h-7 text-xs"
                             />
                             <Input
                               type="number"
@@ -493,7 +493,7 @@ export function CadFileCoordinationSheet() {
                               }
                               placeholder={t('projectImport.coordination.elevationLabel')}
                               aria-label={t('projectImport.coordination.regionElevationLabel', { id: region.regionId })}
-                              className="h-7 font-mono text-[11px] tabular-nums"
+                              className="h-7 font-mono text-xs tabular-nums"
                             />
                           </div>
                         </li>

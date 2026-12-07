@@ -67,13 +67,13 @@ export function FirmProfileSection() {
 
       {selected && (
         <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal">
+          <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs font-normal">
             {t('projectImport.unitsLabel', { units: selected.units })}
           </Badge>
-          <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal">
+          <Badge variant="outline" className="whitespace-nowrap rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs font-normal">
             {templateOverride?.split(/[/\\]/).at(-1) ?? selected.templateName}
           </Badge>
-          <Badge variant="secondary" className="whitespace-nowrap rounded-sm px-1.5 py-0.5 font-mono text-[11px] text-primary">
+          <Badge variant="secondary" className="whitespace-nowrap rounded-sm px-1.5 py-0.5 font-mono text-xs text-primary">
             {selected.revitTarget}
           </Badge>
         </div>

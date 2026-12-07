@@ -91,7 +91,7 @@ export function PreflightSummaryCard({
             })}
           </span>
           {selectedRegion.sampleText && (
-            <span className="truncate font-mono text-[11px] text-muted-foreground">
+            <span className="truncate font-mono text-xs text-muted-foreground">
               {selectedRegion.sampleText}
             </span>
           )}
@@ -131,7 +131,7 @@ export function PreflightSummaryCard({
             <CheckCircle2 className="size-3.5 shrink-0 text-status-green" aria-hidden="true" />
             <span className="font-medium text-foreground">{t('preflight.summary.willBuild')}:</span>
             {buildSummary.levels > 0 && (
-              <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
+              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
                 {buildSummary.levels} {t('preflight.summary.categories.Levels')}
               </Badge>
             )}
@@ -139,14 +139,14 @@ export function PreflightSummaryCard({
               <Badge
                 key={row.key}
                 variant="outline"
-                className="border-status-green-border bg-status-green-bg font-mono text-[11px] text-status-green tabular-nums"
+                className="border-status-green-border bg-status-green-bg font-mono text-xs text-status-green tabular-nums"
               >
                 {row.count} {t(`preflight.summary.categories.${row.key}`)}
               </Badge>
             ))}
           </div>
           {buildSummary.missingCategories.length > 0 && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {t('preflight.summary.missingCategories', {
                 categories: buildSummary.missingCategories
                   .map((cat) => t(`preflight.summary.categories.${cat}`))
@@ -158,7 +158,7 @@ export function PreflightSummaryCard({
       )}
 
       {hasExcluded && excludedSummary && (
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <Badge variant="secondary" className="tabular-nums">
             {t('preflight.summary.excludedCount', { count: excludedSummary.elementCount })}
           </Badge>
@@ -180,7 +180,7 @@ export function PreflightSummaryCard({
               <Badge
                 key={layer.cadLayer}
                 variant="outline"
-                className="border-status-amber-border bg-status-amber-bg font-mono text-[11px] text-status-amber tabular-nums"
+                className="border-status-amber-border bg-status-amber-bg font-mono text-xs text-status-amber tabular-nums"
               >
                 {layer.cadLayer} · {layer.elementCount}
               </Badge>
@@ -192,7 +192,7 @@ export function PreflightSummaryCard({
       {showPartialNotice && (
         <Alert className="border-status-amber-border bg-status-amber-bg px-2.5 py-1.5 text-status-amber">
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          <AlertDescription className="text-[11px] text-status-amber">
+          <AlertDescription className="text-xs text-status-amber">
             {t('preflight.summary.partialNotice', { unresolved: amberCount })}
           </AlertDescription>
         </Alert>

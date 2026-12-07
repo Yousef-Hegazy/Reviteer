@@ -186,3 +186,47 @@ it('localizes the account status recovery action in Arabic RTL', async () => {
   )).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'إعادة التحقق من حالة الحساب' })).toBeInTheDocument();
 });
+
+const signedOutStatus: AccountSessionStatus = {
+  signedIn: false,
+  entitled: false,
+  deviceHashPrefix: 'a1b2c3d4e5f6',
+};
+
+it('clears the typed password when the sheet is closed', async () => {
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return signedOutStatus;
+    throw new Error(`Unexpected method: ${method}`);
+  });
+
+  renderAccountSheet();
+
+  fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'pilot@reviteer.app' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret1234' } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(useAccountSheetStore.getState().open).toBe(false));
+
+  act(() => useAccountSheetStore.getState().setOpen(true));
+  expect(await screen.findByLabelText('Password')).toHaveValue('');
+  expect(screen.getByLabelText('Email')).toHaveValue('');
+});
+
+it('shows a localized sign-in failure and keeps the raw server text behind a details disclosure', async () => {
+  vi.spyOn(photinoBridge, 'invoke').mockImplementation(async (method) => {
+    if (method === 'auth.status') return signedOutStatus;
+    if (method === 'auth.signIn') throw new Error('Authentication failed (401).');
+    throw new Error(`Unexpected method: ${method}`);
+  });
+
+  renderAccountSheet();
+
+  fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'pilot@reviteer.app' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-pass' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+  expect(
+    await screen.findByText('The account request could not be completed. Check your details and try again.'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Authentication failed (401).').closest('details')).not.toBeNull();
+});

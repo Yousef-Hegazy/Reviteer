@@ -31,7 +31,7 @@ export function ProfileRulesSheet() {
 
   return (
     <Sheet open={isOpen} onOpenChange={setRulesSheetOpen}>
-      <SheetContent side="right" className="sm:max-w-md">
+      <SheetContent side="end" className="sm:max-w-md">
         <SheetHeader>
           <SheetTitle>{selected.profile.name}</SheetTitle>
           <SheetDescription>{t('projectImport.rulesReadonlyHint')}</SheetDescription>

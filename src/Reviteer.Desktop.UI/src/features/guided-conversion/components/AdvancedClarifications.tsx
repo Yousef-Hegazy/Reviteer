@@ -32,25 +32,15 @@ export function AdvancedClarifications() {
   const unresolved = orderedRecords.filter((record) => unresolvedDecisionIds.has(record.decisionId));
   const completed = orderedRecords.filter((record) => record.status === 'Resolved');
   const currentPreview = Boolean(handoff?.current && handoff.previewRevision === previewRevision);
-  const isArabic = language.startsWith('ar');
-  const reviewDecisionLabel = t('guided.reviewDecision', {
-    defaultValue: isArabic ? 'مراجعة القرار:' : 'Review decision:',
-  });
+  const reviewDecisionLabel = t('guided.reviewDecision');
+  const pendingLabel = t('guided.pendingDecisions', { count: unresolved.length });
 
   return (
     <section className="space-y-2" lang={language} dir={getLocaleDirection(language)} aria-label={t('guided.clarifications')}>
       <h3 className="text-sm font-medium">{t('guided.clarifications')}</h3>
       {unresolved.length > 0 && (
-        <div role="group" className="space-y-2" aria-label={t('guided.pendingDecisions', {
-          count: unresolved.length,
-          defaultValue: isArabic ? `قرارات تحتاج إلى مراجعة (${unresolved.length})` : `Needs review (${unresolved.length})`,
-        })}>
-          <h4 className="text-xs font-semibold text-status-amber">
-            {t('guided.pendingDecisions', {
-              count: unresolved.length,
-              defaultValue: isArabic ? `قرارات تحتاج إلى مراجعة (${unresolved.length})` : `Needs review (${unresolved.length})`,
-            })}
-          </h4>
+        <div role="group" className="space-y-2" aria-label={pendingLabel}>
+          <h4 className="text-xs font-semibold text-status-amber">{pendingLabel}</h4>
           <ul className="space-y-1.5">
               {unresolved.map((record) => (
               <li key={record.decisionId}>
@@ -77,7 +67,7 @@ export function AdvancedClarifications() {
                       <span>{reviewDecisionLabel} </span><bdi dir="auto">{record.question.prompt}</bdi>
                     </span>
                     {record.question.evidenceIds.length > 0 && (
-                      <span className="block break-words text-[11px] text-muted-foreground">
+                      <span className="block break-words text-xs text-muted-foreground">
                         {record.question.evidenceIds.map((evidence, index) => (
                           <span key={evidence}>
                             {index > 0 ? ' · ' : ''}<bdi dir="auto">{evidence}</bdi>
@@ -115,10 +105,7 @@ export function AdvancedClarifications() {
           <CollapsibleTrigger asChild>
             <Button type="button" variant="ghost" className="group h-auto w-full justify-start px-2.5 py-2 text-start text-xs">
               <span className="min-w-0 flex-1">
-                {t('guided.completedHistory', {
-                  count: completed.length,
-                  defaultValue: isArabic ? `السجل المكتمل (${completed.length})` : `Completed history (${completed.length})`,
-                })}
+                {t('guided.completedHistory', { count: completed.length })}
               </span>
               <ChevronDown className="size-3.5 shrink-0 group-data-[state=open]:rotate-180" aria-hidden="true" />
             </Button>

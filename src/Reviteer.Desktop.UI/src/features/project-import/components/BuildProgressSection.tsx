@@ -199,9 +199,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
         <Alert className="min-w-0 border-status-amber-border bg-status-amber-bg px-2.5 py-2 text-status-amber">
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
           <AlertDescription className="min-w-0 text-xs text-status-amber">
-            {t('projectImport.partialExportApprovalRequired', {
-              defaultValue: 'Some content is unresolved. Accept & Build will explicitly approve a partial export for this reviewed revision.',
-            })}
+            {t('projectImport.partialExportApprovalRequired')}
           </AlertDescription>
         </Alert>
       )}
@@ -215,7 +213,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
               <Badge
                 variant="outline"
                 data-testid="build-outcome-partial-badge"
-                className="border-status-amber-border bg-status-amber-bg text-[10px] text-status-amber"
+                className="border-status-amber-border bg-status-amber-bg text-xs text-status-amber"
               >
                 {t('preflight.regions.partialBadge')}
               </Badge>
@@ -259,15 +257,15 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
               {reopenQaMutation.isSuccess && (
                 <p className="text-xs text-status-green">
                   {reopenQaMutation.data.opened
-                    ? t('qaReport.reopenedStatus', { defaultValue: 'The saved model was reopened and checked.' })
-                    : t('qaReport.reopenUnavailable', { defaultValue: 'The saved model could not be reopened for QA.' })}
+                    ? t('qaReport.reopenedStatus')
+                    : t('qaReport.reopenFailedStatus')}
                 </p>
               )}
               {reopenQaMutation.isError && (
                 <p role="alert" className="text-xs text-status-red">
                   {reopenQaMutation.error instanceof Error
                     ? reopenQaMutation.error.message
-                    : t('qaReport.reopenUnavailable', { defaultValue: 'Reopened QA is unavailable.' })}
+                    : t('qaReport.reopenQaUnavailable')}
                 </p>
               )}
             </div>
@@ -285,7 +283,7 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
                 ? t('projectImport.buildUnknownDisconnected')
                 : t('projectImport.buildUnknownTimeout')}
             </p>
-            <p className="whitespace-normal break-words font-mono text-[11px]">
+            <p className="whitespace-normal break-words font-mono text-xs">
               {outputFileExistsOnDisk
                 ? t('projectImport.buildUnknownFilePresent', { path: outputPath })
                 : t('projectImport.buildUnknownFileAbsent', { path: outputPath })}

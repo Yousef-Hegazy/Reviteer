@@ -27,7 +27,7 @@ export function OutputPickerErrorAlert({
         <p className="whitespace-normal break-words font-medium">
           {t('projectImport.browseOutputFailed')}
         </p>
-        {detail && <p className="whitespace-normal break-words font-mono text-[11px]">{detail}</p>}
+        {detail && <p className="whitespace-normal break-words font-mono text-xs">{detail}</p>}
         <Button
           type="button"
           variant="outline"

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
+import { describeUserFacingError } from '@/shared/bridge/userFacingError';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -28,29 +29,50 @@ export function AccountSheet() {
   const [name, setName] = useState('');
 
   const status = account.data;
-  const mutationError =
-    account.signIn.error instanceof Error
-      ? account.signIn.error.message
-      : account.signOut.error instanceof Error
-        ? account.signOut.error.message
-        : null;
+  const translate = (key: string) => t(key);
+  const mutationError = account.signIn.error
+    ? describeUserFacingError(account.signIn.error, 'account.signInFailed', translate)
+    : account.signOut.error
+      ? describeUserFacingError(account.signOut.error, 'account.signOutFailed', translate)
+      : null;
+
+  // Drop the typed password and the mutation variables that still hold it.
+  function resetForm() {
+    setEmail('');
+    setPassword('');
+    setName('');
+    setCreateAccount(false);
+    account.signIn.reset();
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) resetForm();
+    setOpen(nextOpen);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = await account.signIn.mutateAsync({
-      email: email.trim(),
-      password,
-      name: createAccount ? (name.trim() || null) : null,
-      createAccount,
-    });
-    setPassword('');
+    let result;
+    try {
+      result = await account.signIn.mutateAsync({
+        email: email.trim(),
+        password,
+        name: createAccount ? (name.trim() || null) : null,
+        createAccount,
+      });
+    } catch {
+      // The failure is already exposed through signIn.error and rendered as a localized alert.
+      setPassword('');
+      return;
+    }
+    resetForm();
     if (returnToSend && result?.entitled) {
       finishFromSend();
     }
   }
 
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent className="flex flex-col gap-5 p-6">
         <SheetHeader className="p-0 text-start">
           <SheetTitle>{t('account.title')}</SheetTitle>
@@ -59,7 +81,15 @@ export function AccountSheet() {
 
         {mutationError && (
           <Alert variant="destructive">
-            <AlertDescription>{mutationError}</AlertDescription>
+            <AlertDescription className="flex flex-col gap-1">
+              <span>{mutationError.message}</span>
+              {mutationError.detail && (
+                <details className="text-xs">
+                  <summary className="cursor-pointer">{t('account.errorDetails')}</summary>
+                  <span className="mt-1 block break-words font-mono">{mutationError.detail}</span>
+                </details>
+              )}
+            </AlertDescription>
           </Alert>
         )}
 

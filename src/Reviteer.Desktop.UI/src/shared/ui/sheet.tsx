@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { cn } from "@/shared/ui/cn"
+import { type LogicalSide, resolvePhysicalSide } from "@/shared/ui/logicalSide"
 import { OverlayFocusTracker, useOverlayContent } from "@/shared/ui/useOverlayContent"
 import { XIcon } from "lucide-react"
 import { Dialog as SheetPrimitive } from "radix-ui"
@@ -47,19 +48,21 @@ function SheetOverlay({
 function SheetContent({
   className,
   children,
-  side = "right",
+  side = "end",
   showCloseButton = true,
   dir,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  side?: "top" | "right" | "bottom" | "left"
+  /** Logical by default: `end` opens on the right in LTR and the left in RTL. */
+  side?: LogicalSide
   showCloseButton?: boolean
 }) {
   const { resolvedDir, closeLabel, previousFocusRef, handleCloseAutoFocus } = useOverlayContent({
     dir: dir === 'ltr' || dir === 'rtl' ? dir : undefined,
     onCloseAutoFocus,
   })
+  const physicalSide = resolvePhysicalSide(side, resolvedDir === "rtl" ? "rtl" : "ltr")
 
   return (
     <SheetPortal>
@@ -70,13 +73,13 @@ function SheetContent({
         onCloseAutoFocus={handleCloseAutoFocus}
         className={cn(
           "fixed z-50 flex flex-col gap-4 bg-background shadow-lg transition ease-in-out data-[state=closed]:animate-out data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:duration-500",
-          side === "right" &&
+          physicalSide === "right" &&
             "inset-y-0 right-0 h-full w-3/4 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-sm",
-          side === "left" &&
+          physicalSide === "left" &&
             "inset-y-0 left-0 h-full w-3/4 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-sm",
-          side === "top" &&
+          physicalSide === "top" &&
             "inset-x-0 top-0 h-auto border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
-          side === "bottom" &&
+          physicalSide === "bottom" &&
             "inset-x-0 bottom-0 h-auto border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
           className
         )}

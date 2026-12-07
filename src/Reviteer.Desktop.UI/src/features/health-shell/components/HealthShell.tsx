@@ -24,7 +24,7 @@ export function HealthShell() {
             <h1 className="text-sm font-semibold leading-tight tracking-tight text-foreground">
               {t('app.title')}
             </h1>
-            <p className="hidden text-[11px] leading-tight text-muted-foreground sm:block">
+            <p className="hidden text-xs leading-tight text-muted-foreground sm:block">
               {t('app.subtitle')}
             </p>
           </div>
