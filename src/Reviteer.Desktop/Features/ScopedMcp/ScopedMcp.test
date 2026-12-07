@@ -53,6 +53,34 @@ public sealed class ScopedMcpTests
     }
 
     [Fact]
+    public async Task ChangingOutputPathKeepsPreviewRevisionAndRevokesOldApprovals()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await Fixture.CreateAsync(ct);
+        var validate = await new ValidateConversionHandler(fixture.Session)
+            .HandleAsync(new IpcRequestEnvelope("v1", "conversion.validate", JsonSerializer.Serialize(fixture.Request)), ct);
+        Assert.True(validate.Ok);
+        var revision = fixture.Session.CurrentRevision;
+        fixture.Registry.AuthorizeFileScope(fixture.Request, "intent_output_change");
+        var before = await fixture.Authority.GetReviewAsync("intent_output_change", ct);
+        await fixture.Authority.ApproveBuildAsync(
+            new LocalBuildApprovalRequest("intent_output_change", before.Revision, before.Fingerprint, OverwriteExisting: true), ct);
+        Assert.True((await fixture.Authority.GetReviewAsync("intent_output_change", ct)).HasBuildApproval);
+        var newOutput = Path.Combine(Path.GetDirectoryName(fixture.Request.OutputPath)!, "Renamed_Model.rvt");
+
+        var reply = await new SetOutputPathHandler(fixture.Session, fixture.Registry)
+            .HandleAsync(new IpcRequestEnvelope("o1", "conversion.setOutputPath",
+                JsonSerializer.Serialize(new SetOutputPathRequest(newOutput))), ct);
+
+        Assert.True(reply.Ok);
+        Assert.Equal("true", reply.PayloadJson);
+        Assert.Equal(revision, fixture.Session.CurrentRevision);
+        Assert.Equal(newOutput, fixture.Session.ActiveRequest.OutputPath, ignoreCase: true);
+        Assert.Equal(newOutput, fixture.Registry.ResolveIntentScope("intent_output_change").Request.OutputPath, ignoreCase: true);
+        Assert.False((await fixture.Authority.GetReviewAsync("intent_output_change", ct)).HasBuildApproval);
+    }
+
+    [Fact]
     public async Task ReadinessRejectsDisconnectedAndIncompatibleRevitBridge()
     {
         var ct = TestContext.Current.CancellationToken;

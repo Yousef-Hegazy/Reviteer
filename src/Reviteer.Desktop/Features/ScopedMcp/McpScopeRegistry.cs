@@ -96,6 +96,32 @@ public sealed partial class McpScopeRegistry(TrustedPathGuard pathGuard)
         }
     }
 
+    /// <summary>
+    /// Re-points every scope that matched the previously active request to a new (path-guarded) output and revokes
+    /// build approvals for those scopes, because an overwrite approval is bound to the old output file.
+    /// </summary>
+    public string ValidateOutput(string outputPath) => pathGuard.Validate(outputPath, PipelineFileRole.Output);
+
+    public string RetargetOutput(ConversionRequest previousActive, string outputPath)
+    {
+        var validated = pathGuard.Validate(outputPath, PipelineFileRole.Output);
+        lock (_gate)
+        {
+            foreach (var (id, scope) in _fileScopes.ToArray())
+            {
+                if (!MatchesActiveRequest(scope, previousActive)) continue;
+                _fileScopes[id] = scope with { Request = scope.Request with { OutputPath = validated } };
+                foreach (var token in _approvals.Where(item => item.Value.FileScopeId == id).Select(item => item.Key).ToArray())
+                {
+                    _approvals.Remove(token);
+                    foreach (var key in _approvalByReview.Where(item => item.Value == token).Select(item => item.Key).ToArray())
+                        _approvalByReview.Remove(key);
+                }
+            }
+        }
+        return validated;
+    }
+
     public AuthorizedFileScope ResolveFileScope(string? fileScopeId)
     {
         var validatedId = ScopedMcpInputGuard.ValidateOpaqueId(fileScopeId, "UNAUTHORIZED_SCOPE", nameof(fileScopeId));

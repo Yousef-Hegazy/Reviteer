@@ -9,6 +9,8 @@ import {
   runInputInvalidationEffects,
   type InputInvalidationEffects,
 } from '@/features/project-import/store/projectImportEffects';
+import { setPreviewOutputPath } from '@/features/project-import/api/previewSessionIpc';
+import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
 import { createJobActions, isBusy } from '@/features/project-import/store/projectImportJobActions';
 import type { ProjectImportState } from '@/features/project-import/store/projectImportStateTypes';
 
@@ -23,6 +25,11 @@ export {
   inferDefaultCadRole,
   parseCadKind,
 } from '@/features/project-import/store/projectImportHelpers';
+
+async function retargetHostOutput(outputPath: string, onFailure: () => void) {
+  useBuildAuthorityStore.getState().invalidateReview();
+  if (!(await setPreviewOutputPath(outputPath))) onFailure();
+}
 
 function hasActiveInput(state: ProjectImportState): boolean {
   return state.validatedInputKey !== null || state.activeInputKey !== null || state.jobStatus !== 'idle';
@@ -217,6 +224,17 @@ export const useProjectImportStore = create<ProjectImportState>()((set, get) => 
         }
         if (state.outputPath === outputPath) {
           return { patch: { autoRenamedFrom, outputExists } };
+        }
+        if (state.validatedInputKey !== null && state.jobStatus === 'idle') {
+          // Output is a build parameter: keep the validated preview and guided answers, re-point the host.
+          void retargetHostOutput(outputPath, () => {
+            if (get().outputPath !== outputPath) return;
+            set({ ...idleInputReset(get().validationRevision) });
+            runInputInvalidationEffects({ previewPaths: [state.outputPath, outputPath] });
+          });
+          return {
+            patch: { outputPath, autoRenamedFrom, outputExists, overwriteApprovedPath: null },
+          };
         }
         return {
           patch: {

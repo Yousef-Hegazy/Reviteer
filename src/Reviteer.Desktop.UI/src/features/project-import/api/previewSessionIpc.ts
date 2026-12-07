@@ -35,3 +35,17 @@ export function clearConversionPreview(outputPaths: readonly string[] = []): Pro
 export function waitForPendingPreviewClear(): Promise<void> {
   return pendingClearPromise;
 }
+
+/**
+ * Re-points the validated preview at a new build output without invalidating it. Resolves false when the host
+ * has no active preview or rejects the path; callers then fall back to a full invalidation.
+ */
+export async function setPreviewOutputPath(outputPath: string): Promise<boolean> {
+  await waitForPendingPreviewClear();
+  try {
+    return (await photinoBridge.invoke<boolean>('conversion.setOutputPath', { outputPath }, 10_000)) === true;
+  } catch (error) {
+    if (isBrowserFallbackError(error) || !isNativeHost()) return true;
+    return false;
+  }
+}

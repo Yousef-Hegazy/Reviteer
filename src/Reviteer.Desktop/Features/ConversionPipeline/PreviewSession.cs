@@ -45,6 +45,21 @@ public sealed class PreviewSession(ConversionPipelineFacade pipeline)
         }
     }
 
+    /// <summary>
+    /// The output path is a build parameter, not a conversion input: re-point the active request without
+    /// invalidating the preview (generation, fingerprint and guided answers stay valid). Returns the request
+    /// that was active before, or null when nothing is validated.
+    /// </summary>
+    public ConversionRequest? TryRetargetOutput(string outputPath)
+    {
+        lock (gate)
+        {
+            if (activeRequest is not { } previous) return null;
+            activeRequest = previous with { OutputPath = outputPath };
+            return previous;
+        }
+    }
+
     public bool IsGenerationCurrent(long expectedGeneration)
     {
         lock (gate) return generation == expectedGeneration;

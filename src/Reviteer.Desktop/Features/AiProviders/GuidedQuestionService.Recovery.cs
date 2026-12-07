@@ -71,8 +71,7 @@ public sealed partial class GuidedQuestionService
         left.CadPaths.Count == right.CadPaths.Count &&
         left.CadPaths.Zip(right.CadPaths).All(pair => SameLocalPath(pair.First, pair.Second)) &&
         SameLocalPath(left.ProfilePath, right.ProfilePath) &&
-        SameLocalPath(left.TemplatePath, right.TemplatePath) &&
-        SameLocalPath(left.OutputPath, right.OutputPath);
+        SameLocalPath(left.TemplatePath, right.TemplatePath);
 
     private static bool SameLocalPath(string? left, string? right)
     {

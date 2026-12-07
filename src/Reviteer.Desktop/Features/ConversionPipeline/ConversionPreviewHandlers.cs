@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
+using Reviteer.Desktop.Features.ScopedMcp;
 
 namespace Reviteer.Desktop.Features.ConversionPipeline;
 
@@ -25,6 +26,25 @@ public sealed class ClearPreviewHandler(PreviewSession session, OverrideStore st
         if (payload?.OutputPaths is not null) targets.AddRange(payload.OutputPaths);
         await store.ClearSessionOverridesAsync(targets, clearAllIfEmpty: targets.Count == 0, cancellationToken).ConfigureAwait(false);
         return new(request.Id, true, "true");
+    }
+}
+
+public sealed record SetOutputPathRequest(string OutputPath);
+
+/// <summary>Changes only the build output target of the validated preview; answers and revision are kept.</summary>
+public sealed class SetOutputPathHandler(PreviewSession session, McpScopeRegistry registry) : IIpcRequestHandler
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public string Method => "conversion.setOutputPath";
+
+    public Task<IpcResponseEnvelope> HandleAsync(IpcRequestEnvelope request, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Deserialize<SetOutputPathRequest>(request.PayloadJson ?? "null", Options)
+            ?? throw new JsonException("Payload is required.");
+        var validated = registry.ValidateOutput(payload.OutputPath);
+        var previous = session.TryRetargetOutput(validated);
+        if (previous is not null) registry.RetargetOutput(previous, validated);
+        return Task.FromResult(new IpcResponseEnvelope(request.Id, true, previous is null ? "false" : "true"));
     }
 }
 

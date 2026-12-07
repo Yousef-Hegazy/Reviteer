@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Reviteer.Contracts;
 using Reviteer.Desktop.Features.Health;
 using Reviteer.Desktop.Features.RevitIpc;
@@ -328,6 +329,8 @@ public static class ConversionPipelineRegistration
         services.AddSingleton<PreviewSession>();
         services.AddSingleton<IIpcRequestHandler, ValidateConversionHandler>();
         services.AddSingleton<IIpcRequestHandler, ClearPreviewHandler>();
+        services.TryAddSingleton<Reviteer.Desktop.Features.ScopedMcp.McpScopeRegistry>();
+        services.AddSingleton<IIpcRequestHandler, SetOutputPathHandler>();
         services.AddSingleton<IIpcRequestHandler, GetConversionPreviewHandler>();
         services.AddSingleton<IIpcRequestHandler, GetConversionPreviewChunkHandler>();
         services.AddSingleton<IIpcRequestHandler, CancelConversionPreviewHandler>();

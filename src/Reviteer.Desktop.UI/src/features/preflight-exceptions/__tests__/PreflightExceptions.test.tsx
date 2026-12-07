@@ -243,7 +243,6 @@ describe('PreflightExceptions', () => {
       cadPaths: [cadPath],
       profilePath: 'profiles/riyadh-villa-sbc1101.json',
       templatePath: 'templates/Starter_Metric.rte',
-      outputPath: 'D:/Downloads/Documents/Reviteer/Drawing-.rvt',
       arabicCadNormalization: true,
     });
     const { useProjectImportStore } = await import('@/features/project-import/store/useProjectImportStore');
@@ -472,7 +471,6 @@ describe('PreflightExceptions', () => {
       cadPaths: [cadPath],
       profilePath: 'profiles/riyadh-villa-sbc1101.json',
       templatePath: 'templates/Starter_Metric.rte',
-      outputPath: 'D:/cad/multi-region.rvt',
       arabicCadNormalization: true,
     });
     useProjectImportStore.setState({

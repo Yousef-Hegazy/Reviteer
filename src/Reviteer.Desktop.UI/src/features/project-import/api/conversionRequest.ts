@@ -61,7 +61,7 @@ export function getConversionInputKey(request: ConversionStartRequest | null): s
     cadPaths: request.cadPaths,
     profilePath: request.profilePath,
     templatePath: request.templatePath,
-    outputPath: request.outputPath,
+    // outputPath is a build parameter, not a conversion input: changing it must not invalidate answers.
     arabicCadNormalization: request.arabicCadNormalization ?? true,
     ...(request.coordinationOverrides ? { coordinationOverrides: request.coordinationOverrides } : {}),
     ...(request.requireCoordinateAlignment ? { requireCoordinateAlignment: true } : {}),
