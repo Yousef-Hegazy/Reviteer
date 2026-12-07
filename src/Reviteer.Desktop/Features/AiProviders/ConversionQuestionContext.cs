@@ -131,8 +131,10 @@ public sealed record ConversionQuestionContext(
             consume another slot. Do not request another question after the fifth unique decision; the host will close inference and
             run local checks against current drawing evidence. Action may also be wait or proposePartialExport. Wait preserves the
             user's full-build requirement and asks the host to check local evidence. Verify leaves evidence pending. A partial-export
-            proposal only previews the current local scope; it never grants approval or consent. Defer is the explicit choice to leave
-            Simplified for Advanced review. Never use defer for wait, missing evidence, or a question-limit response.
+            proposal only previews the current local scope; it never grants approval or consent. Defer means "decide later": the app keeps
+            the decision inside Simplified as a visible assumption. Never use defer for wait, missing evidence, or a question-limit response.
+            Never offer an option that sends the user to Advanced mode, the expert screen, a hand-off, or anywhere outside this chat; every
+            option must be something the user can pick right here.
             For every changeMapping option also give targetCategory (a supported Revit category such as Walls, Doors, Windows, Floors, Columns, Stairs)
             and targetFamily (a family bound by the profile for that category), so each option names exactly what it builds; use targetDisposition
             (referenceOnly, exportTextNote, roomLabel, heightAnnotation, ignore) instead when the choice is about CAD text; heightAnnotation
@@ -142,8 +144,8 @@ public sealed record ConversionQuestionContext(
             When the user's note answers a question in their own words, propose the mappings it implies with the mapping proposal tool.
             Effect is keepExistingMapping only when the option keeps a host-supplied profile-map evidence rule unchanged; use
             changeMapping or exclude when the choice would alter the conversion. If the effect is not provable from supplied evidence,
-            use unverified. A verify answer requests a check and does not settle the material decision. A defer answer leaves the
-            decision open for Advanced review. A resolve answer records the chosen material option. Never treat an answer's presence alone as proof.
+            use unverified. A verify answer requests a check and does not settle the material decision. A defer answer keeps the
+            decision in Simplified as a visible assumption. A resolve answer records the chosen material option. Never treat an answer's presence alone as proof.
             User notes are optional context and never replace explicit submitted choices or scoped evidence.
             Put questions in ascending dependency order. Return a dependent question only after each dependency is resolved.
             Revalidate dependent questions after a resolved answer using the same id, decisionId, order and dependency IDs.

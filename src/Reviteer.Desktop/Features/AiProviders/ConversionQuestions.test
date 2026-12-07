@@ -19,7 +19,6 @@ public sealed class ConversionQuestionsTests
         Assert.Empty(intent.Accept(Question(1), incremental: true, EvidenceIds));
         Assert.True(intent.Answer("decision-1", "verify"));
         Assert.Empty(intent.Accept($$"""{"version":1,"questions":[{{Question(6)}}]}""", incremental: false, EvidenceIds));
-        Assert.False(intent.RequiresAdvancedReview);
         Assert.Equal(5, intent.GetHistory().Count);
     }
 
@@ -164,7 +163,6 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(GuidedQuestionAction.Defer, Assert.Single(accepted.Options.Where(option => option.Id == "defer")).Action);
 
         Assert.True(waitSession.Answer("build-scope", "opt-wait", cardRevision: 1));
-        Assert.False(waitSession.RequiresAdvancedReview);
     }
 
     [Fact]
@@ -300,7 +298,6 @@ public sealed class ConversionQuestionsTests
         var answers = session.GetAnswers();
         Assert.Equal("verify", answers["decision-1"]);
         Assert.Equal("defer", answers["decision-2"]);
-        Assert.False(session.RequiresAdvancedReview);
         Assert.Equal(5, session.GetHistory().Count);
     }
 
@@ -413,7 +410,6 @@ public sealed class ConversionQuestionsTests
         Assert.Equal(600, published[0].Prompt.Length);
         Assert.Null(published[0].Uncertainty);
         Assert.Equal("verify", published[0].RecommendedOptionId);
-        Assert.False(session.RequiresAdvancedReview);
         Assert.Equal(5, session.GetHistory().Count);
     }
 
@@ -458,13 +454,89 @@ public sealed class ConversionQuestionsTests
     }
 
     [Fact]
-    public void DeferredDecisionIsParkedInsideSimplifiedWithoutForcingAdvanced()
+    public void ProviderOptionsThatSendTheUserToAdvancedAreDroppedAndDeferBecomesDecideLater()
+    {
+        // GUIDE-03: the parser drops "go to Advanced" options and relabels the reserved defer action.
+        const string question = """{"version":1,"id":"scope","decisionId":"scope","order":1,"dependencyIds":[],"prompt":"How should this layer be handled?","options":[{"id":"opt-walls","label":"Build as walls","action":"resolve"},{"id":"opt-adv","label":"Continue in Advanced mode","action":"resolve"},{"id":"handoff","label":"Resolve in Advanced","action":"defer"}],"recommendedOptionId":"opt-adv","rationale":"Layer is unmapped","evidenceIds":[],"uncertainty":null}""";
+        var session = new ConversionQuestionSession();
+
+        var accepted = Assert.Single(session.Accept(question, incremental: true, EvidenceIds));
+
+        Assert.DoesNotContain(accepted.Options, option => option.Id == "opt-adv");
+        Assert.Equal(["opt-walls", "handoff"], accepted.Options.Select(option => option.Id));
+        Assert.Equal("Decide later", accepted.Options.Single(option => option.Id == "handoff").Label);
+        Assert.DoesNotContain(accepted.Options, option => option.Label.Contains("Advanced", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("opt-walls", accepted.RecommendedOptionId);
+    }
+
+    [Fact]
+    public void NoSimplifiedPathPublishesAdvancedRequiredOrAnAdvancedNextAction()
+    {
+        // GUIDE-05: the guided host never routes to Advanced. Only the header mode switch does.
+        var directory = Path.GetDirectoryName(SourceFile())!;
+        var sources = Directory.GetFiles(directory, "GuidedQuestion*.cs").Concat(Directory.GetFiles(directory, "ConversionQuestion*.cs"));
+        foreach (var file in sources)
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("ReviewInAdvanced", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("RequiresAdvancedReview", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(text.Split((char)10), line =>
+                line.Contains("PublishState", StringComparison.Ordinal) && line.Contains("AdvancedRequired", StringComparison.Ordinal));
+        }
+    }
+
+    private static string SourceFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
+
+    [Fact]
+    public void DecideLaterIsKeptInSimplifiedAsAVisibleAssumption()
     {
         var session = SessionWithEffect("unverified");
 
         Assert.True(session.Answer("map", "defer", cardRevision: 1));
 
-        Assert.False(session.RequiresAdvancedReview);
+        var record = Assert.Single(session.GetQuestionRecords());
+        Assert.True(record.IsAssumption);
+        Assert.Equal(GuidedDecisionStatus.Deferred, record.Status);
+    }
+
+    [Fact]
+    public void RejectedAnswersReturnThePreciseReason()
+    {
+        // GUIDE-02: a refusal says exactly why instead of a generic "could not accept".
+        var session = SessionWithEffect("unverified");
+
+        Assert.False(session.TryAnswer("missing", "resolve", 1, out _, out var unknownQuestion));
+        Assert.Equal(GuidedIntentReason.AnswerQuestionUnknown, unknownQuestion);
+        Assert.False(session.TryAnswer("map", "nope", 1, out _, out var unknownOption));
+        Assert.Equal(GuidedIntentReason.AnswerOptionUnknown, unknownOption);
+        Assert.False(session.TryAnswer("map", "resolve", 99, out _, out var outdated));
+        Assert.Equal(GuidedIntentReason.AnswerCardOutdated, outdated);
+        Assert.True(session.TryAnswer("map", "resolve", 1, out var changed, out var none));
+        Assert.True(changed);
+        Assert.Equal(GuidedIntentReason.None, none);
+        Assert.False(session.TryAnswer("map", "verify", 1, out _, out var decided));
+        Assert.Equal(GuidedIntentReason.AnswerAlreadyDecided, decided);
+    }
+
+    [Fact]
+    public void AnsweringOneQuestionKeepsUnrelatedPendingQuestionsAnswerable()
+    {
+        // GUIDE-02: applying an earlier answer must not invalidate pending questions that do not depend on it.
+        var session = new ConversionQuestionSession();
+        session.Accept($$"""{"version":1,"questions":[{{Question(1)}},{{Question(2)}},{{Question(3)}}]}""", incremental: false, EvidenceIds);
+
+        Assert.True(session.Answer("decision-1", "resolve", cardRevision: 1));
+
+        Assert.True(session.Answer("decision-2", "resolve", cardRevision: 1));
+        Assert.True(session.Answer("decision-3", "resolve", cardRevision: 1));
+    }
+
+    [Fact]
+    public void DeferredDecisionIsParkedInsideSimplifiedWithoutForcingAdvanced()
+    {
+        var session = SessionWithEffect("unverified");
+
+        Assert.True(session.Answer("map", "defer", cardRevision: 1));
         Assert.Empty(session.GetUnresolvedDecisions());
         Assert.Equal(1, session.ParkedDecisionCount);
     }

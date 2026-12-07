@@ -243,6 +243,7 @@ public sealed partial class ConversionQuestionSession
         if (optionsElement.GetArrayLength() is < 2 or > 4)
             throw new JsonException("Question must provide between 2 and 4 options.");
         var options = new List<ConversionQuestionOption>(optionsElement.GetArrayLength());
+        var droppedOptionIds = new HashSet<string>(StringComparer.Ordinal);
         var optionIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var optionElement in optionsElement.EnumerateArray())
         {
@@ -265,14 +266,23 @@ public sealed partial class ConversionQuestionSession
                 verificationTask = $"Provide verified information for: {prompt}";
             if (verificationTask is { Length: > 240 })
                 verificationTask = verificationTask[..240];
+            if (action != GuidedQuestionAction.Defer && PointsToAdvanced(optionId, label))
+            {
+                droppedOptionIds.Add(optionId);
+                continue;
+            }
             label = CanonicalActionLabel(action, label, locale);
             options.Add(new ConversionQuestionOption(optionId, label, action, verificationTask, effect,
                 targetCategory, targetFamily, targetDisposition));
         }
 
+        if (options.Count < 2)
+            throw new JsonException("Question must provide between 2 and 4 options.");
         options = DisambiguateEffectLabels(options, locale);
 
         var recommendedOptionId = ReadSlug(element, "recommendedOptionId");
+        if (droppedOptionIds.Contains(recommendedOptionId))
+            recommendedOptionId = options[0].Id;
         if (!optionIds.Contains(recommendedOptionId))
             throw new JsonException("Recommended option must match one supplied option.");
 
@@ -344,12 +354,21 @@ public sealed partial class ConversionQuestionSession
         };
     }
 
+    /// <summary>Simplified never offers an option that leaves the chat for Advanced mode (GUIDE-03).</summary>
+    private static bool PointsToAdvanced(string optionId, string label) =>
+        AdvancedPattern.IsMatch(optionId) || AdvancedPattern.IsMatch(label);
+
+    private static readonly System.Text.RegularExpressions.Regex AdvancedPattern = new(
+        "advanced|hand-?off|expert (mode|screen)|المتقدم|متقدم",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
+
     private static string CanonicalActionLabel(GuidedQuestionAction action, string label, string locale) => action switch
     {
         GuidedQuestionAction.Verify => locale == "ar" ? "تحقق من المعلومات" : "Verify the information",
         GuidedQuestionAction.Wait => locale == "ar" ? "انتظر — حل كل الطبقات قبل البناء" : "Wait — resolve all layers before building",
         GuidedQuestionAction.ProposePartialExport => locale == "ar" ? "اقتراح تصدير جزئي للمراجعة" : "Propose partial export for review",
-        GuidedQuestionAction.Defer => locale == "ar" ? "متابعة في الوضع المتقدم" : "Continue in Advanced",
+        GuidedQuestionAction.Defer => locale == "ar" ? "قرر لاحقاً" : "Decide later",
         _ => label
     };
 
