@@ -7,6 +7,8 @@ namespace Reviteer.Desktop.Features.ScopedMcp;
 
 public static class ScopedMcpRegistration
 {
+    private const int DrawingToolCount = 7;
+
     public static IServiceCollection AddScopedMcpTools(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -20,6 +22,9 @@ public static class ScopedMcpRegistration
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, PreflightGetMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, LayersSummaryMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, LayersSampleMcpTool>());
+        foreach (var index in Enumerable.Range(0, DrawingToolCount))
+            services.AddSingleton<IScopedMcpTool>(sp => DrawingMcpTool.CreateAll(
+                sp.GetRequiredService<McpScopeRegistry>(), sp.GetRequiredService<PreviewSession>()).ElementAt(index));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, MappingProposeMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, MappingApplyMcpTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IScopedMcpTool, BuildStartMcpTool>());

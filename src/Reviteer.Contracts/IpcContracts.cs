@@ -259,6 +259,8 @@ public sealed record EnvironmentInstallSnapshot(string Status, IReadOnlyList<str
 [JsonSerializable(typeof(McpLayersResponse))]
 [JsonSerializable(typeof(McpLayerSampleRequest))]
 [JsonSerializable(typeof(McpLayerSampleResponse))]
+[JsonSerializable(typeof(McpDrawingQueryRequest))]
+[JsonSerializable(typeof(McpDrawingQueryResponse))]
 [JsonSerializable(typeof(McpBuildSummaryCounts))]
 [JsonSerializable(typeof(McpPreflightItemSummary))]
 [JsonSerializable(typeof(McpUnknownLayerSummary))]

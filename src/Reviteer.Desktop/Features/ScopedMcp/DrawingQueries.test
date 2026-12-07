@@ -1,0 +1,74 @@
+using Reviteer.Contracts;
+using Xunit;
+
+namespace Reviteer.Desktop.Features.ScopedMcp.Tests;
+
+public sealed class DrawingQueriesTests
+{
+    private static RawCadGraph Graph()
+    {
+        var entities = new List<CadEntity>();
+        for (var i = 0; i < 400; i++)
+            entities.Add(new CadEntity($"t{i:000}", "ANNO", "TEXT", [new Point3(i * 10, 0, 0)], $"Room {i}") { TextHeightMm = 200 });
+        for (var i = 0; i < 3; i++)
+        {
+            entities.Add(new CadEntity($"a{i}", "WALLG", "LINE", [new Point3(0, i * 3000, 0), new Point3(4000, i * 3000, 0)]));
+            entities.Add(new CadEntity($"b{i}", "WALLG", "LINE", [new Point3(0, i * 3000 + 200, 0), new Point3(4000, i * 3000 + 200, 0)]));
+        }
+        entities.Add(new CadEntity("i1", "DR", "INSERT", [new Point3(5, 5, 0)], BlockName: "D90"));
+        return new RawCadGraph
+        {
+            Layers = [new("ANNO", 1), new("WALLG", 2), new("DR", 3)],
+            Entities = entities,
+            Blocks = [new CadBlock("D90", [new CadEntity("x", "0", "ARC", [])], [])]
+        };
+    }
+
+    [Fact]
+    public void OverviewAndLayersSeeTheWholeDrawing()
+    {
+        var g = Graph();
+        Assert.Contains("407 entities", DrawingQueries.Overview(g)[0]);
+        Assert.StartsWith("ANNO: 400 entities", DrawingQueries.Layers(g)[0]);
+    }
+
+    [Fact]
+    public void TextsFilterByPatternAndLayer()
+    {
+        var hits = DrawingQueries.Texts(Graph(), "ANNO", @"^Room 39\d$");
+        Assert.Equal(10, hits.Count);
+        Assert.Empty(DrawingQueries.Texts(Graph(), "WALLG", "Room"));
+    }
+
+    [Fact]
+    public void EntitiesNearbyAndBboxAreSpatial()
+    {
+        var g = Graph();
+        Assert.Contains("i1 INSERT", DrawingQueries.Nearby(g, 0, 0, 20)[0] + string.Join("|", DrawingQueries.Nearby(g, 0, 0, 20)));
+        Assert.Equal(2, DrawingQueries.Entities(g, "WALLG", "line", [-1, -1, 4001, 250]).Count);
+    }
+
+    [Fact]
+    public void MeasureGivesSpacingHistogram()
+    {
+        var lines = DrawingQueries.Measure(Graph(), "WALLG");
+        Assert.Contains(lines, l => l.StartsWith("200-220 mm: 3 pairs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PagesAreCappedUnderEightKilobytes()
+    {
+        var all = DrawingQueries.Texts(Graph(), "ANNO", null);
+        var page = DrawingQueries.Cap(all, 0, 100, DrawingMcpTool.MaxResponseBytes - 400, out var more);
+        Assert.True(more);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(string.Join("", page)) < DrawingMcpTool.MaxResponseBytes);
+        var next = DrawingQueries.Cap(all, page.Count, 100, 7000, out _);
+        Assert.NotEqual(page[0], next[0]);
+    }
+
+    [Fact]
+    public void BadPatternDegradesToLiteralSearch()
+    {
+        Assert.Empty(DrawingQueries.Texts(Graph(), null, "([unclosed"));
+    }
+}

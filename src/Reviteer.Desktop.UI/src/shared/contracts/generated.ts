@@ -973,6 +973,30 @@ export interface McpCancelBuildResponse {
   readonly cancelled: boolean;
 }
 
+export interface McpDrawingQueryRequest {
+  readonly fileScopeId: string;
+  readonly expectedRevision?: number | null;
+  readonly layer?: string | null;
+  readonly kind?: string | null;
+  readonly pattern?: string | null;
+  readonly bboxMm?: ReadonlyArray<number> | null;
+  readonly x?: number | null;
+  readonly y?: number | null;
+  readonly radiusMm?: number | null;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface McpDrawingQueryResponse {
+  readonly fileScopeId: string;
+  readonly revision: number;
+  readonly query: string;
+  readonly items: ReadonlyArray<string>;
+  readonly total: number;
+  readonly page: number;
+  readonly hasMore: boolean;
+}
+
 export interface McpGetStandardsProfileRequest {
   readonly profileId: string;
   readonly maxLayerRules: number;

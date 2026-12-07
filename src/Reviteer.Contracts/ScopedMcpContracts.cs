@@ -324,3 +324,30 @@ public sealed record McpLayerSampleResponse(
     string Kind,
     IReadOnlyList<string> Items,
     int Total);
+
+/// <summary>
+/// One request shape for every read-only <c>reviteer.drawing.*</c> tool. Unused fields are ignored.
+/// Parsed drawing content (never the DWG binary) is shared only with explicit consent (NFR-14).
+/// </summary>
+public sealed record McpDrawingQueryRequest(
+    string FileScopeId,
+    long? ExpectedRevision = null,
+    string? Layer = null,
+    string? Kind = null,
+    string? Pattern = null,
+    IReadOnlyList<double>? BboxMm = null,
+    double? X = null,
+    double? Y = null,
+    double? RadiusMm = null,
+    int Page = 0,
+    int PageSize = 0);
+
+/// <summary>Paged, byte-capped (about 8 KB) result of a <c>reviteer.drawing.*</c> tool.</summary>
+public sealed record McpDrawingQueryResponse(
+    string FileScopeId,
+    long Revision,
+    string Query,
+    IReadOnlyList<string> Items,
+    int Total,
+    int Page,
+    bool HasMore);

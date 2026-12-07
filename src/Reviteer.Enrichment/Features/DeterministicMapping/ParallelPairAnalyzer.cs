@@ -5,6 +5,8 @@ namespace Reviteer.Enrichment.Features.DeterministicMapping;
 /// <summary>Counts and spacing of parallel line pairs among a layer's segments (wall faces are pairs ~100-500 mm apart).</summary>
 public sealed record ParallelPairStats(int SegmentCount, int PairedSegmentCount, int PairCount, double MedianSpacingMm, double MinSpacingMm, double MaxSpacingMm)
 {
+    /// <summary>Sorted spacing of every pair found (capped by the analyzer's segment sample), for histograms.</summary>
+    public IReadOnlyList<double> Spacings { get; init; } = [];
     public double PairedFraction => SegmentCount == 0 ? 0 : (double)PairedSegmentCount / SegmentCount;
     public static ParallelPairStats Empty { get; } = new(0, 0, 0, 0, 0, 0);
 }
@@ -59,7 +61,7 @@ public static class ParallelPairAnalyzer
         }
         if (spacings.Count == 0) return ParallelPairStats.Empty with { SegmentCount = segments.Count };
         spacings.Sort();
-        return new(segments.Count, paired.Count(x => x), spacings.Count, spacings[spacings.Count / 2], spacings[0], spacings[^1]);
+        return new(segments.Count, paired.Count(x => x), spacings.Count, spacings[spacings.Count / 2], spacings[0], spacings[^1]) { Spacings = spacings };
     }
 
     private static bool TrySpacing(Seg s, Seg t, out double spacing)

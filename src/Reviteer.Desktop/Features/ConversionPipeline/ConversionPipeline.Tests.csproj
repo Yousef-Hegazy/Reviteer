@@ -22,6 +22,7 @@
     <Compile Include="..\StandardsIpc\StandardsIpc.test" />
     <Compile Include="..\ScopedMcp\ScopedMcp.test" />
     <Compile Include="..\ScopedMcp\LayerFacts.test" />
+    <Compile Include="..\ScopedMcp\DrawingQueries.test" />
     <Compile Include="..\AiProviders\AiProviders.test" />
     <Compile Include="..\AiProviders\ConversionQuestions.test" />
     <Compile Include="..\AiProviders\AiResponseTrace.test" />
