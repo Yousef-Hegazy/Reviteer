@@ -2,7 +2,7 @@
   "name": "reviteer-managed-ai-gateway",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --port 8787",
     "dev:neon": "wrangler dev --env-file .dev.vars.neon --ip 127.0.0.1",
     "deploy": "wrangler deploy --minify",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
