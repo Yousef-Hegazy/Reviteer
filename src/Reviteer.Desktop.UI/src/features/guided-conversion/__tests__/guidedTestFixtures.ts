@@ -48,6 +48,7 @@ export function makeRecord(
     cardRevision: question.cardRevision,
     status,
     chosenOptionId,
+    isAssumption: false,
   };
 }
 

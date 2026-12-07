@@ -98,7 +98,8 @@ it('continues polling after one accepted answer until the next eligible question
   expect(answerCalls).toBe(1);
   expect(continuationSnapshots).toBeGreaterThanOrEqual(2);
   expect(screen.getByRole('group', { name: /Question 2\?/ })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  // Mid-review the composer only sends instruction notes, so Send stays disabled until a note is typed (REG-08).
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'run' }), expect.any(Number));
 });

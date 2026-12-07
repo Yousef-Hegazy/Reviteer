@@ -48,6 +48,7 @@ describe('photinoBridge guided IPC sequencing', () => {
         decisionId: 'decision-1',
         cardRevision: 4,
         status: 'Open',
+        isAssumption: false,
       }],
       unresolvedDecisions: [],
       current: true,

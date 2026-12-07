@@ -161,7 +161,7 @@ export function useGuidedQuestions(intent: Intent | null) {
   const mutation = useMutation({
     mutationFn: async (action:
       | { kind: 'prepare'; intent: Intent; consent: boolean }
-      | { kind: 'run'; locale: LocaleCode; note?: string }
+      | { kind: 'run'; locale: LocaleCode; note?: string; instruction?: boolean }
       | { kind: 'recheck'; locale: LocaleCode }
       | { kind: 'reset' | 'handoff' }) => {
       const current = action.kind === 'prepare'
@@ -179,7 +179,15 @@ export function useGuidedQuestions(intent: Intent | null) {
           break;
         case 'run':
           await cache.cancelQueries({ queryKey: activeKey });
-          {
+          if (action.instruction) {
+            // A note typed mid-review is a new instruction turn: it needs its own operation id (REG-08).
+            response = await withProgress(current.id, cache, activeKey, () =>
+              send<GuidedIntentSnapshot>('run', current.id, {
+                locale: action.locale,
+                note: action.note,
+                operationId: operationId(),
+              }));
+          } else {
             const operation = useGuidedSession.getState().getOrCreateRunOperation(
               current.id, current.revision,
             );
@@ -223,7 +231,7 @@ export function useGuidedQuestions(intent: Intent | null) {
     },
   });
   const answer = useMutation({
-    mutationFn: async (choice: { questionId: string; optionId: string; note?: string }) => {
+    mutationFn: async (choice: { questionId: string; optionId?: string; answerText?: string; note?: string }) => {
       const current = intent ?? useGuidedSession.getState().intent;
       if (!current) throw new Error('PreviewChanged');
       const activeKey = ['guided-questions', current.id] as const;
@@ -231,7 +239,7 @@ export function useGuidedQuestions(intent: Intent | null) {
       const record = snapshot?.questions.find((item) => item.question.id === choice.questionId);
       if (!record) throw new Error('EvidenceRequired');
       const idempotencyKey = answerOperationKey(
-        current.id, choice.questionId, record.cardRevision, choice.optionId,
+        current.id, choice.questionId, record.cardRevision, choice.optionId ?? `text:${choice.answerText ?? ''}`,
       );
       const answerId = useGuidedSession.getState().getOrCreateAnswerOperationId(idempotencyKey);
       let pending = inFlightAnswers.current.get(idempotencyKey);
@@ -241,6 +249,7 @@ export function useGuidedQuestions(intent: Intent | null) {
           questionId: choice.questionId,
           cardRevision: record.cardRevision,
           optionId: choice.optionId,
+          answerText: choice.answerText,
           note: choice.note,
           operationId: answerId,
           }));

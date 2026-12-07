@@ -87,7 +87,10 @@ export function GuidedReview({
     isBuilding, isModelSaved, savedRvtPath, checking } = flow;
   const managedPending = provider?.providerKind === 'ManagedDeepSeek' && account.isLoading && account.data === undefined;
   const managedSignedOut = provider?.providerKind === 'ManagedDeepSeek' && account.data?.signedIn === false;
-  const canSend = canPrepare && (connected ? Boolean(provider) && !managedPending : !ready);
+  // After the review starts the composer sends an instruction turn: the note is re-asked with the existing answers (REG-08).
+  const canInstruct = Boolean(intent && flow.loaded && flow.current && !stale && connected && !isBuilding && !isModelSaved &&
+    snapshot?.state !== 'Completed' && note.trim().length > 0);
+  const canSend = intent ? canInstruct : canPrepare && (connected ? Boolean(provider) && !managedPending : !ready);
   const blocker = getSendBlocker({
     hasDrawing, connected, ready, hasProvider: Boolean(provider), canPrepare, managedSignedOut: Boolean(managedSignedOut),
   });
@@ -138,8 +141,16 @@ export function GuidedReview({
     }
   }, [snapshot, stage, needsRecovery, needsStatusRefresh, checking, isBuilding, isModelSaved]);
 
+  function instruct() {
+    mutation.mutate({ kind: 'run', locale: language, note: note.trim(), instruction: true }, { onSuccess: () => setNote('') });
+  }
+
   function send() {
     if (busy || !canSend) return;
+    if (intent) {
+      instruct();
+      return;
+    }
     if (!connected) {
       void localCheck();
       return;
@@ -157,6 +168,12 @@ export function GuidedReview({
     if (answerSubmitting.current || answer.isPending) return;
     answerSubmitting.current = true;
     answer.mutate({ questionId, optionId }, { onSettled: () => { answerSubmitting.current = false; } });
+  }
+
+  function submitAnswerText(questionId: string, answerText: string) {
+    if (answerSubmitting.current || answer.isPending) return;
+    answerSubmitting.current = true;
+    answer.mutate({ questionId, answerText }, { onSettled: () => { answerSubmitting.current = false; } });
   }
 
   /** Consent is remembered per provider and shown inline in the composer, so sending is a single step. */
@@ -299,11 +316,13 @@ export function GuidedReview({
                 <QuestionCard question={active.question} selected={selections[active.question.id]}
                   disabled={!connected || answer.isPending} focusHeading headingRef={headingRef} actionsRef={actionsRef}
                   t={t} onSelect={(option) => select(active.question.id, option)}
-                  onSubmit={(optionId) => submitAnswer(active.question.id, optionId)} />
+                  onSubmit={(optionId) => submitAnswer(active.question.id, optionId)}
+                  onSubmitText={(text) => submitAnswerText(active.question.id, text)} />
               </div>
             )}
 
-            <AnsweredQuestionHistory records={answered} t={t} />
+            <AnsweredQuestionHistory records={answered} t={t} onAnswer={submitAnswer} onAnswerText={submitAnswerText}
+              disabled={!connected || answer.isPending} />
 
             {snapshot.state === 'ReadyForApproval' && plan && <GuidedBuildPlanSummary plan={plan} t={t} />}
 

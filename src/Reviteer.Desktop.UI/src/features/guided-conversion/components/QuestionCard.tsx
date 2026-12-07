@@ -1,10 +1,12 @@
 import type { TFunction } from 'i18next';
-import { useId, type Ref } from 'react';
+import { useId, useState, type Ref } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import type { ConversionQuestion, ConversionQuestionOption } from '@/shared/contracts/generated';
 import { useViewportStore } from '@/features/viewport-3d/store/useViewportStore';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Input } from '@/shared/ui/input';
+import { Label } from '@/shared/ui/label';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 
 interface QuestionCardProps {
@@ -16,23 +18,37 @@ interface QuestionCardProps {
   onSelect: (option: string) => void;
   /** Called on the same click as onSelect: a chip is a one-step answer. */
   onSubmit: (option: string) => void;
+  /** Answer in the user's own words (max 600 chars); the host asks the AI for proposals the user then confirms. */
+  onSubmitText?: (text: string) => void;
   focusHeading?: boolean;
   headingRef?: Ref<HTMLHeadingElement>;
   /** Attached to the chip group so callers can scroll the next action into view. */
   actionsRef?: Ref<HTMLDivElement>;
 }
 
-/** One short consequence line per option, derived from the option's contract action and effect. */
-function consequenceKey(option: ConversionQuestionOption): string {
+export const OWN_WORDS_LIMIT = 600;
+
+/** What the option builds, from the model's own target fields (category / family / text disposition). */
+export function optionTarget(option: ConversionQuestionOption): string {
+  if (option.targetCategory) return option.targetFamily ? `${option.targetCategory} / ${option.targetFamily}` : option.targetCategory;
+  return option.targetDisposition ?? option.targetFamily ?? '';
+}
+
+/** One short consequence line per option, derived from the option's contract action, effect and target. */
+function consequence(option: ConversionQuestionOption, t: TFunction): string {
   if (option.action === 'Verify' || option.action === 'Wait' || option.action === 'Defer' ||
-    option.action === 'ProposePartialExport') return `guided.consequence.${option.action}`;
-  return `guided.consequence.${option.effect}`;
+    option.action === 'ProposePartialExport') return t(`guided.consequence.${option.action}`);
+  const target = optionTarget(option);
+  if (target && option.effect === 'ChangeMapping') return t('guided.consequenceTarget.ChangeMapping', { target });
+  return t(`guided.consequence.${option.effect}`);
 }
 
 export function QuestionCard({
-  question, selected, answer, disabled, t, onSelect, onSubmit, focusHeading, headingRef, actionsRef,
+  question, selected, answer, disabled, t, onSelect, onSubmit, onSubmitText, focusHeading, headingRef, actionsRef,
 }: QuestionCardProps) {
   const id = useId();
+  const [ownWords, setOwnWords] = useState(false);
+  const [text, setText] = useState('');
   const chosen = answer ?? selected;
   const locked = disabled || Boolean(answer);
   const orderedOptions = [...question.options].sort((a, b) => {
@@ -98,12 +114,33 @@ export function QuestionCard({
                 {recommended && <Badge variant="secondary">{t('guided.recommended')}</Badge>}
               </Button>
               <p className="ps-1 text-xs text-muted-foreground">
-                <bdi>{option.verificationTask || t(consequenceKey(option))}</bdi>
+                <bdi>{option.verificationTask || consequence(option, t)}</bdi>
               </p>
             </div>
           );
         })}
       </div>
+      {onSubmitText && !answer && (ownWords ? (
+          <form className="space-y-1" onSubmit={(event) => {
+            event.preventDefault();
+            const value = text.trim();
+            if (locked || !value) return;
+            onSubmitText(value);
+          }}>
+            <Label htmlFor={`${id}-own`} className="text-xs">{t('guided.ownWords.label')}</Label>
+            <div className="flex items-center gap-2">
+              <Input id={`${id}-own`} dir="auto" value={text} maxLength={OWN_WORDS_LIMIT} disabled={locked}
+                placeholder={t('guided.ownWords.placeholder')} onChange={(event) => setText(event.target.value)} />
+              <Button type="submit" size="sm" disabled={locked || text.trim().length === 0}>{t('guided.ownWords.send')}</Button>
+            </div>
+            <p className="ps-1 text-xs text-muted-foreground">{t('guided.ownWords.hint', { max: OWN_WORDS_LIMIT })}</p>
+          </form>
+        ) : (
+          <Button type="button" variant="ghost" size="sm" className="justify-start" aria-disabled={locked || undefined}
+            onClick={() => { if (!locked) setOwnWords(true); }}>
+            {t('guided.ownWords.button')}
+          </Button>
+      ))}
       {!answer && disabled && <p className="text-xs text-muted-foreground" role="note">{t('guided.answerUnavailable')}</p>}
     </div>
   );

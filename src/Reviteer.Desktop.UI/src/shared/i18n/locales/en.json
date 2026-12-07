@@ -907,6 +907,27 @@
     "evidenceLabel": "Evidence:",
     "showInViewer": "Show {{name}} in the viewer",
     "answerUnavailable": "Answers are unavailable until Revit and the project are connected.",
+    "consequenceTarget": {
+      "ChangeMapping": "Builds this as {{target}}."
+    },
+    "ownWords": {
+      "button": "Answer in my own words",
+      "label": "Your answer",
+      "placeholder": "e.g. HH is heights, include it",
+      "send": "Send answer",
+      "hint": "Up to {{max}} characters. The AI turns it into proposals you confirm."
+    },
+    "applyFailed": {
+      "generic": "Your answer could not be applied.",
+      "NoMappingTarget": "This answer could not be applied because no matching family was found for that category.",
+      "ApplyRejected": "Revit could not apply this mapping. Nothing was changed.",
+      "UnsupportedTarget": "This answer is about drawing text and cannot be applied here yet. Review it in the Text step.",
+      "NoProposals": "The AI did not propose any mapping from your words. Rephrase or choose an option.",
+      "retry": "Retry",
+      "differently": "Answer differently"
+    },
+    "assumption": "Assumed, not verified",
+    "instructPlaceholder": "Add a note for the AI about this review",
     "consequence": {
       "KeepExistingMapping": "Keeps the current mapping.",
       "ChangeMapping": "Changes the mapping to this choice.",

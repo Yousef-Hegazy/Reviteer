@@ -108,7 +108,8 @@ it('submits an answer once and does not reveal a second Send while the host cont
     }), 600_000);
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',
     expect.objectContaining({ operation: 'run' }), 600_000);
-  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  // Mid-review the composer only sends instruction notes, so Send stays disabled until a note is typed (REG-08).
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(await screen.findByRole('status')).toHaveTextContent(/checking/i);
 });
 

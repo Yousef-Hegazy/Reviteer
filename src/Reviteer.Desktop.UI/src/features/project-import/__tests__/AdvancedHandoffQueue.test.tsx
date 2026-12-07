@@ -215,6 +215,7 @@ describe('Advanced handoff queue', () => {
           decisionId: `terminal-decision-${index + 1}`,
           cardRevision: index + 2,
           status: 'Open' as const,
+          isAssumption: false,
           chosenOptionId: null,
         }));
         const terminalSnapshot: GuidedIntentSnapshot = {

@@ -150,7 +150,8 @@ it('advances a four-question batch one submit at a time, then shows recovery wit
 
   expect(await screen.findByRole('button', { name: 'Continue in Advanced' })).toBeInTheDocument();
   expect(await screen.findByText(/No validated buildable Revit output/i)).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  // Mid-review the composer only sends instruction notes, so Send stays disabled until a note is typed (REG-08).
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Build in Revit' })).not.toBeInTheDocument();
   expect(answerPayloads).toHaveLength(4);
   expect(invoke).not.toHaveBeenCalledWith('ai.guidedQuestions',

@@ -94,10 +94,10 @@ describe.each(LOCALES)('guided controls (%s)', (lng) => {
       expect(screen.getByRole('button', { name: t('guided.send') })).toBeDisabled();
     });
 
-    it('hides the input and send once the review has started', () => {
-      renderComposer({ started: true });
-      expect(screen.queryByLabelText(t('guided.note'))).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: t('guided.send') })).not.toBeInTheDocument();
+    it('keeps the note box and send once the review has started, as an instruction turn (REG-08)', () => {
+      renderComposer({ started: true, note: 'Include the roof', canSend: true });
+      expect(screen.getByLabelText(t('guided.note'))).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: t('guided.send') })).toBeEnabled();
       expect(screen.getByRole('button', { name: t('guided.settings') })).toBeInTheDocument();
     });
 

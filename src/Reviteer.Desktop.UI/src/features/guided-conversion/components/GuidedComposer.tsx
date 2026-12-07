@@ -34,7 +34,7 @@ interface GuidedComposerProps {
   consentNeeded: boolean;
   aiChip: ReactNode;
   settings: ReactNode;
-  /** Once a review exists the input and Send are hidden; chip and settings stay. */
+  /** Once a review exists the blockers are hidden; the note box then sends an instruction turn. */
   started: boolean;
   onSend: () => void;
 }
@@ -64,11 +64,10 @@ export function GuidedComposer({
         <p data-testid="guided-consent-note" className="text-xs text-muted-foreground">{t('guided.consentNote')}</p>
       )}
       <div className="flex items-center gap-2">
-        {!started && <>
-          <Label htmlFor="guided-note" className="sr-only">{t('guided.note')}</Label>
-          <Input id="guided-note" dir="auto" value={note} maxLength={600} placeholder={t('guided.notePlaceholder')}
-            onChange={(event) => onNote(event.target.value)} disabled={busy} />
-        </>}
+        <Label htmlFor="guided-note" className="sr-only">{t('guided.note')}</Label>
+        <Input id="guided-note" dir="auto" value={note} maxLength={600}
+          placeholder={t(started ? 'guided.instructPlaceholder' : 'guided.notePlaceholder')}
+          onChange={(event) => onNote(event.target.value)} disabled={busy} />
         <Popover>
           <PopoverTrigger asChild>
             <Button type="button" variant="outline" size="icon" aria-label={t('guided.settings')}>
@@ -81,11 +80,9 @@ export function GuidedComposer({
             <p className="text-xs text-muted-foreground">{t('guided.switchAiRestarts')}</p>
           </PopoverContent>
         </Popover>
-        {!started && (
-          <Button type="submit" size="icon" aria-label={t('guided.send')} disabled={busy || !canSend}>
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        )}
+        <Button type="submit" size="icon" aria-label={t('guided.send')} disabled={busy || !canSend}>
+          <ArrowUp aria-hidden="true" />
+        </Button>
       </div>
       <div className="flex min-w-0 items-center">{aiChip}</div>
     </form>

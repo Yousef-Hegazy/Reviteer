@@ -39,7 +39,7 @@ export function deriveGuidedStage(input: GuidedStageInputs) {
     (!snapshot || snapshot.previewRevision === revision));
   const stale = Boolean(intent && loaded && !current);
   const records = current ? (snapshot?.questions ?? []) : [];
-  const answered = records.filter((record) => Boolean(record.chosenOptionId));
+  const answered = records.filter((record) => Boolean(record.chosenOptionId || record.answerText));
   const completedIds = new Set(records.filter((record) =>
     record.chosenOptionId && (record.status === 'Resolved' || record.status === 'Deferred'))
     .map((record) => record.decisionId));

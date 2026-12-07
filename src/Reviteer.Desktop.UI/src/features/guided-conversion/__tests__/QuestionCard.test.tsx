@@ -63,3 +63,48 @@ it('uses Start over wording with a reason instead of contradicting restart copy 
   expect(i18n.t('guided.stale')).not.toMatch(/Restart/);
   expect(i18n.t('guided.restartHint')).toMatch(/different AI/);
 });
+
+function mappingQuestion() {
+  const base = makeQuestion(1);
+  return {
+    ...base,
+    options: [
+      { id: 'ext', label: 'wallsExterior', action: 'Resolve', effect: 'ChangeMapping', targetCategory: 'Walls', targetFamily: 'wallsExterior' },
+      { id: 'int', label: 'wallsInterior', action: 'Resolve', effect: 'ChangeMapping', targetCategory: 'Walls', targetFamily: 'wallsInterior' },
+    ],
+    recommendedOptionId: 'ext',
+  } as const;
+}
+
+it('shows each option\'s own label and names its target in the consequence (REG-03, REG-06)', () => {
+  renderCard({ question: mappingQuestion() as never });
+  expect(screen.getByRole('button', { name: /wallsExterior/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /wallsInterior/ })).toBeInTheDocument();
+  expect(screen.getByText('Builds this as Walls / wallsExterior.')).toBeInTheDocument();
+  expect(screen.getByText('Builds this as Walls / wallsInterior.')).toBeInTheDocument();
+});
+
+it('lets the user answer in their own words, capped at 600 characters (REG-07)', () => {
+  const onSubmitText = vi.fn();
+  renderCard({ onSubmitText });
+  fireEvent.click(screen.getByRole('button', { name: 'Answer in my own words' }));
+  const input = screen.getByLabelText('Your answer');
+  expect(input).toHaveAttribute('maxLength', '600');
+  fireEvent.change(input, { target: { value: ' HH is heights, include it ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+  expect(onSubmitText).toHaveBeenCalledWith('HH is heights, include it');
+});
+
+it('shows the apply failure with Retry and answer-differently, and marks assumptions (REG-18, REG-19)', () => {
+  const question = makeQuestion(1);
+  const onAnswer = vi.fn();
+  const failed = { ...makeRecord(question, 'LocalReviewRequired', 'defer'), applyFailure: 'NoMappingTarget' };
+  const assumed = { ...makeRecord(makeQuestion(2), 'Resolved', 'defer'), isAssumption: true };
+  render(<AnsweredQuestionHistory records={[failed, assumed]} t={i18n.getFixedT('en')} onAnswer={onAnswer} />);
+  expect(screen.getByRole('alert')).toHaveTextContent(/no matching family/i);
+  expect(screen.getByText('Assumed, not verified')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(onAnswer).toHaveBeenCalledWith(question.id, 'defer');
+  fireEvent.click(screen.getByRole('button', { name: 'Answer differently' }));
+  expect(screen.getByRole('button', { name: /^Defer/ })).toBeInTheDocument();
+});
