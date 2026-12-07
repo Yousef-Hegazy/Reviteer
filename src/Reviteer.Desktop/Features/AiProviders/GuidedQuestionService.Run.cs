@@ -39,6 +39,19 @@ public sealed partial class GuidedQuestionService
         // note plus the existing answers instead of the note being dropped (REG-08).
         var followUp = !string.IsNullOrWhiteSpace(payload.Note) && intent.Session.GetQuestionRecords().Count > 0 &&
             (payload.Operation == "run" || payload.AnswerText is not null);
+        // Once the question limit is reached the AI gets one automatic follow-up turn to propose mappings for the
+        // leftovers itself, so the user only approves the resulting summary (GUIDE-04).
+        var turnNote = payload.Note;
+        if (!followUp && payload.Operation is "run" or "answer" && payload.AnswerText is null && string.IsNullOrWhiteSpace(turnNote) &&
+            intent.Session.QuestionLimitReached && intent.Session.GetAvailableQuestions().Count == 0 &&
+            !intent.Session.HasVerificationPending && !intent.LeftoverTurnDone)
+        {
+            intent.LeftoverTurnDone = true;
+            turnNote = locale == "ar"
+                ? "تم بلوغ حد الأسئلة. اقترح بنفسك تعيينًا لكل طبقة متبقية غير محسومة باستخدام أداة اقتراح التعيين. لا تطرح أسئلة أخرى."
+                : "The question limit is reached. Propose a mapping yourself for every remaining unresolved layer using the mapping proposal tool. Do not ask more questions.";
+            followUp = true;
+        }
         if (!followUp && intent.Session.GetAvailableQuestions().Count > 0)
             return PublishState(intent, GuidedIntentState.AwaitingAnswer, GuidedIntentReason.QuestionsAvailable,
                 GuidedNextAction.AnswerQuestion, progress, AiProviderErrorCode.None, retryable: false);
@@ -60,7 +73,7 @@ public sealed partial class GuidedQuestionService
         var preflightEvidence = BuildGuidedPreflightEvidence(current);
         var evidence = preflightEvidence.Select(item => item.Evidence).ToList();
 
-        if (preflightEvidence.All(item => item.LowPriority) && string.IsNullOrWhiteSpace(payload.Note) &&
+        if (preflightEvidence.All(item => item.LowPriority) && string.IsNullOrWhiteSpace(turnNote) &&
             !intent.Session.HasVerificationPending && !intent.Session.HasQueuedQuestions &&
             intent.Session.GetQuestionRecords().Count == 0)
         {
@@ -87,7 +100,7 @@ public sealed partial class GuidedQuestionService
             intent.Session,
             Progress: new QuestionProgress(() => PublishQuestionProgress(intent, progress)),
             MaxAttempts: AttemptLimit,
-            UserNote: payload.Note?.Trim(),
+            UserNote: turnNote?.Trim(),
             McpScope: readScope,
             Proposals: new MappingProposalCollector());
         var result = await orchestrator.ExecuteAsync(new AiOrchestrationRequest(

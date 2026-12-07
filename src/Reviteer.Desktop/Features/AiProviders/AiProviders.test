@@ -2961,7 +2961,8 @@ public sealed class AiProvidersTests
             Assert.False(waitAnswer.Duplicate);
             Assert.Equal(5, waitAnswer.Snapshot.Questions.Count);
             Assert.Equal("opt-wait", waitAnswer.Snapshot.Questions.Single(item => item.Question.Id == waitQuestion.Question.Id).ChosenOptionId);
-            Assert.Equal(3, providerCalls);
+            // GUIDE-04: reaching the limit triggers one automatic follow-up AI turn for the leftovers.
+            Assert.Equal(4, providerCalls);
 
             using var recoveryDocument = JsonDocument.Parse(waitResponse.PayloadJson!);
             var recoveryRoot = recoveryDocument.RootElement.GetProperty("snapshot");
@@ -2980,7 +2981,7 @@ public sealed class AiProvidersTests
             Assert.All(waitAnswer.Snapshot.Questions.Take(4), question => Assert.Equal("opt-use-profile", question.ChosenOptionId));
             Assert.False(waitAnswer.Snapshot.BuildPlan?.Validated ?? true);
             Assert.False(File.Exists(outputPath));
-            Assert.Equal(3, providerCalls);
+            Assert.Equal(4, providerCalls);
 
             var priorRevision = waitAnswer.Snapshot.PreviewRevision;
             await preview.ValidateAsync(conversionRequest, ct);
@@ -3019,7 +3020,7 @@ public sealed class AiProvidersTests
             Assert.Equal("opt-wait", revalidated.Questions.Single(item => item.Question.Id == waitQuestion.Question.Id).ChosenOptionId);
             Assert.All(revalidated.Questions.Take(4), question => Assert.Equal("opt-use-profile", question.ChosenOptionId));
             Assert.True(revalidated.SimplifiedRecovery?.QuestionLimitReached);
-            Assert.Equal(4, providerCalls);
+            Assert.Equal(5, providerCalls);
 
             var replay = await handler.HandleAsync(new IpcRequestEnvelope("answer-four-replay", "ai.guidedQuestions", waitPayload), ct);
             var replayed = JsonSerializer.Deserialize<GuidedQuestionAnswerResponse>(replay.PayloadJson!,
@@ -3027,7 +3028,7 @@ public sealed class AiProvidersTests
             Assert.True(replayed.Accepted);
             Assert.True(replayed.Duplicate);
             Assert.Equal(revalidated.Sequence, replayed.Snapshot.Sequence);
-            Assert.Equal(4, providerCalls);
+            Assert.Equal(5, providerCalls);
 
             var doubleClickPayload = JsonSerializer.Serialize(new
             {
@@ -3043,7 +3044,7 @@ public sealed class AiProvidersTests
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             Assert.True(doubleClickResult.Accepted);
             Assert.True(doubleClickResult.Duplicate);
-            Assert.Equal(4, providerCalls);
+            Assert.Equal(5, providerCalls);
 
             // GUIDE-01/02/05: there is no hand-off operation; a stray request is refused and changes nothing, so
             // leaving and returning to Simplified keeps the session and its pending answers exactly as they were.
@@ -3061,7 +3062,7 @@ public sealed class AiProvidersTests
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             Assert.True(replayedAfter.Accepted);
             Assert.True(replayedAfter.Duplicate);
-            Assert.Equal(4, providerCalls);
+            Assert.Equal(5, providerCalls);
         }
         finally
         {
