@@ -6,22 +6,14 @@ import {
   useConfirmPdfRulesMutation,
   useRescanPdfRulesMutation,
 } from '@/features/standards-profiles/api/useStandardsQueries';
+import { PdfRulesTable } from '@/features/standards-profiles/components/PdfRulesTable';
 import { useStandardsStore } from '@/features/standards-profiles/store/useStandardsStore';
-import type { ExtractedPdfRule } from '@/features/standards-profiles/types';
 import { getLocaleDirection, useShellStore } from '@/shared/stores/useShellStore';
 import { Button } from '@/shared/ui/button';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { cn } from '@/shared/ui/cn';
 import { photinoBridge } from '@/shared/bridge/photinoBridge';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/shared/ui/dialog';
-import { Input } from '@/shared/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/shared/ui/select';
 import {
   Sheet,
   SheetContent,
@@ -30,49 +22,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/shared/ui/sheet';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/shared/ui/table';
 
-const LAYER_TARGET_OPTIONS = [
-  { value: 'wallsExterior', labelKey: 'standards.elements.wallsExterior' },
-  { value: 'wallsInterior', labelKey: 'standards.elements.wallsInterior' },
-  { value: 'parapets', labelKey: 'standards.elements.parapets' },
-  { value: 'doors', labelKey: 'standards.elements.doors' },
-  { value: 'windows', labelKey: 'standards.elements.windows' },
-] as const;
-
-function ConfidenceDot({ rule }: { rule: ExtractedPdfRule }) {
-  const { t } = useTranslation();
-
-  const dotClass =
-    rule.confidenceLevel === 'high'
-      ? 'bg-status-green'
-      : rule.confidenceLevel === 'review'
-        ? 'bg-status-amber'
-        : 'bg-status-red';
-
-  const suffix =
-    rule.confidenceLevel === 'review'
-      ? t('standards.pdfSheet.confidenceReview')
-      : rule.confidenceLevel === 'low'
-        ? t('standards.pdfSheet.confidenceCheck')
-        : '';
-
-  return (
-    <div className="inline-flex items-center justify-end gap-1.5 font-mono text-xs tabular-nums text-foreground">
-      <span className={cn('h-2 w-2 shrink-0 rounded-full', dotClass)} aria-hidden="true" />
-      <span>
-        {rule.confidencePercent}%{suffix ? ` ${suffix}` : ''}
-      </span>
-    </div>
-  );
-}
 
 export function PdfRuleReviewSheet() {
   const { t } = useTranslation();
@@ -89,9 +39,6 @@ export function PdfRuleReviewSheet() {
   const cloudAvailable = useStandardsStore((s) => s.cloudOcrAvailable);
   const cloudChecksRemaining = useStandardsStore((s) => s.cloudChecksRemaining);
   const extractedRules = useStandardsStore((s) => s.extractedRules);
-  const toggleRuleSelected = useStandardsStore((s) => s.toggleRuleSelected);
-  const toggleAllRulesSelected = useStandardsStore((s) => s.toggleAllRulesSelected);
-  const updateRuleTarget = useStandardsStore((s) => s.updateRuleTarget);
   const applyRescanResult = useStandardsStore((s) => s.applyRescanResult);
 
   const [cloudPages, setCloudPages] = useState<number[]>([]);
@@ -244,94 +191,15 @@ export function PdfRuleReviewSheet() {
         {reviewCount > 0 && !cloudAvailable && <p className="px-6 pb-4 text-xs text-muted-foreground">{t('standards.pdfSheet.cloudUnavailable')}</p>}
         {aiCheck.isError && <p role="alert" className="px-6 pb-4 text-sm text-status-red">{t('standards.pdfSheet.aiFailed')}</p>}
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-          <div className="border-y border-border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-8">
-                    <Checkbox
-                      aria-label={t('standards.pdfSheet.selectAll')}
-                      checked={
-                        allSelected ? true : someSelected ? 'indeterminate' : false
-                      }
-                      onCheckedChange={(checked) =>
-                        toggleAllRulesSelected(checked === true)
-                      }
-                    />
-                  </TableHead>
-                  <TableHead>{t('standards.pdfSheet.colRuleFound')}</TableHead>
-                  <TableHead className="w-[210px]">
-                    {t('standards.pdfSheet.colMapsTo')}
-                  </TableHead>
-                  <TableHead className="w-[100px] text-end">
-                    {t('standards.pdfSheet.colConfidence')}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {extractedRules.map((rule) => {
-                  const finding = aiCheck.data?.filePath === pdfFilePath
-                    ? aiCheck.data.result.findings.find((item) => item.id === rule.id) : undefined;
-                  return (
-                  <TableRow key={rule.id}>
-                    <TableCell>
-                      <Checkbox
-                        aria-label={t('standards.pdfSheet.selectRule', {
-                          rule: rule.extractedText,
-                        })}
-                        checked={rule.selected}
-                        onCheckedChange={() => toggleRuleSelected(rule.id)}
-                      />
-                    </TableCell>
-                    <TableCell className="text-[13px] text-foreground">
-                      <span>{t('standards.pdfSheet.cloudPage', { page: rule.pageNumber })}</span>
-                      <p><bdi>{rule.extractedText}</bdi></p>
-                      {finding && <p className={finding.status === 'supported' ? 'text-status-green' : 'text-status-amber'}>
-                        {t(`standards.pdfSheet.${finding.status}`)}
-                      </p>}
-                    </TableCell>
-                    <TableCell>
-                      {rule.targetKind === 'layer' ? (
-                        <Select
-                          value={rule.targetField}
-                          onValueChange={(val) =>
-                            updateRuleTarget(rule.id, val, rule.targetValue)
-                          }
-                        >
-                          <SelectTrigger className="h-8 text-[13px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {LAYER_TARGET_OPTIONS.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value}>
-                                {t(opt.labelKey)}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      ) : (
-                        <Input
-                          aria-label={rule.extractedText}
-                          className="h-8 font-mono text-[13px] tabular-nums"
-                          value={rule.targetValue}
-                          onChange={(e) =>
-                            updateRuleTarget(
-                              rule.id,
-                              rule.targetField,
-                              e.target.value,
-                            )
-                          }
-                        />
-                      )}
-                    </TableCell>
-                    <TableCell className="text-end">
-                      <ConfidenceDot rule={rule} />
-                    </TableCell>
-                  </TableRow>
-                ); })}
-              </TableBody>
-            </Table>
-          </div>
+          <PdfRulesTable
+            rules={extractedRules}
+            allSelected={allSelected}
+            someSelected={someSelected}
+            findingFor={(ruleId) =>
+              aiCheck.data?.filePath === pdfFilePath
+                ? aiCheck.data.result.findings.find((item) => item.id === ruleId)
+                : undefined}
+          />
         </div>
 
         <SheetFooter className="flex-row items-center justify-between border-t border-border px-6 py-4 sm:justify-between">

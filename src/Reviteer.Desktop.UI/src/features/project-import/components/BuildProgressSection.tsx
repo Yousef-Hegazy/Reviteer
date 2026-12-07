@@ -2,16 +2,11 @@ import { useEffect } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
-  Check,
   Clock,
-  ExternalLink,
-  Loader2,
   XCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
-  useLaunchRevitMutation,
-  useRegisterRevitAddinMutation,
   useRevitStatus,
 } from '@/features/health-shell/api/useRevitStatus';
 import {
@@ -21,15 +16,16 @@ import {
   useOpenInRevitMutation,
 } from '@/features/project-import/api/useConversionPipeline';
 import { useCancelLocalBuildMutation, useReopenLocalBuildQaMutation } from '@/features/project-import/api/useBuildAuthority';
+import { BuildCompletedSummary } from '@/features/project-import/components/BuildCompletedSummary';
+import { BuildStageList } from '@/features/project-import/components/BuildStageList';
+import { RevitConnectionGuide } from '@/features/project-import/components/RevitConnectionGuide';
 import { NoMappedLayersAlert } from '@/features/project-import/components/NoMappedLayersAlert';
 import { OutputPickerErrorAlert } from '@/features/project-import/components/OutputPickerErrorAlert';
 import { useBuildAuthorityStore } from '@/features/project-import/store/useBuildAuthorityStore';
-import { Badge } from '@/shared/ui/badge';
 import { WarningSummary } from '@/features/project-import/components/WarningSummary';
 import { countWarningsByCode } from '@/features/project-import/warningGroups';
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import { isNativeHost } from '@/shared/bridge/photinoBridge';
-import type { PipelineStageItem } from '@/features/project-import/types';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
 import { cn } from '@/shared/ui/cn';
@@ -40,38 +36,6 @@ function formatElapsed(elapsedMs: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
-function StageMarker({ state }: { state: PipelineStageItem['state'] }) {
-  if (state === 'completed') {
-    return (
-      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-green text-primary-foreground">
-        <Check className="size-2.5" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (state === 'warning') {
-    return (
-      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-amber text-primary-foreground">
-        <AlertTriangle className="size-2.5" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (state === 'failed') {
-    return (
-      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-status-red text-primary-foreground">
-        <XCircle className="size-2.5" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (state === 'running') {
-    return (
-      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-        <Loader2 className="size-2.5 animate-spin" aria-hidden="true" />
-      </span>
-    );
-  }
-  return <span className="size-4 shrink-0 rounded-full border border-border bg-card" />;
 }
 
 export function BuildProgressSection({ onRetry, onRetryValidate, compact = false }: {
@@ -105,15 +69,12 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
   const openInRevitMutation = useOpenInRevitMutation();
   const browseOutputMutation = useBrowseOutputMutation();
   const resetBrowseOutput = browseOutputMutation.reset;
-  const launchRevitMutation = useLaunchRevitMutation();
-  const registerAddinMutation = useRegisterRevitAddinMutation();
 
   useEffect(() => {
     resetBrowseOutput();
   }, [outputPath, resetBrowseOutput]);
   const revit = useRevitStatus();
   const revitInfo = revit.data ?? jobRevitAvailability;
-  const revitVersion = revitInfo?.preferredVersion ?? '2027';
   const unmappedCount = countWarningsByCode(warnings, warningItems, 'unmapped_layer');
   const unhostedOpeningCount = countWarningsByCode(warnings, warningItems, 'unhosted_opening');
 
@@ -204,73 +165,15 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
         </Alert>
       )}
       {jobStatus === 'completed' && buildSucceeded && (
-        <div className="space-y-1.5 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className={cn('font-medium', isPartialBuild ? 'text-status-amber' : 'text-status-green')}>
-              {isPartialBuild ? t('projectImport.buildPartialStatus') : t('projectImport.buildSuccessStatus')}
-            </p>
-            {isPartialBuild && (
-              <Badge
-                variant="outline"
-                data-testid="build-outcome-partial-badge"
-                className="border-status-amber-border bg-status-amber-bg text-xs text-status-amber"
-              >
-                {t('preflight.regions.partialBadge')}
-              </Badge>
-            )}
-          </div>
-          {(lastResult?.build.outputRvtPath || localBuildStatus?.outputAvailable) && (
-            <div className="space-y-1.5">
-              <p className="truncate font-mono text-xs text-muted-foreground" title={lastResult?.build.outputRvtPath ?? outputPath}>
-                {t('projectImport.buildOutputPath', { path: lastResult?.build.outputRvtPath ?? outputPath })}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="w-full justify-center gap-1.5 text-xs"
-                disabled={openInRevitMutation.isPending || reopenQaMutation.isPending}
-                onClick={() => {
-                  if (acceptedLocalBuild?.jobId === jobId) reopenQaMutation.mutate();
-                  else if (lastResult?.build.outputRvtPath) openInRevitMutation.mutate(lastResult.build.outputRvtPath);
-                }}
-              >
-                <ExternalLink className="size-3" aria-hidden="true" />
-                <span>
-                  {reopenQaMutation.isPending || openInRevitMutation.isPending
-                    ? t('projectImport.openingInRevit')
-                    : t('projectImport.openInRevit')}
-                </span>
-              </Button>
-              {openInRevitMutation.isSuccess && openInRevitMutation.data?.activeViewName && (
-                <p className="text-xs text-status-green">
-                  {t('projectImport.openedInView', { view: openInRevitMutation.data.activeViewName })}
-                </p>
-              )}
-              {openInRevitMutation.isError && (
-                <p className="text-xs text-status-red">
-                  {openInRevitMutation.error instanceof Error
-                    ? openInRevitMutation.error.message
-                    : t('projectImport.openInRevitFailed')}
-                </p>
-              )}
-              {reopenQaMutation.isSuccess && (
-                <p className="text-xs text-status-green">
-                  {reopenQaMutation.data.opened
-                    ? t('qaReport.reopenedStatus')
-                    : t('qaReport.reopenFailedStatus')}
-                </p>
-              )}
-              {reopenQaMutation.isError && (
-                <p role="alert" className="text-xs text-status-red">
-                  {reopenQaMutation.error instanceof Error
-                    ? reopenQaMutation.error.message
-                    : t('qaReport.reopenQaUnavailable')}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
+        <BuildCompletedSummary
+          isPartialBuild={isPartialBuild}
+          outputRvtPath={lastResult?.build.outputRvtPath}
+          outputAvailable={Boolean(localBuildStatus?.outputAvailable)}
+          outputPath={outputPath}
+          isLocalBuild={acceptedLocalBuild?.jobId === jobId}
+          openInRevitMutation={openInRevitMutation}
+          reopenQaMutation={reopenQaMutation}
+        />
       )}
 
       {jobStatus === 'unknown' && (
@@ -319,94 +222,17 @@ export function BuildProgressSection({ onRetry, onRetryValidate, compact = false
         <Progress value={percent} className="h-1.5" />
       )}
 
-      {!compact && <ul className="space-y-2">
-        {stages.map((stage) => (
-          <li key={stage.id} className="flex items-start gap-2">
-            <div className="pt-0.5">
-              <StageMarker state={stage.state} />
-            </div>
-            <div className="min-w-0">
-              <p
-                className={cn(
-                  'text-xs font-medium leading-tight',
-                  stage.state === 'running' ? 'text-primary' : 'text-foreground',
-                )}
-              >
-                {t(`projectImport.stages.${stage.id}`)}
-              </p>
-              {stage.detail && (
-                <p className="truncate font-mono text-xs text-muted-foreground">{stage.detail}</p>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>}
+      {!compact && <BuildStageList stages={stages} />}
 
       <WarningSummary warnings={warnings} items={warningItems} />
 
-      {error === 'REVIT_NOT_CONNECTED' && <div className="min-w-0 space-y-2 rounded-md border bg-card p-3 text-xs">
-        {revitInfo?.state === 'addin_not_registered' || revitInfo?.state === 'addin_assembly_missing' ? (
-          <>
-            <h4 className="font-semibold">{t('revit.guideAddinMissingTitle')}</h4>
-            <p className="text-muted-foreground">{t('revit.guideAddinMissingBody', { version: revitVersion })}</p>
-          </>
-        ) : revitInfo?.state === 'revit_running_addin_unresponsive' ? (
-          <>
-            <h4 className="font-semibold">{t('revit.guideUnresponsiveTitle')}</h4>
-            <p className="text-muted-foreground">{t('revit.guideUnresponsiveBody')}</p>
-          </>
-        ) : revitInfo?.state === 'revit_not_installed' ? (
-          <>
-            <h4 className="font-semibold">{t('revit.guideNotInstalledTitle')}</h4>
-            <p className="text-muted-foreground">{t('revit.guideNotInstalledBody')}</p>
-          </>
-        ) : revitInfo?.state === 'revit_not_running' && revitInfo?.addinRegistered ? (
-          <>
-            <h4 className="font-semibold">{t('revit.guideNotRunningTitle', { version: revitVersion })}</h4>
-            <p className="text-muted-foreground">{t('revit.guideNotRunningBody', { version: revitVersion })}</p>
-          </>
-        ) : (
-          <>
-            <h4 className="font-semibold">{t('revit.guideTitle')}</h4>
-            <ol className="list-decimal space-y-1 ps-4"><li>{t('revit.step1')}</li><li>{t('revit.step2')}</li><li>{t('revit.step3')}</li></ol>
-          </>
-        )}
-        <div className="flex flex-wrap gap-1.5">
-          {isNativeHost() && (revitInfo?.state === 'revit_not_running' && revitInfo?.addinRegistered) && (
-            <Button
-              type="button"
-              size="xs"
-              disabled={launchRevitMutation.isPending}
-              onClick={() => launchRevitMutation.mutate()}
-            >
-              {launchRevitMutation.isPending
-                ? t('revit.launchingRevit')
-                : t('revit.launchRevit', { version: revitVersion })}
-            </Button>
-          )}
-          {isNativeHost() && (revitInfo?.state === 'addin_not_registered' || revitInfo?.state === 'addin_assembly_missing') && !revitInfo?.revitRunning && (
-            <Button
-              type="button"
-              size="xs"
-              disabled={registerAddinMutation.isPending}
-              onClick={() => registerAddinMutation.mutate()}
-            >
-              {registerAddinMutation.isPending
-                ? t('revit.registeringAddin')
-                : t('revit.registerAddin')}
-            </Button>
-          )}
-          <Button type="button" size="xs" variant="outline" onClick={() => { void revit.refetch().then(result => { if (result.data?.connected) onRetry?.(); }); }}>{t('revit.retry')}</Button>
-        </div>
-        {(launchRevitMutation.isError || registerAddinMutation.isError) && (
-          <p className="text-xs text-status-red">
-            {(launchRevitMutation.error ?? registerAddinMutation.error) instanceof Error
-              ? (launchRevitMutation.error ?? registerAddinMutation.error)?.message
-              : ''}
-          </p>
-        )}
-        <details><summary>{t('revit.troubleshooting')}</summary><code className="break-all">scripts/register-revit-dev.ps1 -Register -RevitVersion {revitVersion}</code></details>
-      </div>}
+      {error === 'REVIT_NOT_CONNECTED' && (
+        <RevitConnectionGuide
+          revitInfo={revitInfo}
+          onRecheck={async () => Boolean((await revit.refetch()).data?.connected)}
+          onRetry={onRetry}
+        />
+      )}
       {error === 'OUTPUT_FILE_EXISTS' && (
         <Alert variant="destructive" className="min-w-0 border-status-red-border bg-status-red-bg px-2.5 py-2">
           <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
