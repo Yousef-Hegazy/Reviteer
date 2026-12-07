@@ -6,8 +6,10 @@ import { AnsweredQuestionHistory } from '@/features/guided-conversion/components
 import { GuidedReadyCard, GuidedSavedCard } from '@/features/guided-conversion/components/GuidedBuildCards';
 import { GuidedComposer } from '@/features/guided-conversion/components/GuidedComposer';
 import { GuidedProviderFields } from '@/features/guided-conversion/components/GuidedProviderFields';
-import { GuidedRecoveryCard } from '@/features/guided-conversion/components/GuidedRecoveryCard';
 import { GuidedBuildPlanSummary } from '@/features/guided-conversion/components/GuidedBuildPlanSummary';
+import { GuidedFooterActions } from '@/features/guided-conversion/components/GuidedFooterActions';
+import { GuidedQuoteSummary } from '@/features/guided-conversion/components/GuidedQuoteSummary';
+import { GuidedStatusAlert } from '@/features/guided-conversion/components/GuidedStatusAlert';
 import { QuestionCard } from '@/features/guided-conversion/components/QuestionCard';
 import { budgetRefusalKey, currentReasonKey, recoveryKey } from '@/features/guided-conversion/hooks/guidedReasons';
 import { getSendBlocker, useGuidedStage, type SendBlockerKind } from '@/features/guided-conversion/hooks/useGuidedStage';
@@ -16,9 +18,7 @@ import { usePartialExportConsentMutation } from '@/features/project-import/api/u
 import { useProjectImportStore } from '@/features/project-import/store/useProjectImportStore';
 import type { GuidedIntentReason, GuidedIntentSnapshot, GuidedRecoveryAction } from '@/shared/contracts/generated';
 import type { LocaleCode } from '@/shared/stores/useShellStore';
-import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/ui/collapsible';
 
 interface GuidedReviewProps {
   t: TFunction;
@@ -62,7 +62,6 @@ export function GuidedReview({
   const importRevision = useProjectImportStore((s) => s.importRevision);
   const jobStatus = useProjectImportStore((s) => s.jobStatus);
   const [prepareError, setPrepareError] = useState<string | null>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [provider, setProvider] = useState<GuidedProvider | null>(null);
   const { hostSnapshot, mutation, answer, runNeedsRefresh, refreshSnapshot } = useGuidedQuestions(intent);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -277,22 +276,7 @@ export function GuidedReview({
         {children}
         {intent && flow.current && snapshot && (
           <>
-            {budget?.status === 'Admitted' && budget.estimatedMicroUsd != null && budget.remainingJobs != null ? (
-              <dl aria-label={t('guided.managedQuote')} className="space-y-1 rounded-md border border-border bg-card p-3 text-sm">
-                <div className="flex justify-between gap-2">
-                  <dt>{t('guided.estimate')}</dt>
-                  <dd><bdi>{new Intl.NumberFormat(language, {
-                    style: 'currency', currency: 'USD', maximumFractionDigits: 6,
-                  }).format(budget.estimatedMicroUsd / 1_000_000)}</bdi></dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt>{t('guided.allowance')}</dt>
-                  <dd><bdi>{new Intl.NumberFormat(language).format(budget.remainingJobs)}</bdi></dd>
-                </div>
-              </dl>
-            ) : intent.provider.providerKind !== 'ManagedDeepSeek' ? (
-              <p className="text-sm text-muted-foreground">{t('guided.personalQuota')}</p>
-            ) : null}
+            <GuidedQuoteSummary t={t} language={language} budget={budget} providerKind={intent.provider.providerKind} />
 
             {(answer.isPending || checking || isBuilding) && (
               <p ref={stageRef} tabIndex={-1} role="status" className="text-sm text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -345,54 +329,19 @@ export function GuidedReview({
         )}
 
         {showAlert && (
-          <div ref={recoveryRef} tabIndex={-1} className="focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <Alert><AlertDescription>
-              {stale ? t('guided.stale') : showRecoveryCard && snapshot?.simplifiedRecovery
-                ? <GuidedRecoveryCard t={t} recovery={snapshot.simplifiedRecovery} disabled={busy || !connected || !ready}
-                  onAction={recoveryAction} onApprovePartial={() => void approvePartial()} />
-                : recoveryText}
-              {errorDetail && (
-                <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="mt-2">
-                  <CollapsibleTrigger asChild>
-                    <Button type="button" variant="ghost" size="sm">
-                      {detailsOpen ? t('guided.hideErrorDetails') : t('guided.errorDetails')}
-                    </Button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <p dir="auto" className="mt-1 break-words text-xs text-muted-foreground">{errorDetail}</p>
-                  </CollapsibleContent>
-                </Collapsible>
-              )}
-            </AlertDescription></Alert>
-            {needsStatusRefresh && (
-              <Button ref={retryRef} type="button" variant="outline" className="mt-2"
-                disabled={hostSnapshot.isFetching} onClick={() => void checkStatus()}>
-                {t('guided.checkStatus')}
-              </Button>
-            )}
-            {snapshot?.retryable && (
-              <Button ref={needsStatusRefresh ? undefined : retryRef} type="button" variant="outline" className="mt-2"
-                disabled={busy || !connected || !ready} onClick={retry}>
-                {budget?.status === 'Refused' ? t('guided.retryEstimate') : t('guided.retryReview')}
-              </Button>
-            )}
-          </div>
+          <GuidedStatusAlert
+            t={t} snapshot={snapshot} stale={stale} showRecoveryCard={Boolean(showRecoveryCard)} recoveryText={recoveryText}
+            errorDetail={errorDetail} needsStatusRefresh={needsStatusRefresh} busy={busy} connected={connected} ready={ready}
+            isFetching={hostSnapshot.isFetching} recoveryRef={recoveryRef} retryRef={retryRef}
+            onRecoveryAction={recoveryAction} onApprovePartial={() => void approvePartial()}
+            onCheckStatus={() => void checkStatus()} onRetry={retry}
+          />
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {intent && (
-            <>
-              <Button type="button" variant="outline" disabled={busy} aria-describedby="guided-restart-hint"
-                onClick={() => mutation.mutate({ kind: 'reset' })}>{t('guided.restart')}</Button>
-              <p id="guided-restart-hint" className="min-w-0 flex-1 text-xs text-muted-foreground">{t('guided.restartHint')}</p>
-            </>
-          )}
-          {stage !== 'ready' && (
-            <Button ref={handoffRef} type="button" variant="link" size="sm" disabled={busy} onClick={() => void handoff()}>
-              {t('guided.handoff')}
-            </Button>
-          )}
-        </div>
+        <GuidedFooterActions
+          t={t} started={Boolean(intent)} showHandoff={stage !== 'ready'} busy={busy} handoffRef={handoffRef}
+          onReset={() => mutation.mutate({ kind: 'reset' })} onHandoff={() => void handoff()}
+        />
       </div>
 
       <GuidedComposer t={t} note={note} onNote={setNote} busy={busy} canSend={canSend} blocker={blocker}
