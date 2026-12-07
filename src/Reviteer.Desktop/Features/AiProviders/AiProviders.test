@@ -848,7 +848,7 @@ public sealed class AiProvidersTests
 
             var sessionProvider = new DefaultManagedSessionCredentialProvider(sessionFile);
             using var accountService = new ManagedAccountService(
-                new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true),
+                new ManagedAiGatewayOptions(ManagedDeepSeekGatewayClient.BakedGatewayUrl ?? "http://127.0.0.1:8787", ManagedInferenceEnabled: true),
                 sessionProvider,
                 handler);
 
@@ -913,7 +913,7 @@ public sealed class AiProvidersTests
                 return JsonResponse(HttpStatusCode.NotFound, "{}");
             });
 
-            var options = new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true);
+            var options = new ManagedAiGatewayOptions(ManagedDeepSeekGatewayClient.BakedGatewayUrl ?? "http://127.0.0.1:8787", ManagedInferenceEnabled: true);
             using (var firstInstance = new ManagedAccountService(
                 options,
                 new DefaultManagedSessionCredentialProvider(sessionFile),
@@ -958,7 +958,8 @@ public sealed class AiProvidersTests
             using var loopbackClient = new ManagedDeepSeekGatewayClient(defaults);
             Assert.True(loopbackClient.IsConfigured);
 #else
-            Assert.False(defaults.ManagedInferenceEnabled);
+            // Release: enabled only when a pinned gateway URL was stamped (test builds stamp a reserved .invalid host).
+            Assert.Equal(ManagedDeepSeekGatewayClient.BakedGatewayUrl is not null, defaults.ManagedInferenceEnabled);
             using var loopbackClient = new ManagedDeepSeekGatewayClient(new ManagedAiGatewayOptions("http://127.0.0.1:8787", ManagedInferenceEnabled: true));
             Assert.False(loopbackClient.IsConfigured);
 #endif
@@ -1791,6 +1792,18 @@ public sealed class AiProvidersTests
         Assert.Throws<AiProviderValidationException>(() =>
             AiProviderCatalog.ValidateModelId(AiProviderKind.ManagedDeepSeek, "deepseek-reasoner"));
         Assert.Equal("deepseek-reasoner", AiProviderCatalog.ValidateModelId(AiProviderKind.PersonalDeepSeek, "deepseek-reasoner"));
+    }
+
+    [Fact]
+    public void ManagedGatewayUrl_ProductBuildShipsNoInventedDefaultUrl()
+    {
+        // The test build stamps a .invalid host via -p:ManagedAiGatewayDefaultUrl; the product csproj must still default to empty.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Reviteer.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var csproj = System.Xml.Linq.XDocument.Load(Path.Combine(dir!.FullName, "src", "Reviteer.Desktop", "Reviteer.Desktop.csproj"));
+        var prop = csproj.Descendants("ManagedAiGatewayDefaultUrl").Single();
+        Assert.True(string.IsNullOrEmpty(prop.Value));
     }
 
     [Fact]

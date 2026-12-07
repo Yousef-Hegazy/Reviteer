@@ -37,7 +37,8 @@ Check 'Release clean build' { & dotnet build Reviteer.sln -c Release --no-increm
 Check 'Full .NET tests' {
     & dotnet test Reviteer.sln -c Release --no-build
     if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }
-    & dotnet test src/Reviteer.Desktop/Features/ConversionPipeline/ConversionPipeline.Tests.csproj -c Release
+    # Test-only: stamp a reserved .invalid gateway host so Release-pinned managed-AI tests can run. The product build keeps an empty URL.
+    & dotnet test src/Reviteer.Desktop/Features/ConversionPipeline/ConversionPipeline.Tests.csproj -c Release -p:ManagedAiGatewayDefaultUrl=https://proxy.reviteer.invalid
 }
 Write-Host "`n========== Gate 2 Sign-Off Summary =========="
 Write-Host "UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss'))"
