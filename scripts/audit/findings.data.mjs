@@ -886,4 +886,8 @@ export const findings = [
     `${AI}/`,
     'DeepSeek cannot read DWG binary and a DXF text export exceeds its input limit, so uploading the file would fail.',
     'Document in code and ai-response-diagnostics.md why tool-based access replaces file upload; optional drawing.dxfSection(handle range) tool for raw DXF snippets of specific entities via ODA when needed.'],
+  ['GUIDE-06', 'high', 'WP39', 'Simplified asks about output file conflicts instead of handling them',
+    `src/Reviteer.Desktop.UI/src/features/guided-conversion/components/GuidedBuildCards.tsx:71-78; src/Reviteer.Desktop/Features/ConversionPipeline/InteractiveHandlers.cs:135-143; src/Reviteer.Desktop/Features/ConversionPipeline/ConversionPipelineFacade.cs:148,170`,
+    'When Drawing.rvt already exists, Simplified shows Replace / Save as new / Change folder, which is another decision a Simplified user should not have to make.',
+    'In Simplified, detect an existing output automatically at build time and pick the next free readable name (Drawing.rvt -> Drawing (2).rvt, checked again right before Revit saves to avoid races). Show it as one line "Saving as Drawing (2).rvt" with an optional Change link. Never prompt and never overwrite. The output path is not a conversion input (REG-02), so this never invalidates answers. Advanced keeps the explicit Replace / Save as new choice. Add host and UI tests.'],
 ];

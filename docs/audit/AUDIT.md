@@ -1,7 +1,7 @@
 # Reviteer audit — December 2026
 
-200 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
-Critical **18** · High **56** · Medium **87** · Low **39**.
+201 problems found across the desktop UI, AI pipeline, Revit bridge, conversion engine, gateway, installer and toolchain.
+Critical **18** · High **57** · Medium **87** · Low **39**.
 
 ## Why the AI "does not work"
 
@@ -70,7 +70,7 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | WP36 | 5 | sonnet | 8 | Real answer options with targets, free-text answers, applied choices | WP35 |
 | WP37 | 5 | sonnet | 6 | Recognise layers by content and give the AI raw layer facts | WP36 |
 | WP38 | 5 | sonnet | 4 | Sign-in back in the account menu and no first-try timeout | — |
-| WP39 | 5 | sonnet | 5 | Simplified never sends you to Advanced; no rejected answers | — |
+| WP39 | 5 | sonnet | 6 | Simplified never sends you to Advanced; no rejected answers | — |
 | WP40 | 5 | sonnet | 4 | AI can analyse the whole drawing through MCP tools | WP39 |
 
 ## All problems, in plain terms
@@ -470,6 +470,7 @@ Fix order: WP01 → WP02/WP03 → WP04/WP05 → WP07. After WP01–WP05 the guid
 | GUIDE-03 | high | **AI prompt and parser allow "Continue in Advanced" / defer-to-Advanced options.** The AI offers "go to Advanced" as an answer. | Prompt forbids advanced/handoff options; parser drops them; defer becomes "decide later" kept in Simplified as a visible assumption. | #284 |
 | GUIDE-04 | high | **When questions run out, unresolved items have no in-chat path.** After the last question, leftovers end in a dead end. | After the limit the AI gets a follow-up turn with the leftovers to propose mappings itself; the user approves a single summary card; anything still unknown is listed as assumptions with "build what is ready". | #285 |
 | GUIDE-05 | medium | **No tests guarantee Simplified never routes to Advanced.** The handoff could come back. | Test every guided stage and recovery reason renders no Advanced link/option; host test that no path publishes AdvancedRequired in Simplified. | #286 |
+| GUIDE-06 | high | **Simplified asks about output file conflicts instead of handling them.** When Drawing.rvt already exists, Simplified shows Replace / Save as new / Change folder, which is another decision a Simplified user should not have to make. | In Simplified, detect an existing output automatically at build time and pick the next free readable name (Drawing.rvt -> Drawing (2).rvt, checked again right before Revit saves to avoid races). Show it as one line "Saving as Drawing (2).rvt" with an optional Change link. Never prompt and never overwrite. The output path is not a conversion input (REG-02), so this never invalidates answers. Advanced keeps the explicit Replace / Save as new choice. Add host and UI tests. | #291 |
 
 ### WP40 — AI can analyse the whole drawing through MCP tools
 

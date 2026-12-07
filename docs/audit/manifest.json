@@ -201,7 +201,8 @@
     "DRAW-01": 287,
     "DRAW-02": 288,
     "DRAW-03": 289,
-    "DRAW-04": 290
+    "DRAW-04": 290,
+    "GUIDE-06": 291
   },
   "packages": [
     {
@@ -1234,7 +1235,8 @@
         "GUIDE-02",
         "GUIDE-03",
         "GUIDE-04",
-        "GUIDE-05"
+        "GUIDE-05",
+        "GUIDE-06"
       ]
     },
     {
