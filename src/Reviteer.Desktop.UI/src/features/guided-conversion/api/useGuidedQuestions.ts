@@ -35,6 +35,22 @@ function send<T>(operation: string, intentId: string, data: object = {}) {
   return photinoBridge.invoke<T>('ai.guidedQuestions', { operation, intentId, ...data }, timeoutMs);
 }
 
+/**
+ * Applying an answer (or revalidating) makes the host bump its preview revision. Adopt the new number so the
+ * screen only goes stale from user-made input changes, never from the host's own update.
+ */
+function adoptPreviewRevision(snapshot: GuidedIntentSnapshot) {
+  if (!snapshot.current) return;
+  const guided = useGuidedSession.getState();
+  const intent = guided.intent;
+  if (intent?.id !== snapshot.intentId || intent.revision === snapshot.previewRevision) return;
+  const importState = useProjectImportStore.getState();
+  // Only move forward from the revision this intent was validated against; never resurrect a cleared preview.
+  if (importState.hostPreviewRevision === null || importState.hostPreviewRevision !== intent.revision) return;
+  importState.setHostPreviewRevision(snapshot.previewRevision);
+  guided.setIntent({ ...intent, revision: snapshot.previewRevision });
+}
+
 function publishSnapshot(
   cache: ReturnType<typeof useQueryClient>,
   queryKey: readonly unknown[],
@@ -42,7 +58,10 @@ function publishSnapshot(
 ) {
   const latest = cache.setQueryData<GuidedIntentSnapshot>(queryKey, (current) =>
     !current || incoming.sequence > current.sequence ? incoming : current);
-  if (latest) syncReviewApprovalEvidence(latest);
+  if (latest) {
+    adoptPreviewRevision(latest);
+    syncReviewApprovalEvidence(latest);
+  }
 }
 
 function subscribeToProgress(
