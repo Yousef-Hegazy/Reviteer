@@ -956,6 +956,7 @@
     "budgetError": "The estimate or allowance is unavailable. Check your connection and try again.",
     "budgetEntitlement": "Your account does not have an active Managed AI plan for this PC. Open Account to check your status or switch to a personal API key.",
     "budgetExhausted": "You have used all your monthly Managed AI reviews. Upgrade your plan or switch to a personal API key.",
+    "budgetReviewLimit": "This drawing is too large for a single Managed AI review budget. Your monthly allowance is not used up. Try again, or switch to a personal API key for large drawings.",
     "attemptLimitReached": "This review took more AI steps than allowed, so it stopped. Your monthly allowance was not used up. Try again.",
     "budgetSession": "Your Managed AI session has expired. Open Account and sign in again.",
     "budgetUnavailable": "The Managed AI service is unreachable. Make sure the gateway is running and try again.",

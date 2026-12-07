@@ -42,7 +42,11 @@ export function budgetRefusalKey(code?: string | null) {
 export function currentReasonKey(snapshot: GuidedIntentSnapshot | undefined) {
   if (!snapshot) return 'guided.failed';
   if (snapshot.budget?.status === 'Refused') return budgetRefusalKey(snapshot.budget.refusalCode);
-  if (snapshot.errorCode === 'QuotaExhausted') return 'guided.budgetExhausted';
+  if (snapshot.errorCode === 'QuotaExhausted') {
+    // Monthly exhaustion is refused at admission (handled above). A QuotaExhausted after admission means this
+    // one review hit its per-review spend ceiling, so never tell the user their monthly allowance is gone.
+    return snapshot.budget?.remainingJobs === 0 ? 'guided.budgetExhausted' : 'guided.budgetReviewLimit';
+  }
   if (snapshot.errorCode === 'AttemptLimitReached') return 'guided.attemptLimitReached';
   if (snapshot.errorCode === 'ManagedProxyUnconfigured') return 'guided.budgetGatewayNotReady';
   if (snapshot.errorCode === 'ManagedAuthRequired') return 'guided.budgetSession';
