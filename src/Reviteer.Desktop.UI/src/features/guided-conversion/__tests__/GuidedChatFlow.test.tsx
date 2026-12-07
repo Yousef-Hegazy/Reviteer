@@ -70,7 +70,7 @@ function renderReview(props: Partial<Parameters<typeof GuidedReview>[0]> = {}) {
   render(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready revision={4} canPrepare
-        preparing={false} hasDrawing prepare={prepare} onReview={vi.fn()} {...props} />
+        preparing={false} hasDrawing prepare={prepare} {...props} />
     </QueryClientProvider>,
   );
   return { prepare };

@@ -229,7 +229,9 @@ public sealed partial class AiToolCallingOrchestrator
     // The review applies valid proposals for the model, so the model-facing text says so (the MCP tool itself never mutates).
     private const string ProposeToolDescription =
         "Record your mapping decisions: one entry per CAD layer (applyToLayer true) or element. Valid proposals are applied to the build plan; " +
-        "rejected ones come back with a reason to fix and resend. Send all confident layers in one call.";
+        "rejected ones come back with a reason to fix and resend. Send all confident layers in one call. family is needed only for " +
+        "Walls, Doors, Windows, Columns, Floors, Roofs, Shafts and Stairs (a family the profile binds); levelName defaults to the first " +
+        "level and heightMm to 3000.";
 
     private const string DrawingToolSchema = """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"layer":{"type":"string"},"kind":{"type":"string"},"pattern":{"type":"string"},"bboxMm":{"type":"array","items":{"type":"number"}},"x":{"type":"number"},"y":{"type":"number"},"radiusMm":{"type":"number"},"page":{"type":"integer"},"pageSize":{"type":"integer"}},"required":["fileScopeId"],"additionalProperties":false}""";
 
@@ -264,7 +266,7 @@ public sealed partial class AiToolCallingOrchestrator
                 "reviteer.layers.sample" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"layer":{"type":"string"},"kind":{"type":"string"},"n":{"type":"integer"},"expectedRevision":{"type":"integer"}},"required":["fileScopeId","layer"],"additionalProperties":false}""",
                 "reviteer.drawing.overview" or "reviteer.drawing.layers" or "reviteer.drawing.entities" or "reviteer.drawing.texts" or
                     "reviteer.drawing.blocks" or "reviteer.drawing.nearby" or "reviteer.drawing.measure" => DrawingToolSchema,
-                "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string","enum":["Walls","Doors","Windows","Columns","Floors","Roofs","Shafts","Stairs","Rooms","HeightAnnotations","TextNotes","Ignore"]},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category","family","levelName"]}}},"required":["fileScopeId","expectedRevision","proposals"],"additionalProperties":false}""",
+                "reviteer.mapping.propose" => """{"type":"object","properties":{"fileScopeId":{"type":"string"},"expectedRevision":{"type":"integer"},"proposals":{"type":"array","items":{"type":"object","properties":{"cadLayer":{"type":"string"},"elementId":{"type":"string"},"applyToLayer":{"type":"boolean"},"category":{"type":"string","enum":["Walls","Doors","Windows","Columns","Floors","Roofs","Shafts","Stairs","Rooms","HeightAnnotations","TextNotes","Ignore"]},"family":{"type":"string"},"levelName":{"type":"string"},"heightMm":{"type":"number"},"sillMm":{"type":"number"},"rationale":{"type":"string"}},"required":["cadLayer","applyToLayer","category"]}}},"required":["fileScopeId","expectedRevision","proposals"],"additionalProperties":false}""",
                 "reviteer.build.status" => """{"type":"object","properties":{"jobScopeId":{"type":"string"}},"required":["jobScopeId"],"additionalProperties":false}""",
                 _ => """{"type":"object","properties":{},"additionalProperties":true}"""
             };

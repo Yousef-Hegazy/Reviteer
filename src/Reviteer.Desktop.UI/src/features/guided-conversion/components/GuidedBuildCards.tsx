@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import type { Ref } from 'react';
+import { useEffect, useRef, type Ref } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { claimFreeOutput, fileNameOf, useFreeOutput } from '@/features/guided-conversion/api/useFreeOutput';
 import { useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
@@ -19,7 +19,7 @@ function plural(plan: BuildPlan, t: TFunction) {
 }
 
 /** S4a: Ready to build, inline in the chat. Reuses the same build-authority hooks as the Advanced drawer. */
-export function GuidedReadyCard({ t, plan, inputKey, connected, ready, busy, buttonRef }: {
+export function GuidedReadyCard({ t, plan, inputKey, connected, ready, busy, buttonRef, autoStart, onAutoStart }: {
   inputKey: string | null | undefined;
   t: TFunction;
   plan: BuildPlan;
@@ -27,6 +27,9 @@ export function GuidedReadyCard({ t, plan, inputKey, connected, ready, busy, but
   ready: boolean;
   busy: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
+  /** Start the build as soon as it is possible (the user already chose "Build what is ready"). */
+  autoStart?: boolean;
+  onAutoStart?: () => void;
 }) {
   const intentId = useGuidedSession((s) => s.intent?.id);
   const outputPath = useProjectImportStore((s) => s.outputPath);
@@ -59,6 +62,14 @@ export function GuidedReadyCard({ t, plan, inputKey, connected, ready, busy, but
       },
     });
   }
+
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || !canBuild || autoStarted.current) return;
+    autoStarted.current = true;
+    onAutoStart?.();
+    void build();
+  });
 
   const buildFailed = start.isError && Boolean(importError) && importError !== 'OUTPUT_FILE_EXISTS';
   return (

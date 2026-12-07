@@ -25,7 +25,7 @@ function renderReview(prepare: () => Promise<{ ok: true; revision: number } | { 
   const rendered = render(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready inputKey="input-key"
-        revision={4} canPrepare preparing={false} hasDrawing prepare={prepare} onReview={vi.fn()} />
+        revision={4} canPrepare preparing={false} hasDrawing prepare={prepare} />
     </QueryClientProvider>,
   );
   return { ...rendered, client };

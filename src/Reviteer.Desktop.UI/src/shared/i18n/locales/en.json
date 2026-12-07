@@ -987,6 +987,7 @@
     "recovery": {
       "questionLimit": "The AI reached its question limit for this drawing.",
       "stuck": "Some items are still unresolved.",
+      "readyToBuild": "Everything the AI could map is ready. The rest of the drawing (annotations, ignored layers and geometry Revit cannot use) is left out of the model.",
       "unnamedLayer": "an unnamed layer",
       "unknownCategory": "a Revit category",
       "noBuildableGeometry": "Nothing in this drawing can be built yet. Check the layer mapping or the drawing inputs.",

@@ -46,6 +46,10 @@ export function GuidedRecoveryCard({ t, recovery, disabled, onAction, onApproveP
             {t(ACTION_KEYS[blocker.nextAction])}
           </Button>
         </>
+      ) : partial?.hasPartialContent && partial.buildableGeometryCount > 0 && onApprovePartial ? (
+        // Nothing is left to decide: what is excluded is content Revit cannot use. Another AI turn cannot change that,
+        // so offering one only loops (and costs); the only action is building what is ready.
+        <p>{t('guided.recovery.readyToBuild')}</p>
       ) : (
         <>
           {!recovery.questionLimitReached && <p>{t('guided.recovery.stuck')}</p>}

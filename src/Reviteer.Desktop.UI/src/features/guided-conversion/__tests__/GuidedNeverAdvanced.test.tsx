@@ -43,7 +43,7 @@ function renderReview() {
   return render(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT(i18n.language)} language="en" connected ready revision={4} canPrepare
-        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} />
     </QueryClientProvider>,
   );
 }

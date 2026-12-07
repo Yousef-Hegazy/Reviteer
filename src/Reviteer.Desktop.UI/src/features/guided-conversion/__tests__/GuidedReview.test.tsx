@@ -37,7 +37,7 @@ function renderReview(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected={connected}
         revision={4} ready={ready} canPrepare preparing={false} hasDrawing
-        prepare={prepare} onReview={vi.fn()} />
+        prepare={prepare} />
     </QueryClientProvider>,
   );
 }
@@ -312,7 +312,7 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   const { rerender } = render(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected revision={4} ready canPrepare
-        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} />
     </QueryClientProvider>,
   );
 
@@ -324,7 +324,7 @@ it('preserves pending selection, IDs, and source text when switching chat langua
   rerender(
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('ar')} language="ar" connected revision={4} ready canPrepare
-        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
+        preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} />
     </QueryClientProvider>,
   );
 
@@ -370,7 +370,7 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and one-click
     <div dir="ltr" lang="en">
       <QueryClientProvider client={client}>
         <GuidedReview t={i18n.getFixedT('en')} language="en" connected revision={4} ready canPrepare
-          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
+          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} />
       </QueryClientProvider>
     </div>,
   );
@@ -388,7 +388,7 @@ it('exposes accessible Recommended rationale, mixed-direction bdi, and one-click
     <div dir="rtl" lang="ar">
       <QueryClientProvider client={client}>
         <GuidedReview t={i18n.getFixedT('ar')} language="ar" connected revision={4} ready canPrepare
-          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} onReview={vi.fn()} />
+          preparing={false} hasDrawing prepare={vi.fn().mockResolvedValue({ ok: true, revision: 4 })} />
       </QueryClientProvider>
     </div>,
   );

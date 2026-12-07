@@ -73,7 +73,7 @@ export function GuidedConversionPanel() {
       <h2 id="guided-title" className="sr-only">{t('guided.prepare')}</h2>
       <GuidedReview t={t} language={language} connected={!revit.isError && revit.data?.connected === true}
         ready={hasValidatedCurrentInputs && !busy} canPrepare={canValidate} preparing={validate.isPending}
-        hasDrawing={files.length > 0} prepare={prepare} revision={revision} onReview={() => setDrawerOpen(true)}
+        hasDrawing={files.length > 0} prepare={prepare} revision={revision}
         inputKey={inputKey} onAddDrawing={addDrawing} onOpenRevit={() => launchRevit.mutate()}
         settings={<GuidedSettings t={t} uiLanguage={uiLanguage} language={language} disabled={busy} />}>
         {blocked && (

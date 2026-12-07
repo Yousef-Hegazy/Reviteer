@@ -194,6 +194,32 @@ public sealed class MappingProposeMcpTool(
             ReturnedCount: validated.Length));
     }
 
+    /// <summary>
+    /// Fills fields that carry no decision so a model is not sent back for them (each resend is a paid round):
+    /// non-geometry categories get their placeholder family, a missing level the first level, a missing or zero
+    /// height the 3 m storey default. Geometry categories still need a real family.
+    /// </summary>
+    internal static McpMappingProposalInput WithDefaults(ConversionPreview preview, McpMappingProposalInput proposal)
+    {
+        var category = ScopedMcpInputGuard.CanonicalCategory(proposal.Category);
+        var family = string.IsNullOrWhiteSpace(proposal.Family)
+            ? category switch
+            {
+                "Rooms" => "Room",
+                "TextNotes" => "Text Note",
+                "HeightAnnotations" => "Height Annotation",
+                "Ignore" => "Excluded",
+                _ => proposal.Family
+            }
+            : proposal.Family;
+        var level = string.IsNullOrWhiteSpace(proposal.LevelName)
+            ? preview.SemanticModel.Levels.Select(item => item.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? proposal.LevelName
+            : proposal.LevelName;
+        var height = double.IsFinite(proposal.HeightMm) && proposal.HeightMm > 0 ? proposal.HeightMm : 3000;
+        var sill = double.IsFinite(proposal.SillMm) && proposal.SillMm >= 0 ? proposal.SillMm : 0;
+        return proposal with { Category = category, Family = family!, LevelName = level!, HeightMm = height, SillMm = sill };
+    }
+
     internal static McpValidatedMappingProposal[] ValidateAgainstPreview(
         ConversionPreview preview,
         IReadOnlyList<McpMappingProposalInput> proposals)
@@ -201,7 +227,7 @@ public sealed class MappingProposeMcpTool(
         var result = new McpValidatedMappingProposal[proposals.Count];
         for (var i = 0; i < proposals.Count; i++)
         {
-            var p = proposals[i];
+            var p = WithDefaults(preview, proposals[i]);
             var (schemaOk, schemaReason) = ScopedMcpInputGuard.ValidateProposalSchema(p);
             string? rejection = schemaReason;
             var affectedCount = 0;

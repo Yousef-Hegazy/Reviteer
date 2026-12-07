@@ -28,7 +28,7 @@ function renderReview() {
     <QueryClientProvider client={client}>
       <GuidedReview t={i18n.getFixedT('en')} language="en" connected ready
         revision={4} canPrepare preparing={false} hasDrawing prepare={vi.fn()}
-        onReview={vi.fn()} />
+        />
     </QueryClientProvider>,
   );
 }

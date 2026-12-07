@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAccountSession, useAccountSheetStore } from '@/features/account/api/useAccountSession';
 import { type GuidedProvider, useGuidedQuestions, useGuidedSession } from '@/features/guided-conversion/api/useGuidedQuestions';
+import { claimFreeOutput } from '@/features/guided-conversion/api/useFreeOutput';
 import { AnsweredQuestionHistory } from '@/features/guided-conversion/components/AnsweredQuestionHistory';
 import { GuidedReadyCard, GuidedSavedCard } from '@/features/guided-conversion/components/GuidedBuildCards';
 import { GuidedComposer } from '@/features/guided-conversion/components/GuidedComposer';
@@ -30,7 +31,6 @@ interface GuidedReviewProps {
   preparing: boolean;
   hasDrawing: boolean;
   prepare: () => Promise<{ ok: true; revision: number } | { ok: false; error?: string }>;
-  onReview: () => void;
   /** Drawing intake, progress and other cards shown at the top of the transcript. */
   children?: ReactNode;
   /** Content of the composer settings popover (profile, template, chat language, output). */
@@ -41,7 +41,7 @@ interface GuidedReviewProps {
 }
 
 export function GuidedReview({
-  t, language, connected, ready, revision, canPrepare, preparing, hasDrawing, prepare, onReview,
+  t, language, connected, ready, revision, canPrepare, preparing, hasDrawing, prepare,
   children, settings, onAddDrawing, onOpenRevit, inputKey,
 }: GuidedReviewProps) {
   const intent = useGuidedSession((s) => s.intent);
@@ -73,6 +73,8 @@ export function GuidedReview({
   const lastSequence = useRef<number | null>(null);
   const answerSubmitting = useRef(false);
   const partialConsent = usePartialExportConsentMutation();
+  // Set after the user agrees to build what is ready: the inline ready card then starts the build by itself.
+  const [autoBuild, setAutoBuild] = useState(false);
 
   const snapshot = hostSnapshot.data;
   const busy = mutation.isPending || answer.isPending || preparing;
@@ -226,8 +228,13 @@ export function GuidedReview({
   async function approvePartial() {
     if (!intent || busy || partialConsent.isPending) return;
     try {
+      // Simplified never sends the user to the Advanced drawer: claim a free output name (consent is refused when the
+      // file exists), record consent, recheck so the review turns ready, and let the inline ready card build.
+      const outputPath = useProjectImportStore.getState().outputPath;
+      if (outputPath) await claimFreeOutput(outputPath).catch(() => undefined);
       await partialConsent.mutateAsync({ intentId: intent.id });
-      onReview();
+      setAutoBuild(true);
+      mutation.mutate({ kind: 'recheck', locale: language });
     } catch {
       // The alert below explains the failure and offers retry.
     }
@@ -331,7 +338,7 @@ export function GuidedReview({
 
             {stage === 'ready' && plan && (
               <GuidedReadyCard t={t} plan={plan} inputKey={inputKey} connected={connected} ready={ready} busy={busy}
-                buttonRef={reviewRef} />
+                buttonRef={reviewRef} autoStart={autoBuild} onAutoStart={() => setAutoBuild(false)} />
             )}
 
             {snapshot.state === 'Preparing' && intent.provider.providerKind === 'ManagedDeepSeek' && budget?.status === 'Refused' && (

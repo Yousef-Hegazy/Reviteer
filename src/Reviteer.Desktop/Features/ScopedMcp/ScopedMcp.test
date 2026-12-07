@@ -195,6 +195,25 @@ public sealed class ScopedMcpTests
         Assert.Equal(1, proposed.ValidCount);
         Assert.Equal(1, proposed.RejectedCount);
 
+        // Fields that carry no decision are defaulted instead of bouncing the proposal back to the model (a paid round).
+        var defaultedResp = await fixture.Host.InvokeAsync(
+            new McpToolCallRequest("reviteer.mapping.propose", JsonSerializer.Serialize(new McpProposeMappingsRequest(
+                scope.FileScopeId,
+                preflight.Revision,
+                preflight.Fingerprint,
+                [
+                    new McpMappingProposalInput("A-UNKNOWN", "ignore", "", "", ApplyToLayer: true, HeightMm: 0),
+                    new McpMappingProposalInput("A-UNKNOWN", "Walls", "", "Level 1", ApplyToLayer: true)
+                ]))),
+            ct);
+        var defaulted = JsonSerializer.Deserialize(defaultedResp.PayloadJson!, ReviteerJsonContext.Default.McpProposeMappingsResponse)!;
+        var ignore = defaulted.Proposals[0];
+        Assert.True(ignore.IsValid, ignore.RejectionReason);
+        Assert.Equal("Ignore", ignore.Category);
+        Assert.Equal("Excluded", ignore.Family);
+        Assert.Equal(3000, ignore.HeightMm);
+        Assert.False(defaulted.Proposals[1].IsValid);
+
         var mutationNames = new[] { "reviteer.mapping.apply", "reviteer.build.start", "reviteer.build.cancel", "reviteer.qa.reopen" };
         Assert.DoesNotContain(fixture.Host.ListTools(), tool => mutationNames.Contains(tool.Name, StringComparer.Ordinal));
         foreach (var name in mutationNames)
