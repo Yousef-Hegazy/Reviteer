@@ -134,7 +134,9 @@ public sealed partial class GuidedQuestionService
             return PublishState(intent, GuidedIntentState.Cancelled, GuidedIntentReason.Cancelled,
                 GuidedNextAction.None, progress, AiProviderErrorCode.Cancelled, retryable: false);
         }
-        if (!result.Succeeded)
+        // An AI miss (bad reply, tool loop, attempt cap) must not strand the user: keep any questions already accepted and
+        // fall through to the deterministic plan. Only transport, auth and budget errors stop the chat for a retry.
+        if (!result.Succeeded && !IsAiSideFailure(result.ErrorCode))
         {
             var retryable = IsRetryable(result.ErrorCode);
             // Release the reservation on failure; the retry reserves again under a fresh gateway job id.

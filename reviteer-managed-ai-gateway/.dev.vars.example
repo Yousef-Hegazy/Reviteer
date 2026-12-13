@@ -6,6 +6,8 @@ BETTER_AUTH_SECRET=local-test-placeholder-secret-do-not-use-in-production
 MANAGED_AI_LIVE_ENABLED=0
 DEEPSEEK_API_KEY=
 MANAGED_AI_RATE='{"version":"local-test-v1","model":"deepseek-chat","input":1000000,"output":2000000,"ocr":225}'
+# Optional: overrides the model in MANAGED_AI_RATE (prices stay as configured).
+MANAGED_AI_MODEL=
 MANAGED_AI_JOB_CAP=50000
 MANAGED_AI_GLOBAL_CAP=100000
 MANAGED_AI_ENVIRONMENT=development

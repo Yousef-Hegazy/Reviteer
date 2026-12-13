@@ -127,6 +127,11 @@ public sealed partial class GuidedQuestionService
             ? GuidedDeliveryMode.AppManagedBatch
             : GuidedDeliveryMode.NativeEvents;
 
+    /// <summary>Failures of the model's output, not of the connection: the deterministic plan can still proceed.</summary>
+    private static bool IsAiSideFailure(AiProviderErrorCode code) => code is
+        AiProviderErrorCode.ValidationError or AiProviderErrorCode.MalformedResponse or AiProviderErrorCode.IncompleteResponse or
+        AiProviderErrorCode.AttemptLimitReached or AiProviderErrorCode.ToolLoopDetected or AiProviderErrorCode.ToolResultMissing;
+
     private static bool IsRetryable(AiProviderErrorCode code) => code is
         AiProviderErrorCode.RateLimited or AiProviderErrorCode.QuotaExhausted or AiProviderErrorCode.ManagedAuthRequired or
         AiProviderErrorCode.ManagedProxyUnconfigured or AiProviderErrorCode.Timeout or AiProviderErrorCode.NetworkError or

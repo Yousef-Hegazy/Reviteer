@@ -41,7 +41,7 @@ public sealed partial class AiToolCallingOrchestrator
             {
                 return BuildFailedTestResult(
                     request.ProviderKind ?? AiProviderKind.PersonalDeepSeek,
-                    request.ModelId ?? AiProviderCatalog.DefaultDeepSeekChatModelId,
+                    request.ModelId ?? AiProviderCatalog.DefaultModelId,
                     ex.ErrorCode,
                     ex.Message);
             }
@@ -52,7 +52,7 @@ public sealed partial class AiToolCallingOrchestrator
         {
             var modelId = AiProviderCatalog.ValidateModelId(
                 kind,
-                string.IsNullOrWhiteSpace(request.ModelId) ? AiProviderCatalog.DefaultDeepSeekChatModelId : request.ModelId);
+                string.IsNullOrWhiteSpace(request.ModelId) ? AiProviderCatalog.DefaultModelId : request.ModelId);
             var client = ResolveClient(kind);
 
             if (kind == AiProviderKind.ManagedDeepSeek)
@@ -80,7 +80,7 @@ public sealed partial class AiToolCallingOrchestrator
         {
             return BuildFailedTestResult(
                 kind,
-                request.ModelId ?? AiProviderCatalog.DefaultDeepSeekChatModelId,
+                request.ModelId ?? AiProviderCatalog.DefaultModelId,
                 ex.ErrorCode,
                 ex.Message);
         }

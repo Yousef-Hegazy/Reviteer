@@ -30,6 +30,6 @@
   ]
   // Secrets (set with `wrangler secret put <NAME>`, never in this file):
   //   BETTER_AUTH_SECRET (>= 32 chars), DEEPSEEK_API_KEY
-  // Plain vars to set per environment: BETTER_AUTH_URL (https), MANAGED_AI_RATE, MANAGED_AI_JOB_CAP,
+  // Plain vars to set per environment: BETTER_AUTH_URL (https), MANAGED_AI_RATE, MANAGED_AI_MODEL (optional model override), MANAGED_AI_JOB_CAP,
   //   MANAGED_AI_GLOBAL_CAP, MANAGED_AI_LIVE_ENABLED, MANAGED_AI_REQUIRE_DEVICE_PROOF, MANAGED_AI_SUPER_ADMIN_EMAILS
 }

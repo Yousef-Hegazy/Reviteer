@@ -22,6 +22,7 @@ public sealed partial class AiToolCallingOrchestrator(
     AiResponseTrace? responseTrace = null)
 {
     private const int MaxToolErrorRecoveryRounds = 1;
+    private const int NarrationForcesFinalTurnChars = 300;
 
     private readonly IReadOnlyList<IAiProviderClient> clients = clients.ToArray();
 
@@ -42,6 +43,8 @@ public sealed partial class AiToolCallingOrchestrator(
         var maxRounds = Math.Clamp(request.MaxToolRounds, 1, 16);
         var noChangeRounds = new HashSet<string>(StringComparer.Ordinal);
         var toolErrorRoundsUsed = 0;
+        // A guided model that starts narrating conclusions beside its tool calls is done investigating: force the JSON turn.
+        var narratedInToolTurn = false;
 
         try
         {
@@ -96,11 +99,14 @@ public sealed partial class AiToolCallingOrchestrator(
 
                 // JSON mode never rides along with tools: tool turns are plain text and the final no-tool turn
                 // (forced on the last round for guided questions) carries the strict JSON response format.
-                var forceFinalTurn = questions is not null && request.Tools is { Count: > 0 } && round == maxRounds - 1;
+                var forceFinalTurn = questions is not null && request.Tools is { Count: > 0 } && (round == maxRounds - 1 || narratedInToolTurn);
                 var turnTools = forceFinalTurn ? null : request.Tools;
-                var turnFormat = turnTools is { Count: > 0 } && request.ResponseFormat == AiResponseFormatKind.JsonObject
-                    ? AiResponseFormatKind.Text
-                    : request.ResponseFormat;
+                // The question request is Text while tools ride along, so the forced final turn must opt into JSON itself.
+                var turnFormat = forceFinalTurn && questions!.Phase == ConversionAiPhase.Questions
+                    ? AiResponseFormatKind.JsonObject
+                    : turnTools is { Count: > 0 } && request.ResponseFormat == AiResponseFormatKind.JsonObject
+                        ? AiResponseFormatKind.Text
+                        : request.ResponseFormat;
                 var completionRequest = new AiChatCompletionRequest(
                     JobId: request.JobId,
                     ModelId: pinned.ModelId,
@@ -168,6 +174,8 @@ public sealed partial class AiToolCallingOrchestrator(
 
                 messages.Add(completion.Message);
                 var calls = completion.Message.ToolCalls;
+                narratedInToolTurn = questions is not null && calls is { Count: > 0 } &&
+                    (completion.Message.Content?.Length ?? 0) > NarrationForcesFinalTurnChars;
                 if (calls is null || calls.Count == 0)
                 {
                     // An empty guided answer is the model's valid "no new questions" result, not a failure.

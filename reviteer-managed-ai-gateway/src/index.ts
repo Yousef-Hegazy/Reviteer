@@ -22,6 +22,7 @@ type Bindings = {
   BETTER_AUTH_URL?: string
   BETTER_AUTH_SECRET?: string
   MANAGED_AI_RATE?: string
+  MANAGED_AI_MODEL?: string
   MANAGED_AI_JOB_CAP?: string
   MANAGED_AI_GLOBAL_CAP?: string
   MANAGED_AI_ALLOW_SIGNUP?: string
@@ -103,7 +104,7 @@ budgetApi.post('/:operation', async (c) => {
   const url = connection(env)
   let rate: ReturnType<typeof readRate>
   try {
-    rate = readRate(env.MANAGED_AI_RATE)
+    rate = readRate(env.MANAGED_AI_RATE, env.MANAGED_AI_MODEL)
   } catch {
     if (operation !== 'status') return c.json({ reason: 'rate_policy_unavailable' }, 503)
     rate = undefined

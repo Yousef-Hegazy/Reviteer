@@ -127,6 +127,8 @@ public sealed record ConversionQuestionContext(
             materially different model. Never ask what the drawing already answers (a layer's contents, a wall thickness, which text
             labels which room or level) and never ask to confirm a mapping you already proposed. Most drawings need no question at all.
             You cannot start a build, authorize export or grant approval; the host asks the user for that separately.
+            5. Questions for the user go ONLY in the final JSON reply. Text you write in a turn that also calls tools is never shown
+            to the user, so do not narrate findings or ask questions there: finish investigating, then answer once in the schema below.
 
             QUESTIONS
             {{format}}

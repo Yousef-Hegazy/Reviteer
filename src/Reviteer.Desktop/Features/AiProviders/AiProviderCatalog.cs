@@ -12,6 +12,23 @@ public static class AiProviderCatalog
     public const string DeepSeekBaseUrl = "https://api.deepseek.com";
     public const string DefaultDeepSeekChatModelId = "deepseek-chat";
     public const string DeepSeekReasonerModelId = "deepseek-reasoner";
+    public const string ModelEnvironmentVariable = "REVITEER_AI_MODEL";
+
+    /// <summary>
+    /// The default chat model. <c>REVITEER_AI_MODEL</c> overrides it (format-checked, otherwise ignored); a model chosen
+    /// explicitly in a provider profile still wins. Managed mode takes its model from the gateway (<c>MANAGED_AI_MODEL</c>).
+    /// </summary>
+    public static string DefaultModelId { get; } = ResolveDefaultModelId(
+        Environment.GetEnvironmentVariable(ModelEnvironmentVariable));
+
+    internal static string ResolveDefaultModelId(string? configured)
+    {
+        var value = configured?.Trim();
+        return !string.IsNullOrEmpty(value) && value.Length <= 128 && !value.Any(char.IsControl) &&
+            !value.Any(char.IsWhiteSpace)
+                ? value
+                : DefaultDeepSeekChatModelId;
+    }
     public const string DefaultOpenAiCompatibleBaseUrl = "https://api.openai.com/v1";
 
     private static readonly IReadOnlyList<AiModelDescriptor> DeepSeekModels =

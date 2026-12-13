@@ -52,9 +52,13 @@ public sealed partial class AiToolCallingOrchestrator
             {
                 // One automatic repair attempt, still inside the shared dispatch cap (a refused dispatch just
                 // surfaces the original failure).
+                // The repair is one cheap JSON-only turn: no tools, so it cannot restart the investigation loop.
                 var repair = await RunGuidedTurnAsync(guidedRequest with
                 {
-                    Messages = [.. messages, .. RepairMessages(result)]
+                    Messages = [.. messages, .. RepairMessages(result)],
+                    Tools = null,
+                    MaxToolRounds = 1,
+                    ResponseFormat = stream ? AiResponseFormatKind.Text : AiResponseFormatKind.JsonObject
                 }, questions, stream, maxOutput, cancellationToken).ConfigureAwait(false);
                 result = repair.Succeeded || !IsLimitFailure(repair.ErrorCode)
                     ? repair with { Usage = AddUsage(result.Usage, repair.Usage) }
@@ -116,8 +120,8 @@ public sealed partial class AiToolCallingOrchestrator
 
     internal static string GuidedModelId(string? modelId) =>
         string.Equals(modelId, AiProviderCatalog.DeepSeekReasonerModelId, StringComparison.OrdinalIgnoreCase)
-            ? AiProviderCatalog.DefaultDeepSeekChatModelId
-            : modelId ?? AiProviderCatalog.DefaultDeepSeekChatModelId;
+            ? AiProviderCatalog.DefaultModelId
+            : modelId ?? AiProviderCatalog.DefaultModelId;
 
     private static bool IsRepairable(AiOrchestrationResult result) =>
         result.ErrorCode is AiProviderErrorCode.MalformedResponse or AiProviderErrorCode.IncompleteResponse ||
@@ -219,7 +223,7 @@ public sealed partial class AiToolCallingOrchestrator
     // Raw DWG/DXF upload is not attempted: DeepSeek cannot read DWG and a DXF export exceeds its input limit.
     // The model pulls slices through reviteer.drawing.* instead (docs/ai-response-diagnostics.md, "Why tools, not file upload").
     /// <summary>Investigation budget: the model may chain many small drawing.* reads before it asks (NFR-12 still caps tokens).</summary>
-    internal const int MaxInvestigationRounds = 16;
+    internal const int MaxInvestigationRounds = 6;
 
     private static bool IsDrawingTool(string name) => name.StartsWith("reviteer.drawing.", StringComparison.Ordinal);
 

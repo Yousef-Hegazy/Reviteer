@@ -38,3 +38,12 @@ The write point is [AiToolCallingOrchestrator.cs](../src/Reviteer.Desktop/Featur
 ## Why tools, not file upload
 
 The AI reads the drawing through the read-only `reviteer.drawing.*` MCP tools (overview, layers, entities, texts, blocks, nearby, measure; each result paged and capped at 8 KB) instead of an uploaded file. DeepSeek cannot read DWG binary, and a DXF text export of a real drawing exceeds its input limit, so an upload would fail. The tools expose parsed content only after the user consents (NFR-14); the DWG/RVT binaries never leave the machine. See `DrawingMcpTool` and `AiToolCallingOrchestrator.Questions.cs`. A raw `drawing.dxfSection(handleRange)` tool is deliberately not built yet; add it behind the ODA converter only if entity-level snippets prove necessary.
+
+## Simplified mode contract
+
+Simplified (guided) mode asks questions in the chat and then builds, without Advanced mode. An AI-side failure (unparseable reply, tool loop, attempt cap) must never strand the user: `GuidedQuestionService.Run.cs` keeps any accepted questions and falls through to the deterministic build plan. Only transport, auth and budget errors stop the chat for a retry. A reply that is not valid JSON gets one tool-free JSON-only repair turn. Tool turns are capped at `MaxInvestigationRounds` (6), and a model that narrates conclusions beside its tool calls is moved straight to the JSON turn.
+
+## Changing the model
+
+- Managed mode: set `MANAGED_AI_MODEL` on the gateway (overrides `model` in `MANAGED_AI_RATE`; prices unchanged, the model is folded into the rate version).
+- Personal-key providers and fallbacks: set `REVITEER_AI_MODEL` for the desktop process. A model chosen in a provider profile still wins.

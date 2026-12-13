@@ -30,7 +30,8 @@ export function attemptCeiling(rate: Rate, input: number, output: number) {
   return Math.ceil(cost(rate, input, output) * estimateSafetyFactor)
 }
 
-export function readRate(raw: string | undefined): Rate | undefined {
+/** `modelOverride` (MANAGED_AI_MODEL) swaps the model without touching prices; it is folded into the version so a job never mixes models. */
+export function readRate(raw: string | undefined, modelOverride?: string): Rate | undefined {
   if (!raw) return
   const rate = JSON.parse(raw) as Rate
   if (typeof rate.version !== 'string' || !rate.version.trim() || rate.version.length > 64
@@ -38,5 +39,9 @@ export function readRate(raw: string | undefined): Rate | undefined {
     (value) => Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000,
   ) || (rate.cachedInput !== undefined && (!Number.isSafeInteger(rate.cachedInput)
     || rate.cachedInput < 0 || rate.cachedInput > rate.input))) throw new Error('Invalid managed AI rate table')
-  return rate
+  const model = modelOverride?.trim()
+  if (!model || model === rate.model) return rate
+  const version = `${rate.version}+${model}`
+  if (model.length > 128 || version.length > 64 || /[\s\u0000-\u001f]/.test(model)) throw new Error('Invalid managed AI model')
+  return { ...rate, model, version }
 }
